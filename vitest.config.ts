@@ -3,6 +3,7 @@ import {
   defineLibraryVitestConfig
 } from '@mnaoumov/typescript-dev-toolkit/test-runners/vitest-config';
 
+import { buildDesktopTestEnvironmentOptions } from './scripts/helpers/obsidian-test-transport-env.ts';
 import { selfSourcePlugin } from './scripts/vitest-self-source.ts';
 
 // The same budget `defineObsidianPluginVitestConfig` gives every plugin's Obsidian projects: it clears the
@@ -118,6 +119,8 @@ export default defineLibraryVitestConfig({
     {
       test: {
         environment: 'node',
+        // Unset `OBSIDIAN_TEST_*` variables keep the default Obsidian; the canary workflow pins one. See the helper.
+        environmentOptions: buildDesktopTestEnvironmentOptions(),
         // These share ONE Obsidian instance and mutate its global state, so they run serially in one worker.
         exclude: [
           ...DEFAULT_VITEST_TEST_EXCLUDE,
