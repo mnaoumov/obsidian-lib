@@ -1,0 +1,158 @@
+name: Workaround Canaries
+
+# Runs the Obsidian workaround canaries (`npm run test:canaries`) against the latest public and the latest catalyst
+# Obsidian, booted headless under xvfb on ubuntu. A canary reproduces an Obsidian bug with its workaround off and
+# asserts the bug is still there, so a red canary means that Obsidian fixed it: the report step opens one issue per
+# workaround id, or comments on the open one, naming the id and the Obsidian version. See the `Obsidian workaround
+# canaries` section of AGENTS.md.
+#
+# A CI runner has no Obsidian installed, so the run pins the public installer shell and swaps the version under test
+# onto it (`OBSIDIAN_TEST_*`, read by `scripts/helpers/obsidian-test-transport-env.ts`), with the Chromium sandbox off.
+#
+# Triggers: daily, a few hours after obsidian-integration-testing's Refresh Metadata picks up new releases; by hand;
+# and a `repository_dispatch` of type `obsidian-release`, which that release tracking can send when a new version
+# appears. A scheduled run skips a version already tested at the same commit, so a quiet day costs one manifest read.
+
+on:
+  schedule:
+    - cron: '0 9 * * *' # daily 09:00 UTC
+  repository_dispatch:
+    types: [obsidian-release]
+  workflow_dispatch:
+    inputs:
+      dry-run-issues:
+        description: Print the issue actions instead of taking them
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: workaround-canaries-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve Obsidian versions
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.versions.outputs.matrix }}
+      public: ${{ steps.versions.outputs.public }}
+    steps:
+      - name: Read desktop-releases.json
+        id: versions
+        shell: bash
+        run: |
+          manifest=$(curl -fsSL https://raw.githubusercontent.com/obsidianmd/obsidian-releases/master/desktop-releases.json)
+          public=$(jq -r '.latestVersion' <<<"$manifest")
+          catalyst=$(jq -r '.beta.latestVersion // empty' <<<"$manifest")
+          if [ -z "$public" ] || [ "$public" = "null" ]; then
+            echo "desktop-releases.json has no latestVersion." >&2
+            exit 1
+          fi
+          # One entry per DISTINCT version: when catalyst has caught up with public, the canaries run once.
+          matrix=$(jq -cn --arg public "$public" --arg catalyst "$catalyst" '
+            [{ channel: "public-latest", version: $public }]
+            + (if $catalyst == "" or $catalyst == $public then [] else [{ channel: "catalyst-latest", version: $catalyst }] end)')
+          echo "public=$public" >> "$GITHUB_OUTPUT"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "Public $public, catalyst ${catalyst:-none}: $matrix"
+
+  canaries:
+    name: Obsidian ${{ matrix.version }} (${{ matrix.channel }})
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    env:
+      HUSKY: '0'
+      TESTED_MARKER_KEY: workaround-canaries-${{ github.sha }}-${{ matrix.version }}
+    steps:
+      # Only a scheduled run skips: a dispatch or a manual run always tests.
+      - name: Check whether this version was tested at this commit
+        id: tested
+        if: github.event_name == 'schedule'
+        uses: actions/cache/restore@v6
+        with:
+          path: .canary-tested
+          key: ${{ env.TESTED_MARKER_KEY }}
+          lookup-only: true
+
+      - name: Checkout
+        if: steps.tested.outputs.cache-hit != 'true'
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        if: steps.tested.outputs.cache-hit != 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # xvfb gives Electron a display; the libraries are the Chromium runtime a headless runner most often lacks.
+      - name: Install the display and Electron runtime
+        if: steps.tested.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libnss3 libgbm1 libgtk-3-0
+
+      - name: Install dependencies
+        if: steps.tested.outputs.cache-hit != 'true'
+        run: npm ci
+
+      # The integration setup bundles the harness plugin from the sources and injects `dist/styles.css`.
+      - name: Build
+        if: steps.tested.outputs.cache-hit != 'true'
+        run: npm run build
+
+      - name: Run the canaries
+        id: canaries
+        if: steps.tested.outputs.cache-hit != 'true'
+        continue-on-error: true
+        env:
+          OBSIDIAN_TEST_DISABLE_SANDBOX: '1'
+          OBSIDIAN_TEST_INSTALLER_VERSION: ${{ needs.resolve.outputs.public }}
+          OBSIDIAN_TEST_VERSION: ${{ matrix.version }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: xvfb-run -a npm run test:canaries -- --reporter=default --reporter=json --outputFile.json=canary-report.json
+
+      - name: Report red canaries
+        id: report
+        if: steps.tested.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          if [ ! -f canary-report.json ]; then
+            echo "The canary run wrote no report, so it proves nothing about the canaries." >&2
+            exit 1
+          fi
+          dry_run=()
+          if [ "${{ inputs.dry-run-issues }}" = "true" ]; then
+            dry_run=(--dry-run)
+          fi
+          npx jiti scripts/report-red-canaries.ts --report canary-report.json --version "${{ matrix.version }}" --channel "${{ matrix.channel }}" "${dry_run[@]}"
+
+      # Recorded once the canaries really ran, red or green, so a scheduled run re-tests only a new version or commit,
+      # while a run that never booted is retried the next day.
+      - name: Record this version as tested
+        if: steps.tested.outputs.cache-hit != 'true' && steps.report.outcome == 'success' && github.event_name == 'schedule'
+        run: echo "${{ matrix.version }}" > .canary-tested
+
+      - name: Save the tested marker
+        if: steps.tested.outputs.cache-hit != 'true' && steps.report.outcome == 'success' && github.event_name == 'schedule'
+        uses: actions/cache/save@v6
+        with:
+          path: .canary-tested
+          key: ${{ env.TESTED_MARKER_KEY }}
+
+      - name: Fail on a red canary
+        if: steps.tested.outputs.cache-hit != 'true' && steps.canaries.outcome == 'failure'
+        run: |
+          echo "At least one workaround canary is red on Obsidian ${{ matrix.version }}: see the report step." >&2
+          exit 1
