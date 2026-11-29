@@ -307,6 +307,6 @@ describe('LinkAndTagInputSuggest', () => {
     vi.mocked(renderMatches).mockClear();
     const el = createDiv();
     suggest.renderSuggestion(suggestion, el);
-    expect(vi.mocked(renderMatches)).toHaveBeenCalledWith(el.querySelector('.suggestion-content'), '#area/home', [[5, 9]], 1);
+    expect(vi.mocked(renderMatches)).toHaveBeenCalledWith(el.querySelector(':scope > .suggestion-content > .suggestion-title'), '#area/home', [[5, 9]], 1);
   });
 });

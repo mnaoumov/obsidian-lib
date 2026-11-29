@@ -149,6 +149,8 @@ new SettingEx(containerEl)
   }, { shouldIncludeFile: (file) => file.extension === 'md' });
 ```
 
+![FilePathComponent](./images/setting-components/FilePathComponent.png)
+
 The suggest alone, `FileInputSuggest`, attaches to any `<input>`, the way `FolderInputSuggest` does for folders:
 
 <!-- snippet-check: context declare const inputEl: HTMLInputElement; -->
@@ -173,6 +175,8 @@ new SettingEx(containerEl)
   });
 ```
 
+![FolderListComponent](./images/setting-components/FolderListComponent.png)
+
 ## HotkeyComponent
 
 A hotkey recorder: click the button, then press the key combination. Escape cancels the recording, and the clear button sets the value to `null`. The value is a `Hotkey`, the shape Obsidian stores in `hotkeys.json`, so it can be handed straight to `Scope.register`.
@@ -193,6 +197,8 @@ new SettingEx(containerEl)
     hotkey.setValue({ key: 'P', modifiers: ['Mod', 'Shift'] });
   });
 ```
+
+![HotkeyComponent](./images/setting-components/HotkeyComponent.png)
 
 The same display string and key reading are available on their own, for a hotkey shown or captured anywhere else:
 
@@ -227,6 +233,8 @@ new SettingEx(containerEl)
     list.setValue(['alpha', 'beta']);
   });
 ```
+
+![ListComponent](./images/setting-components/ListComponent.png)
 
 ## MonthComponent
 
@@ -400,6 +408,8 @@ new SettingEx(containerEl)
     tagList.setValue(['project', 'area/health']);
   });
 ```
+
+![TagListComponent](./images/setting-components/TagListComponent.png)
 
 ## TelephoneComponent
 

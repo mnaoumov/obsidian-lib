@@ -23,6 +23,9 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- We need to import `TagListComponent` to use it in the tsdocs.
 import type { TagListComponent } from './setting-components/tag-list-component.ts';
 
+import { CssClass } from './css-class.ts';
+import { addPluginCssClasses } from './plugin/plugin-context.ts';
+
 /**
  * What a completion trigger completes.
  */
@@ -479,7 +482,9 @@ export function renderLinkSuggestion(suggestion: LinkSuggestion, el: HTMLElement
  */
 export function renderTagSuggestion(suggestion: TagSuggestion, el: HTMLElement): void {
   el.addClass('mod-complex');
+  addPluginCssClasses(el, CssClass.TagSuggestion);
   // `renderMatches` adds the offset to every range, which shifts the tag's matches past the `#`.
-  renderMatches(el.createDiv('suggestion-content'), `${TAG_PREFIX}${suggestion.tag}`, suggestion.matches ?? null, TAG_PREFIX.length);
+  // `.mod-complex` lays `.suggestion-content` out as a flex column, so bare text and highlight spans in it would each take a line.
+  renderMatches(el.createDiv('suggestion-content').createDiv('suggestion-title'), `${TAG_PREFIX}${suggestion.tag}`, suggestion.matches ?? null, TAG_PREFIX.length);
   el.createDiv({ cls: 'suggestion-aux', text: String(suggestion.count) });
 }
