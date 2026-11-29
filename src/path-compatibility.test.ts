@@ -97,7 +97,7 @@ describe('path-compatibility', () => {
     const DECOMPOSED = COMPOSED.normalize('NFD');
 
     function getKinds(collisions: readonly NameCollision[]): [null | PathCompatibilityPlatform, NameCollisionKind | undefined][] {
-      return collisions.flatMap((collision) => collision.violations.map((violation) => [violation.platform, violation.collisionKind]));
+      return collisions.flatMap((collision) => collision.violations.map((violation): [null | PathCompatibilityPlatform, NameCollisionKind | undefined] => [violation.platform, violation.collisionKind]));
     }
 
     it('should report nothing when no platform is enabled', () => {
