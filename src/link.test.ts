@@ -38,6 +38,7 @@ import type {
   ConvertLinkParams,
   GenerateMarkdownLinkParams,
   UpdateLinkParams,
+  UpdateReferencesInContentParams,
   UpdateReferencesInFileParams
 } from './link.ts';
 import type { CachedMetadataEx } from './metadata-cache.ts';
@@ -3579,8 +3580,7 @@ describe('app-dependent functions', () => {
         }
       );
 
-      // `UpdateReferencesInContentParams` is module-private, so the params object is inferred rather than annotated.
-      const params = {
+      const params: UpdateReferencesInContentParams = {
         app,
         content: '[[target]]',
         newSourcePathOrFile: 'folder/other.md'
@@ -3616,8 +3616,7 @@ describe('app-dependent functions', () => {
         }
       );
 
-      // `UpdateReferencesInContentParams` is module-private, so the params object is inferred rather than annotated.
-      const params = {
+      const params: UpdateReferencesInContentParams = {
         app,
         content: '[[target]]',
         linkStyle: LinkStyle.Markdown,
@@ -3652,8 +3651,7 @@ describe('app-dependent functions', () => {
         }
       );
 
-      // `UpdateReferencesInContentParams` is module-private, so the params object is inferred rather than annotated.
-      const params = {
+      const params: UpdateReferencesInContentParams = {
         app,
         content: shapingParamsCase.originalLink,
         newSourcePathOrFile: shapingParamsCase.sourcePath,
@@ -3665,6 +3663,44 @@ describe('app-dependent functions', () => {
 
       await updateReferencesInContent({ ...params, ...shapingParamsCase.shapingParams });
       expect(ensureNonNullable(changes).map((change) => change.newContent)).toEqual([shapingParamsCase.expectedForced]);
+    });
+
+    it('should reject with the abort reason when abortSignal is already aborted', async () => {
+      const abortController = new AbortController();
+      const reason = new Error('aborted by the caller');
+      abortController.abort(reason);
+
+      await expect(updateReferencesInContent({
+        abortSignal: abortController.signal,
+        app,
+        content: '[[target]]',
+        newSourcePathOrFile: 'folder/other.md'
+      })).rejects.toBe(reason);
+      expect(applyContentChanges).not.toHaveBeenCalled();
+    });
+
+    it('should pass abortSignal through to the content changes', async () => {
+      vi.mocked(parseMetadata).mockResolvedValue(castTo<CachedMetadataEx>({
+        embeds: undefined,
+        frontmatterLinks: undefined,
+        links: [{
+          displayText: 'target',
+          link: 'target',
+          original: '[[target]]',
+          position: { end: { col: 10, line: 0, offset: 10 }, start: { col: 0, line: 0, offset: 0 } }
+        }],
+        sections: undefined
+      }));
+      vi.mocked(applyContentChanges).mockResolvedValue('[[target]]');
+
+      const abortController = new AbortController();
+      await updateReferencesInContent({
+        abortSignal: abortController.signal,
+        app,
+        content: '[[target]]',
+        newSourcePathOrFile: 'folder/other.md'
+      });
+      expect(applyContentChanges).toHaveBeenCalledWith(expect.objectContaining({ abortSignal: abortController.signal }));
     });
   });
 
