@@ -12,6 +12,8 @@
  * platforms composes their constraints by intersection, and a name has to satisfy all of them.
  */
 
+// cspell:words Dmitrii Dmitriev dmitrievdmitriya -- The author and the repository, as the license notice below names them.
+
 import { Platform } from 'obsidian';
 
 import {
@@ -21,6 +23,22 @@ import {
   OBSIDIAN_UNSAFE_FILENAME_CHARS,
   trimWindowsTrailingChars
 } from './validation.ts';
+
+/**
+ * Why the names of a {@link PathCompatibilityViolationType.NameCollision} resolve to one name.
+ */
+export enum NameCollisionKind {
+  /**
+   * They differ only in letter case, which a case-insensitive filesystem does not tell apart.
+   */
+  Case = 'Case',
+
+  /**
+   * They are equal after Unicode NFC normalization: one stored composed, one decomposed. Obsidian, APFS and
+   * every tool that normalizes see one name.
+   */
+  UnicodeForm = 'UnicodeForm'
+}
 
 /**
  * A platform a vault may be synced to, and whose naming rules can therefore be enforced.
@@ -38,6 +56,13 @@ export enum PathCompatibilityPlatform {
  */
 export enum PathCompatibilityViolationType {
   ForbiddenCharacter = 'ForbiddenCharacter',
+
+  /**
+   * Two or more entries of one folder resolve to the same name, so a filesystem or tool that folds them keeps
+   * only one. Reported by {@link findNameCollisions}, never by {@link findPathCompatibilityViolations}, because
+   * a single path cannot collide with itself.
+   */
+  NameCollision = 'NameCollision',
   NameTooLong = 'NameTooLong',
 
   /**
@@ -54,6 +79,21 @@ export enum PathCompatibilityViolationType {
    * breve. Not a platform's rule but a sync hazard: tools outside Obsidian see the two forms as two names.
    */
   UnicodeNotNormalized = 'UnicodeNotNormalized'
+}
+
+/**
+ * Parameters for {@link findNameCollisions}.
+ */
+export interface FindNameCollisionsParams {
+  /**
+   * The names of every entry, files and folders alike, of ONE folder, as they are stored on disk.
+   */
+  readonly names: readonly string[];
+
+  /**
+   * The platforms whose rules to enforce.
+   */
+  readonly platforms: readonly PathCompatibilityPlatform[];
 }
 
 /**
@@ -82,6 +122,22 @@ export interface FindPathCompatibilityViolationsParams {
    * The platforms whose rules to enforce.
    */
   readonly platforms: readonly PathCompatibilityPlatform[];
+}
+
+/**
+ * Names of one folder that resolve to one name, and what is wrong with them.
+ */
+export interface NameCollision {
+  /**
+   * The colliding names, in the order they were given, each once.
+   */
+  readonly names: readonly string[];
+
+  /**
+   * The violations the group causes: one {@link NameCollisionKind.Case} violation per enabled
+   * case-insensitive platform, and one {@link NameCollisionKind.UnicodeForm} violation owned by no platform.
+   */
+  readonly violations: readonly PathCompatibilityViolation[];
 }
 
 /**
@@ -121,6 +177,13 @@ export interface PathCompatibilityProfile {
    * One flag for three rules because they are one filesystem's rules, and no platform adopts a subset.
    */
   readonly hasWindowsNamingRules: boolean;
+
+  /**
+   * Whether the filesystem treats names that differ only in letter case as one name.
+   *
+   * `true` for NTFS, APFS and Android's shared storage, `false` for ext4 on Linux.
+   */
+  readonly isCaseInsensitive: boolean;
 
   /**
    * The longest absolute path a file may have, in this profile's unit.
@@ -167,6 +230,20 @@ export interface PathCompatibilityViolation {
   readonly characters?: readonly string[];
 
   /**
+   * Every name of the colliding group, the checked one included.
+   *
+   * Set for {@link PathCompatibilityViolationType.NameCollision}.
+   */
+  readonly collidingNames?: readonly string[];
+
+  /**
+   * Why the names collide.
+   *
+   * Set for {@link PathCompatibilityViolationType.NameCollision}.
+   */
+  readonly collisionKind?: NameCollisionKind;
+
+  /**
    * What was measured and the limit it was measured against.
    *
    * Set for {@link PathCompatibilityViolationType.NameTooLong} and
@@ -178,8 +255,9 @@ export interface PathCompatibilityViolation {
    * The platform whose rules the path breaks. Another enabled platform may accept the very same path.
    *
    * `null` for a violation no single platform owns, which is
-   * {@link PathCompatibilityViolationType.ObsidianForbiddenCharacter} and
-   * {@link PathCompatibilityViolationType.UnicodeNotNormalized}.
+   * {@link PathCompatibilityViolationType.ObsidianForbiddenCharacter},
+   * {@link PathCompatibilityViolationType.UnicodeNotNormalized} and a
+   * {@link PathCompatibilityViolationType.NameCollision} of kind {@link NameCollisionKind.UnicodeForm}.
    */
   readonly platform: null | PathCompatibilityPlatform;
 
@@ -292,6 +370,7 @@ const CONTROL_CHARS_REG_EXP = /[\u{0}-\u{1F}]/gu;
 const PATH_COMPATIBILITY_PROFILES: Record<PathCompatibilityPlatform, PathCompatibilityProfile> = {
   [PathCompatibilityPlatform.Android]: {
     hasWindowsNamingRules: false,
+    isCaseInsensitive: true,
     maxFilePathLength: LINUX_MAX_PATH_BYTES,
     maxFolderPathLength: LINUX_MAX_PATH_BYTES,
     maxNameLength: UNIX_MAX_NAME_BYTES,
@@ -301,6 +380,7 @@ const PATH_COMPATIBILITY_PROFILES: Record<PathCompatibilityPlatform, PathCompati
 
   [PathCompatibilityPlatform.Ios]: {
     hasWindowsNamingRules: false,
+    isCaseInsensitive: true,
     maxFilePathLength: DARWIN_MAX_PATH_BYTES,
     maxFolderPathLength: DARWIN_MAX_PATH_BYTES,
     maxNameLength: UNIX_MAX_NAME_BYTES,
@@ -310,6 +390,7 @@ const PATH_COMPATIBILITY_PROFILES: Record<PathCompatibilityPlatform, PathCompati
 
   [PathCompatibilityPlatform.Linux]: {
     hasWindowsNamingRules: false,
+    isCaseInsensitive: false,
     maxFilePathLength: LINUX_MAX_PATH_BYTES,
     maxFolderPathLength: LINUX_MAX_PATH_BYTES,
     maxNameLength: UNIX_MAX_NAME_BYTES,
@@ -319,6 +400,7 @@ const PATH_COMPATIBILITY_PROFILES: Record<PathCompatibilityPlatform, PathCompati
 
   [PathCompatibilityPlatform.MacOs]: {
     hasWindowsNamingRules: false,
+    isCaseInsensitive: true,
     maxFilePathLength: DARWIN_MAX_PATH_BYTES,
     maxFolderPathLength: DARWIN_MAX_PATH_BYTES,
     maxNameLength: UNIX_MAX_NAME_BYTES,
@@ -328,6 +410,7 @@ const PATH_COMPATIBILITY_PROFILES: Record<PathCompatibilityPlatform, PathCompati
 
   [PathCompatibilityPlatform.Windows]: {
     hasWindowsNamingRules: true,
+    isCaseInsensitive: true,
     maxFilePathLength: WINDOWS_MAX_FILE_PATH_LENGTH,
     maxFolderPathLength: WINDOWS_MAX_FOLDER_PATH_LENGTH,
     maxNameLength: WINDOWS_MAX_NAME_LENGTH,
@@ -335,6 +418,103 @@ const PATH_COMPATIBILITY_PROFILES: Record<PathCompatibilityPlatform, PathCompati
     shouldMeasureInBytes: false
   }
 };
+
+/*
+ * The grouping below, NFC first and then a case fold, both switched on by the target platforms, is adapted from
+ * `findNameCollisions` of `File name length limit` (https://github.com/dmitrievdmitriya/obsidian-file-name-length-limit,
+ * `analyzer.ts`), under the MIT license below. The port groups one folder's names rather than whole paths, folds
+ * case per code point instead of with `toLowerCase`, and says per group which kind of clash it is and which
+ * platform owns it.
+ *
+ * Copyright (c) 2024 Dmitrii Dmitriev
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+ * documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+ * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+ * permit persons to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+ * Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+ * WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+/**
+ * Finds the names of one folder that cannot coexist: names that differ only in letter case, which a
+ * case-insensitive platform keeps one of, and names equal after Unicode NFC normalization.
+ *
+ * A case clash is reported once per enabled case-insensitive platform. A Unicode-form clash is reported once
+ * with no platform, like {@link PathCompatibilityViolationType.UnicodeNotNormalized}, whenever any platform is
+ * enabled: Obsidian itself normalizes, so such a pair is a hazard on every platform.
+ *
+ * The case fold is Unicode's simple one-to-one case mapping, per code point and independent of the locale, so
+ * `ß` collides with neither `SS` nor `ẞ`, Turkish `İ` not with `i`, and `ı` not with `I`, all as on NTFS. It
+ * over-reports where an NTFS volume's upcase table predates the Unicode the app runs: letters added since then,
+ * and letters outside the Basic Multilingual Plane, collide here but not on such a volume, while APFS folds them.
+ *
+ * @param params - The folder's names and the platforms to check them against.
+ * @returns One entry per group of two or more colliding names, in the order their first names were given.
+ */
+export function findNameCollisions(params: FindNameCollisionsParams): NameCollision[] {
+  const profiles = getProfiles(params.platforms);
+
+  if (profiles.length === 0) {
+    return [];
+  }
+
+  const caseInsensitiveProfiles = profiles.filter((profile) => profile.isCaseInsensitive);
+  const groups = new Map<string, string[]>();
+
+  for (const name of new Set(params.names)) {
+    const normalizedName = name.normalize('NFC');
+    const key = caseInsensitiveProfiles.length > 0 ? foldCase(normalizedName) : normalizedName;
+    const group = groups.get(key);
+
+    if (group) {
+      group.push(name);
+    } else {
+      groups.set(key, [name]);
+    }
+  }
+
+  const collisions: NameCollision[] = [];
+
+  for (const names of groups.values()) {
+    if (names.length === 1) {
+      continue;
+    }
+
+    const normalizedNameCount = new Set(names.map((name) => name.normalize('NFC'))).size;
+    const violations: PathCompatibilityViolation[] = [];
+
+    if (normalizedNameCount < names.length) {
+      violations.push({
+        collidingNames: names,
+        collisionKind: NameCollisionKind.UnicodeForm,
+        platform: null,
+        type: PathCompatibilityViolationType.NameCollision
+      });
+    }
+
+    if (normalizedNameCount > 1) {
+      for (const profile of caseInsensitiveProfiles) {
+        violations.push({
+          collidingNames: names,
+          collisionKind: NameCollisionKind.Case,
+          platform: profile.platform,
+          type: PathCompatibilityViolationType.NameCollision
+        });
+      }
+    }
+
+    collisions.push({ names, violations });
+  }
+
+  return collisions;
+}
 
 /**
  * Finds everything wrong with a path, across every enabled platform.
@@ -582,6 +762,38 @@ function findCharacters(name: string, regExp: RegExp): string[] {
   return [...new Set(name.match(regExp))];
 }
 
+/*
+ * One code point at a time, so a letter outside the Basic Multilingual Plane folds whole and `ß` never grows into
+ * `SS`.
+ */
+function foldCase(name: string): string {
+  let folded = '';
+
+  for (const char of name) {
+    folded += foldCodePoint(char);
+  }
+
+  return folded;
+}
+
+/*
+ * Unicode's simple one-to-one case mapping, which JavaScript does not expose: `toUpperCase` applies the full one,
+ * where `ß` becomes `SS` and `ᾀ` becomes two letters. So a letter folds to its uppercase only when that is one
+ * letter that lowercases back to it (`ı` maps up to `I`, but `I` lowercases to `i`, so `ı` stays apart), and a
+ * letter whose uppercase is several letters folds to its lowercase instead, which pairs `ᾈ` with `ᾀ`.
+ *
+ * Measured on an NTFS volume over the whole Basic Multilingual Plane: every pair NTFS folds is folded here.
+ */
+function foldCodePoint(char: string): string {
+  const upper = char.toUpperCase();
+
+  if (isSingleCodePoint(upper)) {
+    return upper === char || upper.toLowerCase() === char ? upper : char;
+  }
+
+  return char.toLowerCase();
+}
+
 function getName(path: string): string {
   const slashIndex = path.lastIndexOf('/');
   return slashIndex === -1 ? path : path.slice(slashIndex + 1);
@@ -598,6 +810,11 @@ function getPlatformForbiddenCharactersRegExp(profile: PathCompatibilityProfile)
 
 function getProfiles(platforms: readonly PathCompatibilityPlatform[]): PathCompatibilityProfile[] {
   return platforms.map((platform) => PATH_COMPATIBILITY_PROFILES[platform]);
+}
+
+function isSingleCodePoint($string: string): boolean {
+  // eslint-disable-next-line @typescript-eslint/no-misused-spread -- Code points are exactly the unit counted: a letter outside the Basic Multilingual Plane is two UTF-16 units.
+  return [...$string].length === 1;
 }
 
 /*

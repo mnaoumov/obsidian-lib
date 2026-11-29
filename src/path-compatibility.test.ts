@@ -6,14 +6,19 @@ import {
   it
 } from 'vitest';
 
-import type { PathCompatibilityViolation } from './path-compatibility.ts';
+import type {
+  NameCollision,
+  PathCompatibilityViolation
+} from './path-compatibility.ts';
 
 import {
+  findNameCollisions,
   findPathCompatibilityViolations,
   getCurrentPathCompatibilityPlatform,
   getForbiddenCharacterReplacementValidationMessage,
   isUnicodeNormalized,
   measure,
+  NameCollisionKind,
   PathCompatibilityPlatform,
   PathCompatibilityViolationType,
   repairName
@@ -84,6 +89,129 @@ describe('path-compatibility', () => {
     // `й` as `и` + U+0306 COMBINING BREVE, the shape of the names in issue reports.
     it('should reject a decomposed name', () => {
       expect(isUnicodeNormalized('й.md'.normalize('NFD'))).toBe(false);
+    });
+  });
+
+  describe('findNameCollisions', () => {
+    const COMPOSED = 'Café.md';
+    const DECOMPOSED = COMPOSED.normalize('NFD');
+
+    function getKinds(collisions: readonly NameCollision[]): [null | PathCompatibilityPlatform, NameCollisionKind | undefined][] {
+      return collisions.flatMap((collision) => collision.violations.map((violation): [null | PathCompatibilityPlatform, NameCollisionKind | undefined] => [violation.platform, violation.collisionKind]));
+    }
+
+    it('should report nothing when no platform is enabled', () => {
+      expect(findNameCollisions({ names: ['Note.md', 'note.md'], platforms: [] })).toEqual([]);
+    });
+
+    it('should report a case-only pair once per case-insensitive platform', () => {
+      const collisions = findNameCollisions({ names: ['Note.md', 'other.md', 'note.md'], platforms: ALL_PLATFORMS });
+
+      expect(collisions).toHaveLength(1);
+      expect(collisions[0]?.names).toEqual(['Note.md', 'note.md']);
+      expect(getKinds(collisions)).toEqual([
+        [PathCompatibilityPlatform.Android, NameCollisionKind.Case],
+        [PathCompatibilityPlatform.Ios, NameCollisionKind.Case],
+        [PathCompatibilityPlatform.MacOs, NameCollisionKind.Case],
+        [PathCompatibilityPlatform.Windows, NameCollisionKind.Case]
+      ]);
+      expect(collisions[0]?.violations[0]).toEqual({
+        collidingNames: ['Note.md', 'note.md'],
+        collisionKind: NameCollisionKind.Case,
+        platform: PathCompatibilityPlatform.Android,
+        type: PathCompatibilityViolationType.NameCollision
+      });
+    });
+
+    it('should report nothing for a case-only pair when only Linux is enabled', () => {
+      expect(findNameCollisions({ names: ['Note.md', 'note.md'], platforms: [PathCompatibilityPlatform.Linux] })).toEqual([]);
+    });
+
+    it('should report an NFC/NFD pair once, with no platform, even when only Linux is enabled', () => {
+      const collisions = findNameCollisions({ names: [COMPOSED, DECOMPOSED], platforms: [PathCompatibilityPlatform.Linux] });
+
+      expect(collisions).toEqual([{
+        names: [COMPOSED, DECOMPOSED],
+        violations: [{
+          collidingNames: [COMPOSED, DECOMPOSED],
+          collisionKind: NameCollisionKind.UnicodeForm,
+          platform: null,
+          type: PathCompatibilityViolationType.NameCollision
+        }]
+      }]);
+    });
+
+    it('should report both kinds for a group that clashes by case and by Unicode form', () => {
+      const upper = COMPOSED.toUpperCase();
+      const collisions = findNameCollisions({ names: [COMPOSED, DECOMPOSED, upper], platforms: [PathCompatibilityPlatform.Windows] });
+
+      expect(collisions).toHaveLength(1);
+      expect(collisions[0]?.names).toEqual([COMPOSED, DECOMPOSED, upper]);
+      expect(getKinds(collisions)).toEqual([
+        [null, NameCollisionKind.UnicodeForm],
+        [PathCompatibilityPlatform.Windows, NameCollisionKind.Case]
+      ]);
+    });
+
+    it('should report a three-way case group as one group', () => {
+      const collisions = findNameCollisions({ names: ['README.md', 'Readme.md', 'readme.md'], platforms: [PathCompatibilityPlatform.MacOs] });
+
+      expect(collisions.map((collision) => collision.names)).toEqual([['README.md', 'Readme.md', 'readme.md']]);
+    });
+
+    it('should report a file colliding with a folder, since both are names of one folder', () => {
+      const collisions = findNameCollisions({ names: ['Attachments', 'attachments'], platforms: [PathCompatibilityPlatform.Windows] });
+
+      expect(collisions.map((collision) => collision.names)).toEqual([['Attachments', 'attachments']]);
+    });
+
+    it('should keep separate groups apart, in the order their first names were given', () => {
+      const collisions = findNameCollisions({ names: ['b.md', 'a.md', 'B.md', 'A.md'], platforms: [PathCompatibilityPlatform.Windows] });
+
+      expect(collisions.map((collision) => collision.names)).toEqual([['b.md', 'B.md'], ['a.md', 'A.md']]);
+    });
+
+    it('should not report a name given twice', () => {
+      expect(findNameCollisions({ names: ['note.md', 'note.md'], platforms: ALL_PLATFORMS })).toEqual([]);
+    });
+
+    // Measured on an NTFS volume: none of these pairs collide there, though `toUpperCase` or `toLowerCase` folds them.
+    it.each([
+      ['ß', 'ẞ'],
+      ['ß', 'SS'],
+      ['ß', 'ss'],
+      ['İ', 'i'],
+      ['İ', 'I'],
+      ['ı', 'I'],
+      ['ı', 'i'],
+      ['ſ', 'S'],
+      ['ǅ', 'Ǆ'],
+      ['ǅ', 'ǆ'],
+      ['ς', 'Σ'],
+      ['ﬀ', 'FF']
+    ])('should keep %s and %s apart, as NTFS does', (left, right) => {
+      expect(findNameCollisions({ names: [left, right], platforms: [PathCompatibilityPlatform.Windows] })).toEqual([]);
+    });
+
+    // Measured on an NTFS volume: each of these pairs collides there.
+    it.each([
+      ['é', 'É'],
+      ['д', 'Д'],
+      ['σ', 'Σ'],
+      ['ᾀ', 'ᾈ']
+    ])('should fold %s and %s together, as NTFS does', (left, right) => {
+      expect(findNameCollisions({ names: [left, right], platforms: [PathCompatibilityPlatform.Windows] })).toHaveLength(1);
+    });
+
+    // U+212A KELVIN SIGN is NFC `K`, so it clashes with `K` by Unicode form even where NTFS stores both.
+    it('should normalize before folding case', () => {
+      const collisions = findNameCollisions({ names: ['K', 'K'], platforms: [PathCompatibilityPlatform.Linux] });
+
+      expect(collisions.map((collision) => collision.names)).toEqual([['K', 'K']]);
+    });
+
+    it('should fold a letter outside the Basic Multilingual Plane whole', () => {
+      expect(findNameCollisions({ names: ['\u{10400}', '\u{10428}'], platforms: [PathCompatibilityPlatform.MacOs] })).toHaveLength(1);
     });
   });
 
