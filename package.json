@@ -332,6 +332,7 @@
     "docs:check-snippets": "jiti scripts/docs-check-snippets.ts",
     "docs:dev": "jiti scripts/docs-dev.ts",
     "docs:preview": "jiti scripts/docs-preview.ts",
+    "docs:screenshots": "jiti scripts/docs-screenshots.ts",
     "find-overexposed": "jiti scripts/find-overexposed.ts",
     "find-overexposed:fix": "jiti scripts/find-overexposed-fix.ts",
     "format": "jiti scripts/format.ts",

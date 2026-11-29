@@ -1,0 +1,6 @@
+.obsidian-lib {
+  // A suggest popover shrinks to its widest row, so without a gap that row's count touches its tag.
+  &.tag-suggestion .suggestion-aux {
+    margin-inline-start: var(--size-4-2);
+  }
+}

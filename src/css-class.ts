@@ -395,6 +395,10 @@ export enum CssClass {
    */
   TagListComponent = 'tag-list-component',
   /**
+   * A CSS class for a tag suggestion of an input suggest.
+   */
+  TagSuggestion = 'tag-suggestion',
+  /**
    * A CSS class for the telephone component.
    */
   TelephoneComponent = 'telephone-component',

@@ -81,7 +81,21 @@ describe('LinkAndTagInputSuggest', () => {
             timeoutInMilliseconds: 10_000
           });
 
-          return [...(contentEl?.querySelectorAll(':scope .suggestion-highlight') ?? [])].map((el) => el.textContent);
+          // Each text piece of the tag (`#`, the highlight, the rest) measured on its own: pieces on one line share a top.
+          const lineTops = new Set<number>();
+          const walker = activeDocument.createTreeWalker(contentEl ?? activeDocument.body, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const range = activeDocument.createRange();
+            range.selectNodeContents(node);
+            for (const rect of range.getClientRects()) {
+              lineTops.add(Math.round(rect.top));
+            }
+          }
+
+          return {
+            highlights: [...(contentEl?.querySelectorAll(':scope .suggestion-highlight') ?? [])].map((el) => el.textContent),
+            lineCount: lineTops.size
+          };
         } finally {
           suggest.close();
           inputEl.remove();
@@ -90,7 +104,9 @@ describe('LinkAndTagInputSuggest', () => {
       }
     });
 
-    expect(result).toEqual(['High']);
+    expect(result.highlights).toEqual(['High']);
+    // `.mod-complex` lays `.suggestion-content` out as a flex column, so the tag text must sit in one `.suggestion-title` child.
+    expect(result.lineCount).toBe(1);
   });
 
   it('should highlight the matched link text characters in the title', async () => {
