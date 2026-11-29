@@ -1322,6 +1322,187 @@ export interface UpdateLinkParams {
 }
 
 /**
+ * Params for {@link updateReferencesInContent}.
+ */
+export interface UpdateReferencesInContentParams {
+  /**
+   * The abort signal to control the execution of the function.
+   */
+  readonly abortSignal?: AbortSignal;
+
+  /**
+   * An Obsidian app instance.
+   */
+  readonly app: App;
+
+  /**
+   * A content to update the links in.
+   */
+  readonly content: string;
+
+  /**
+   * Whether to allow an empty alias for embeds.
+   *
+   * Applicable only if the result link style is {@link LinkStyle.Markdown}.
+   *
+   * If `true`: `![](foo.png)`.
+   *
+   * If `false`: `![foo](foo.png)`.
+   *
+   * @default `true`
+   */
+  readonly isEmptyEmbedAliasAllowed?: boolean;
+
+  /**
+   * A style of the link path.
+   */
+  readonly linkPathStyle?: LinkPathStyle;
+
+  /**
+   * A style of the link.
+   */
+  readonly linkStyle?: LinkStyle;
+
+  /**
+   * Decides the style of one link, overriding {@link linkStyle} for it. Returning `null` keeps
+   * {@link linkStyle}.
+   *
+   * Use it when one style for the whole content is wrong for some of its links. A caller forcing
+   * {@link LinkStyle.Markdown} over a note, for example, keeps a frontmatter wikilink a wikilink, because
+   * Obsidian reads a property value as a link only in that form.
+   *
+   * @default `undefined`
+   */
+  readonly linkStyleProvider?: (reference: Reference) => LinkStyle | null;
+
+  /**
+   * A new source path or file.
+   */
+  readonly newSourcePathOrFile: PathOrFile;
+
+  /**
+   * A range within {@link UpdateReferencesInContentParams.content}, in character offsets, restricting the pass
+   * to the links inside it. When omitted, every link is visited.
+   *
+   * A link is updated only when it is **fully contained** in the range; one that merely overlaps it is left
+   * alone, because rewriting part of a link corrupts it. Both bounds are inclusive, so a range whose
+   * offsets coincide exactly with a link's does include that link.
+   *
+   * A reference that carries no position within the content — a frontmatter link, a multi-link frontmatter
+   * value entry, or any canvas reference — is never in range and is skipped whenever a range is supplied.
+   *
+   * @default `undefined`
+   */
+  readonly offsetRange?: OffsetRange;
+
+  /**
+   * An old source path or file.
+   */
+  readonly oldSourcePathOrFile?: PathOrFile;
+
+  /**
+   * Whether to escape the alias.
+   *
+   * Applicable only if the result link style is {@link LinkStyle.Markdown}.
+   *
+   * If `true`: `[\*\*alias\*\*](link.md)`.
+   *
+   * If `false`: `[**alias**](link.md)`.
+   *
+   * @default `false`
+   */
+  readonly shouldEscapeAlias?: boolean;
+
+  /**
+   * Whether to include the attachment extension in the embed alias.
+   *
+   * Applicable only if {@link isEmptyEmbedAliasAllowed} is `false`.
+   *
+   * If `true`: `[foo.png](foo.png)`.
+   *
+   * If `false`: `[foo](foo.png)`.
+   *
+   * @default `false`
+   */
+  readonly shouldIncludeAttachmentExtensionToEmbedAlias?: boolean;
+
+  /**
+   * A predicate choosing links to leave unchanged: for each reference it returns `true` for, the converter is
+   * not called, so the link stays byte-for-byte as written — its path, style, angle brackets and leading dot
+   * included. Use it to exclude links the caller decides on, for example by their resolved target path.
+   *
+   * Applied after the {@link isReferenceInHeading | heading} skip and the offset range.
+   *
+   * `null` behaves like an absent key, so a predicate factory that returns `null` when nothing is excluded can be
+   * passed straight through.
+   *
+   * @default `undefined`
+   */
+  readonly shouldSkipReference?: ((reference: Reference) => boolean) | null;
+
+  /**
+   * Whether to leave every link inside a heading unchanged: it is neither converted nor restyled, so it
+   * stays byte-for-byte as written. A link in a heading is part of the heading's text, so rewriting it
+   * changes that text and breaks every `#heading` subpath pointing at the heading. See
+   * {@link isReferenceInHeading}.
+   *
+   * @default `false`
+   */
+  readonly shouldSkipReferencesInHeadings?: boolean;
+
+  /**
+   * Whether to update only embedded links.
+   */
+  readonly shouldUpdateEmbedOnlyLinks?: boolean;
+
+  /**
+   * Whether to update file name alias.
+   *
+   * @default `true`
+   */
+  readonly shouldUpdateFileNameAlias?: boolean;
+
+  /**
+   * Indicates if the link should use angle brackets.
+   *
+   * Applicable only if {@link linkStyle} is {@link LinkStyle.Markdown}.
+   *
+   * If `true`: `[alias](<path with spaces.md>)`.
+   *
+   * If `false`: `[alias](path%20with%20spaces.md)`.
+   *
+   * @default `false`
+   */
+  readonly shouldUseAngleBrackets?: boolean;
+
+  /**
+   * Indicates if the link should use a leading dot.
+   *
+   * Applicable only if {@link linkPathStyle} is {@link LinkPathStyle.RelativePathToTheSource}.
+   *
+   * If `true`: `[[./relative/path/to/target]]`
+   *
+   * If `false`: `[[relative/path/to/target]]`
+   *
+   * @default `false`
+   */
+  readonly shouldUseLeadingDotForRelativePaths?: boolean;
+
+  /**
+   * Indicates if the link should use a leading slash.
+   *
+   * Applicable only if {@link linkPathStyle} is {@link LinkPathStyle.AbsolutePathInVault}.
+   *
+   * If `true`: `[[/absolute/path/to/target]]`
+   *
+   * If `false`: `[[absolute/path/to/target]]`
+   *
+   * @default `false`
+   */
+  readonly shouldUseLeadingSlashForAbsolutePaths?: boolean;
+}
+
+/**
  * Params for {@link updateReferencesInFile}.
  */
 export interface UpdateReferencesInFileParams extends ProcessOptions {
@@ -1781,182 +1962,6 @@ interface ShouldUseWikilinkStyleParams {
 interface TablePosition {
   readonly end: number;
   readonly start: number;
-}
-
-/**
- * Params for {@link updateReferencesInContent}.
- */
-interface UpdateReferencesInContentParams {
-  /**
-   * An Obsidian app instance.
-   */
-  readonly app: App;
-
-  /**
-   * A content to update the links in.
-   */
-  readonly content: string;
-
-  /**
-   * Whether to allow an empty alias for embeds.
-   *
-   * Applicable only if the result link style is {@link LinkStyle.Markdown}.
-   *
-   * If `true`: `![](foo.png)`.
-   *
-   * If `false`: `![foo](foo.png)`.
-   *
-   * @default `true`
-   */
-  readonly isEmptyEmbedAliasAllowed?: boolean;
-
-  /**
-   * A style of the link path.
-   */
-  readonly linkPathStyle?: LinkPathStyle;
-
-  /**
-   * A style of the link.
-   */
-  readonly linkStyle?: LinkStyle;
-
-  /**
-   * Decides the style of one link, overriding {@link linkStyle} for it. Returning `null` keeps
-   * {@link linkStyle}.
-   *
-   * Use it when one style for the whole content is wrong for some of its links. A caller forcing
-   * {@link LinkStyle.Markdown} over a note, for example, keeps a frontmatter wikilink a wikilink, because
-   * Obsidian reads a property value as a link only in that form.
-   *
-   * @default `undefined`
-   */
-  readonly linkStyleProvider?: (reference: Reference) => LinkStyle | null;
-
-  /**
-   * A new source path or file.
-   */
-  readonly newSourcePathOrFile: PathOrFile;
-
-  /**
-   * A range within {@link UpdateReferencesInContentParams.content}, in character offsets, restricting the pass
-   * to the links inside it. When omitted, every link is visited.
-   *
-   * A link is updated only when it is **fully contained** in the range; one that merely overlaps it is left
-   * alone, because rewriting part of a link corrupts it. Both bounds are inclusive, so a range whose
-   * offsets coincide exactly with a link's does include that link.
-   *
-   * A reference that carries no position within the content — a frontmatter link, a multi-link frontmatter
-   * value entry, or any canvas reference — is never in range and is skipped whenever a range is supplied.
-   *
-   * @default `undefined`
-   */
-  readonly offsetRange?: OffsetRange;
-
-  /**
-   * An old source path or file.
-   */
-  readonly oldSourcePathOrFile?: PathOrFile;
-
-  /**
-   * Whether to escape the alias.
-   *
-   * Applicable only if the result link style is {@link LinkStyle.Markdown}.
-   *
-   * If `true`: `[\*\*alias\*\*](link.md)`.
-   *
-   * If `false`: `[**alias**](link.md)`.
-   *
-   * @default `false`
-   */
-  readonly shouldEscapeAlias?: boolean;
-
-  /**
-   * Whether to include the attachment extension in the embed alias.
-   *
-   * Applicable only if {@link isEmptyEmbedAliasAllowed} is `false`.
-   *
-   * If `true`: `[foo.png](foo.png)`.
-   *
-   * If `false`: `[foo](foo.png)`.
-   *
-   * @default `false`
-   */
-  readonly shouldIncludeAttachmentExtensionToEmbedAlias?: boolean;
-
-  /**
-   * A predicate choosing links to leave unchanged: for each reference it returns `true` for, the converter is
-   * not called, so the link stays byte-for-byte as written — its path, style, angle brackets and leading dot
-   * included. Use it to exclude links the caller decides on, for example by their resolved target path.
-   *
-   * Applied after the {@link isReferenceInHeading | heading} skip and the offset range.
-   *
-   * `null` behaves like an absent key, so a predicate factory that returns `null` when nothing is excluded can be
-   * passed straight through.
-   *
-   * @default `undefined`
-   */
-  readonly shouldSkipReference?: ((reference: Reference) => boolean) | null;
-
-  /**
-   * Whether to leave every link inside a heading unchanged: it is neither converted nor restyled, so it
-   * stays byte-for-byte as written. A link in a heading is part of the heading's text, so rewriting it
-   * changes that text and breaks every `#heading` subpath pointing at the heading. See
-   * {@link isReferenceInHeading}.
-   *
-   * @default `false`
-   */
-  readonly shouldSkipReferencesInHeadings?: boolean;
-
-  /**
-   * Whether to update only embedded links.
-   */
-  readonly shouldUpdateEmbedOnlyLinks?: boolean;
-
-  /**
-   * Whether to update file name alias.
-   *
-   * @default `true`
-   */
-  readonly shouldUpdateFileNameAlias?: boolean;
-
-  /**
-   * Indicates if the link should use angle brackets.
-   *
-   * Applicable only if {@link linkStyle} is {@link LinkStyle.Markdown}.
-   *
-   * If `true`: `[alias](<path with spaces.md>)`.
-   *
-   * If `false`: `[alias](path%20with%20spaces.md)`.
-   *
-   * @default `false`
-   */
-  readonly shouldUseAngleBrackets?: boolean;
-
-  /**
-   * Indicates if the link should use a leading dot.
-   *
-   * Applicable only if {@link linkPathStyle} is {@link LinkPathStyle.RelativePathToTheSource}.
-   *
-   * If `true`: `[[./relative/path/to/target]]`
-   *
-   * If `false`: `[[relative/path/to/target]]`
-   *
-   * @default `false`
-   */
-  readonly shouldUseLeadingDotForRelativePaths?: boolean;
-
-  /**
-   * Indicates if the link should use a leading slash.
-   *
-   * Applicable only if {@link linkPathStyle} is {@link LinkPathStyle.AbsolutePathInVault}.
-   *
-   * If `true`: `[[/absolute/path/to/target]]`
-   *
-   * If `false`: `[[absolute/path/to/target]]`
-   *
-   * @default `false`
-   */
-  readonly shouldUseLeadingSlashForAbsolutePaths?: boolean;
 }
 
 /**
@@ -2662,6 +2667,7 @@ export function updateLink(params: UpdateLinkParams): string {
  */
 export async function updateReferencesInContent(params: UpdateReferencesInContentParams): Promise<string> {
   const {
+    abortSignal,
     app,
     content,
     isEmptyEmbedAliasAllowed,
@@ -2683,6 +2689,7 @@ export async function updateReferencesInContent(params: UpdateReferencesInConten
   } = params;
 
   return await editReferencesInContent(normalizeOptionalProperties<EditReferencesInContentParams>({
+    abortSignal,
     app,
     content,
     offsetRange,
