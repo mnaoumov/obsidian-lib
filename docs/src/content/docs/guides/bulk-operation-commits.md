@@ -29,7 +29,7 @@ await bulkOperationCommitComponent.runBulkOperation({
 });
 ```
 
-Register `undoCommandHandler` with the plugin's other command handlers. It offers "Undo a bulk operation..." on desktop while the setting is on.
+Register `undoCommandHandler` with the plugin's other command handlers. It offers `Undo a bulk operation...` on desktop while the setting is on.
 
 ## What lands in the repository
 
