@@ -1,5 +1,20 @@
 # CHANGELOG
 
+## 13.1.0
+
+This release has 4 new features and 1 documentation change. 2 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
+
+### New
+
+- **command-handlers:** command switches for submenu grouping and per-command menu visibility
+- **path-compatibility:** detect case-only and Unicode-form name collisions in one folder
+- **link:** export UpdateReferencesInContentParams and give updateReferencesInContent an abortSignal
+- **popovers:** suggest notes and headings for a whole-value link path field
+
+### Documentation
+
+- **setting-components:** add the missing component screenshots and a screenshot check
+
 ## 13.0.0
 
 This release has 1 breaking change, 3 new features, 1 fix and 2 documentation changes. 6 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
