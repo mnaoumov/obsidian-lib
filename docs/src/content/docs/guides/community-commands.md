@@ -5,9 +5,9 @@ description: Give users commands for bug reports, feature requests and GitHub di
 
 Register these handlers to give users three direct routes to your plugin's community. They open a browser page; the user reviews and submits the report or discussion on GitHub.
 
-1. [OpenBugReportCommandHandler](/obsidian-lib/api/command-handlers/open-bug-report-command-handler/OpenBugReportCommandHandler/) adds **Report a bug** (`report-bug`, `bug` icon), prefilling the plugin version and bug-report environment, plus any [diagnostics](#bug-report-diagnostics) the user agrees to include.
-2. [OpenFeatureRequestCommandHandler](/obsidian-lib/api/command-handlers/open-feature-request-command-handler/OpenFeatureRequestCommandHandler/) adds **Request a feature** (`request-feature`, `lightbulb` icon), prefilling only the plugin version.
-3. [OpenDiscussionCommandHandler](/obsidian-lib/api/command-handlers/open-discussion-command-handler/OpenDiscussionCommandHandler/) adds **Start a discussion** (`start-discussion`, `messages-square` icon), selecting a discussion category.
+1. [OpenBugReportCommandHandler](/obsidian-lib/api/command-handlers/open-bug-report-command-handler/OpenBugReportCommandHandler/) adds `Report a bug` (`report-bug`, `bug` icon), prefilling the plugin version and bug-report environment, plus any [diagnostics](#bug-report-diagnostics) the user agrees to include.
+2. [OpenFeatureRequestCommandHandler](/obsidian-lib/api/command-handlers/open-feature-request-command-handler/OpenFeatureRequestCommandHandler/) adds `Request a feature` (`request-feature`, `lightbulb` icon), prefilling only the plugin version.
+3. [OpenDiscussionCommandHandler](/obsidian-lib/api/command-handlers/open-discussion-command-handler/OpenDiscussionCommandHandler/) adds `Start a discussion` (`start-discussion`, `messages-square` icon), selecting a discussion category.
 
 ## Register the commands
 
@@ -44,7 +44,7 @@ GitHub [prefills issue form fields by their ids](https://docs.github.com/en/issu
 
 1. The bug form is `.github/ISSUE_TEMPLATE/bug_report.yml`. Give its fields the ids `plugin-version`, `obsidian-version`, `operating-system` and `environment`, as `BugReportIssueFormFieldId` declares. The environment includes the plugin, Obsidian and installer versions, platform, operating system (with the API level on Android), runtime (the Electron and Chromium versions on desktop, the Capacitor platform and its web view on mobile: the Android System WebView's version, or the iOS version, since WKWebView ships with iOS), device and other enabled plugins.
 
-   The device line holds only coarse values, because the report is pasted into a public issue: on mobile the manufacturer and model, `phone` or `tablet`, and `emulator` or `simulator` for a virtual device; everywhere the screen size in CSS pixels with the pixel ratio and, where Chromium answers it, the approximate memory from `navigator.deviceMemory`. The name the user gave the device, serial numbers and identifiers are never read. Nothing is collected before the user runs **Report a bug**, and nothing is sent anywhere: the report only becomes an issue-form link the user reviews and can edit before submitting. Say so in your plugin's README bug-report section, so users know what a report contains.
+   The device line holds only coarse values, because the report is pasted into a public issue: on mobile the manufacturer and model, `phone` or `tablet`, and `emulator` or `simulator` for a virtual device; everywhere the screen size in CSS pixels with the pixel ratio and, where Chromium answers it, the approximate memory from `navigator.deviceMemory`. The name the user gave the device, serial numbers and identifiers are never read. Nothing is collected before the user runs `Report a bug`, and nothing is sent anywhere: the report only becomes an issue-form link the user reviews and can edit before submitting. Say so in your plugin's README bug-report section, so users know what a report contains.
 2. The feature form is `.github/ISSUE_TEMPLATE/feature_request.yml`. Give its version input the id `plugin-version`, as `FeatureRequestIssueFormFieldId.PluginVersion` declares. No environment dump is collected. A missing plugin manifest produces `unknown` for the version.
 
 For example, the feature form can include:
