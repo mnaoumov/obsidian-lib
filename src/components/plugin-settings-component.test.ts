@@ -1045,3 +1045,73 @@ describe('PluginSettingsComponentBase reset, export and import', () => {
     expect(dataHandler.saveData).not.toHaveBeenCalled();
   });
 });
+
+describe('PluginSettingsComponentBase library record', () => {
+  it('should read the library record from data.json, keep it out of the settings, and save it back', async () => {
+    const dataHandler = new MockDataHandler({ __obsidianLib: { commandSwitches: { hiddenCommandIds: ['a'] } }, count: 1, name: 'n' });
+    const component = createComponent(dataHandler);
+    await component.loadWithPromises();
+
+    expect(component.getLibraryRecordValue('commandSwitches')).toEqual({ hiddenCommandIds: ['a'] });
+    expect(component.settings).toEqual({ count: 1, name: 'n' });
+
+    await component.editAndSave((settings) => {
+      settings.count = 2;
+    });
+    expect(dataHandler.data).toEqual({ __obsidianLib: { commandSwitches: { hiddenCommandIds: ['a'] } }, count: 2, name: 'n' });
+  });
+
+  it('should read a library record that is not an object as empty', async () => {
+    const component = createComponent(new MockDataHandler({ __obsidianLib: ['x'], count: 1 }));
+    await component.loadWithPromises();
+    expect(component.getLibraryRecordValue('commandSwitches')).toBeUndefined();
+  });
+
+  it('should write and delete a library record entry, saving the file', async () => {
+    const dataHandler = new MockDataHandler({ count: 1, name: 'n' });
+    const component = createComponent(dataHandler);
+    await component.loadWithPromises();
+
+    await component.setLibraryRecordValue('commandSwitches', { shouldAddCommandsToSubmenu: false });
+    expect(dataHandler.data).toEqual({ __obsidianLib: { commandSwitches: { shouldAddCommandsToSubmenu: false } }, count: 1, name: 'n' });
+
+    await component.setLibraryRecordValue('commandSwitches', undefined);
+    expect(dataHandler.data).toEqual({ count: 1, name: 'n' });
+  });
+
+  it('should keep the entry in memory only on a component with no settings properties', async () => {
+    const dataHandler = new MockDataHandler({ count: 1 });
+    const component = new PluginSettingsComponentBase<object>({
+      dataHandler,
+      pluginEventSource: createMockPluginEventSource(),
+      pluginSettingsClass: Object
+    });
+    await component.loadWithPromises();
+    dataHandler.saveData.mockClear();
+
+    await component.setLibraryRecordValue('commandSwitches', { shouldAddCommandsToSubmenu: true });
+    expect(component.getLibraryRecordValue('commandSwitches')).toEqual({ shouldAddCommandsToSubmenu: true });
+    expect(dataHandler.saveData).not.toHaveBeenCalled();
+  });
+
+  it('should export the library record, import it back, and clear it on a reset', async () => {
+    const dataHandler = new MockDataHandler({ __obsidianLib: { commandSwitches: { hiddenCommandIds: ['a'] } }, count: 1, name: 'n' });
+    const component = createComponent(dataHandler);
+    await component.loadWithPromises();
+
+    const json = await component.exportToJson();
+    expect(JSON.parse(json)).toEqual({ __obsidianLib: { commandSwitches: { hiddenCommandIds: ['a'] } }, count: 1, name: 'n' });
+
+    const result = await component.importFromJson(JSON.stringify({ __obsidianLib: { commandSwitches: { hiddenCommandIds: ['b'] } }, count: 1, name: 'n' }));
+    expect(result.unknownPropertyNames).toEqual([]);
+    expect(component.getLibraryRecordValue('commandSwitches')).toEqual({ hiddenCommandIds: ['b'] });
+    expect(dataHandler.data).toEqual({ __obsidianLib: { commandSwitches: { hiddenCommandIds: ['b'] } }, count: 1, name: 'n' });
+
+    await component.importFromJson(JSON.stringify({ __obsidianLib: { commandSwitches: { hiddenCommandIds: ['b'] } }, count: 3, name: 'n' }));
+    expect(dataHandler.data).toEqual({ __obsidianLib: { commandSwitches: { hiddenCommandIds: ['b'] } }, count: 3, name: 'n' });
+
+    await component.resetToDefaults();
+    expect(component.getLibraryRecordValue('commandSwitches')).toBeUndefined();
+    expect(dataHandler.data).toEqual({ count: 0, name: 'default' });
+  });
+});

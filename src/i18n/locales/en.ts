@@ -56,6 +56,16 @@ export const en = {
       rootFolder: '(vault root)',
       title: 'Code block builder'
     },
+    commandSwitches: {
+      allCommandsDescription: 'Hide all takes every command below out of the context menus; they still run from the command palette and their hotkeys. Reset shows every command again and puts the submenu setting back on its default.',
+      allCommandsName: 'All commands',
+      commandDescription: 'Whether the context menus offer this command. It still runs from the command palette and its hotkeys either way.',
+      heading: 'Commands and menus',
+      hideAll: 'Hide all',
+      reset: 'Reset',
+      submenuDescription: 'Whether the commands this plugin adds to a context menu (the editor menu, the margin menu, and the file and folder menus) are grouped under one entry that opens them as a submenu. With it off, every command is listed in the menu itself.',
+      submenuName: 'Group commands into a submenu'
+    },
     dataview: {
       itemsPerPage: 'Items per page:',
       jumpToPage: 'Jump to page:',

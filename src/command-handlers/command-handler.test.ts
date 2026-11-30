@@ -17,8 +17,12 @@ import type {
   CommandHandlerConstructorParams,
   CommandHandlerRegistrationContext
 } from './command-handler.ts';
+import type { CommandSwitches } from './command-switches.ts';
 
-import { CommandHandler } from './command-handler.ts';
+import {
+  CommandHandler,
+  isMethodOverridden
+} from './command-handler.ts';
 
 class TestCommandHandler extends CommandHandler {
   public override buildCommand(): Command {
@@ -27,6 +31,20 @@ class TestCommandHandler extends CommandHandler {
       id: this.id,
       name: this.name
     };
+  }
+
+  public exposeIsShownInMenus(): boolean {
+    return this.isShownInMenus();
+  }
+
+  public exposeSwitchesSubmenu(): boolean | null {
+    return this.getCommandSwitchesShouldAddCommandToSubmenu();
+  }
+}
+
+class OverridingCommandHandler extends TestCommandHandler {
+  public override isMenuCommand(): boolean {
+    return true;
   }
 }
 
@@ -78,5 +96,38 @@ describe('CommandHandler', () => {
     await expect(handler.onRegistered(createContext())).rejects.toThrow(
       'Command handler \'my-cmd\' is already registered.'
     );
+  });
+
+  it('should not be a menu command by default', () => {
+    expect(new TestCommandHandler(createParams()).isMenuCommand()).toBe(false);
+  });
+
+  it('should show the command and leave the submenu alone while no switches are attached', async () => {
+    const handler = new TestCommandHandler(createParams());
+    expect(handler.exposeIsShownInMenus()).toBe(true);
+    expect(handler.exposeSwitchesSubmenu()).toBeNull();
+
+    await handler.onRegistered({ ...createContext(), commandSwitchesProvider: () => null });
+    expect(handler.exposeIsShownInMenus()).toBe(true);
+    expect(handler.exposeSwitchesSubmenu()).toBeNull();
+  });
+
+  it('should read the attached switches at call time', async () => {
+    let switches: CommandSwitches | null = null;
+    const handler = new TestCommandHandler(createParams({ id: 'my-cmd' }));
+    await handler.onRegistered({ ...createContext(), commandSwitchesProvider: () => switches });
+
+    const isCommandShownInMenus = vi.fn(() => false);
+    switches = { isCommandShownInMenus, shouldAddCommandsToSubmenu: false };
+    expect(handler.exposeIsShownInMenus()).toBe(false);
+    expect(isCommandShownInMenus).toHaveBeenCalledWith('my-cmd');
+    expect(handler.exposeSwitchesSubmenu()).toBe(false);
+  });
+});
+
+describe('isMethodOverridden', () => {
+  it('should tell an overriding subclass from the base implementation', () => {
+    expect(isMethodOverridden(new TestCommandHandler(createParams()), TestCommandHandler, 'isMenuCommand')).toBe(false);
+    expect(isMethodOverridden(new OverridingCommandHandler(createParams()), TestCommandHandler, 'isMenuCommand')).toBe(true);
   });
 });

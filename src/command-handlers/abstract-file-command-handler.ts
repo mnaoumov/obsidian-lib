@@ -24,6 +24,7 @@ import type {
   CommandHandlerRegistrationContext
 } from './command-handler.ts';
 
+import { isMethodOverridden } from './command-handler.ts';
 import { GlobalCommandHandler } from './global-command-handler.ts';
 
 /**
@@ -256,6 +257,18 @@ export abstract class AbstractFileCommandHandler extends GlobalCommandHandler {
   }
 
   /**
+   * Whether the command can appear in a context menu: whether the subclass overrides
+   * {@link shouldAddToAbstractFileMenu} or {@link shouldAddToAbstractFilesMenu}. `FileCommandHandler` and
+   * `FolderCommandHandler` ask the same of their own file and folder hooks.
+   *
+   * @returns Whether the command is a context-menu command.
+   */
+  public override isMenuCommand(): boolean {
+    return isMethodOverridden(this, AbstractFileCommandHandler, 'shouldAddToAbstractFileMenu')
+      || isMethodOverridden(this, AbstractFileCommandHandler, 'shouldAddToAbstractFilesMenu');
+  }
+
+  /**
    * Registers file-menu and files-menu event handlers.
    *
    * @param context - The registration context.
@@ -381,14 +394,16 @@ export abstract class AbstractFileCommandHandler extends GlobalCommandHandler {
    * contributed item in a plugin-titled parent entry forces this off, because a section submenu
    * declared here would make `Menu.sort()` nest a second plugin-titled entry inside the first.
    *
-   * When neither sets a value, {@link getDefaultShouldAddCommandToSubmenu} decides. Override that hook, not
-   * this method, to supply a fallback such as a plugin setting, so a registration that forces the flag off
-   * still wins.
+   * Next come the user's command switches, when the settings tab component attached them, then the constructor
+   * value. When none of those sets a value, {@link getDefaultShouldAddCommandToSubmenu} decides. Override that
+   * hook, not this method, to supply a fallback such as a plugin setting, so a registration that forces the flag
+   * off still wins.
    *
    * @returns Whether to add to a submenu.
    */
   protected shouldAddCommandToSubmenu(): boolean {
-    return this._registrationShouldAddCommandToSubmenu ?? this._shouldAddCommandToSubmenu ?? this.getDefaultShouldAddCommandToSubmenu();
+    return this._registrationShouldAddCommandToSubmenu ?? this.getCommandSwitchesShouldAddCommandToSubmenu() ?? this._shouldAddCommandToSubmenu
+      ?? this.getDefaultShouldAddCommandToSubmenu();
   }
 
   /**
@@ -436,7 +451,7 @@ export abstract class AbstractFileCommandHandler extends GlobalCommandHandler {
       source
     } = params;
     if (
-      !this.shouldAddToAbstractFileMenu({
+      !this.isShownInMenus() || !this.shouldAddToAbstractFileMenu({
         abstractFile,
         leaf,
         source
@@ -470,7 +485,7 @@ export abstract class AbstractFileCommandHandler extends GlobalCommandHandler {
       source
     } = params;
     if (
-      !this.shouldAddToAbstractFilesMenu({
+      !this.isShownInMenus() || !this.shouldAddToAbstractFilesMenu({
         abstractFiles,
         leaf,
         source

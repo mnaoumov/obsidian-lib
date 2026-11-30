@@ -59,6 +59,17 @@ import { ComponentEx } from './component-ex.ts';
  */
 const JSON_INDENT = 2;
 
+/**
+ * The `data.json` key of the record this library keeps beside a plugin's own settings, such as the command
+ * switches. A wire format between plugin versions and devices: the record is a plain JSON object, and its
+ * entries are only ever added.
+ */
+export const LIBRARY_RECORD_KEY = '__obsidianLib';
+
+function parseLibraryRecord(value: unknown): GenericObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? { ...(value as GenericObject) } : {};
+}
+
 const defaultTransformer = new GroupTransformer([
   new SkipPrivatePropertyTransformer(),
   new DateTransformer(),
@@ -273,6 +284,8 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
   private lastSavedState: PluginSettingsState<PluginSettings>;
 
   private readonly legacySettingsConverters: ((record: GenericObject) => void)[] = [];
+
+  private libraryRecord: GenericObject = {};
   private readonly loadedFromFileResolvers: (() => void)[] = [];
   private readonly propertyNames: PropertyNames<PluginSettings>[];
 
@@ -341,6 +354,17 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
   }
 
   /**
+   * Reads one entry of the record this library keeps in `data.json` beside the plugin's own settings, under
+   * {@link LIBRARY_RECORD_KEY}.
+   *
+   * @param key - The entry key.
+   * @returns The stored value, or `undefined` when the entry is absent.
+   */
+  public getLibraryRecordValue(key: string): unknown {
+    return this.libraryRecord[key];
+  }
+
+  /**
    * Lists the recovery copies of `data.json` kept on this device: copies of a file that did not parse, and of a file
    * whose stored values a first save would have dropped or changed.
    *
@@ -388,8 +412,9 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
     }
 
     const unknownPropertyNames: string[] = [];
+    const libraryRecord = parseLibraryRecord((data as GenericObject)[LIBRARY_RECORD_KEY]);
     const settings = await this.rawRecordToSettings(data as GenericObject, unknownPropertyNames);
-    await this.replaceAllSettings(settings, context);
+    await this.replaceAllSettings(settings, context, libraryRecord);
     const invalidPropertyNames = this.propertyNames.filter((propertyName) => this.currentState.validationMessages[propertyName] !== '');
     return { invalidPropertyNames, unknownPropertyNames };
   }
@@ -439,6 +464,9 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
       // default record. Without it a user who never changed a setting has no `data.json` at all, looks
       // exactly like a fresh install, and silently picks up every default a later release changes.
       const rawRecord = (data ?? {}) as GenericObject;
+      // Read from the raw record, before the transformer runs: its SkipPrivatePropertyTransformer drops every
+      // _-prefixed key, which is also what keeps this record out of the settings and the unknown-key list.
+      this.libraryRecord = parseLibraryRecord(rawRecord[LIBRARY_RECORD_KEY]);
       const parsedSettings = await this.rawRecordToSettings(rawRecord);
       const validationResult = await this.validate(parsedSettings);
 
@@ -620,7 +648,7 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
    */
   public async resetToDefaults(context?: unknown): Promise<void> {
     this.ensureLoaded();
-    await this.replaceAllSettings(new this.pluginSettingsClass(), context);
+    await this.replaceAllSettings(new this.pluginSettingsClass(), context, {});
   }
 
   /**
@@ -702,6 +730,30 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
       context
     );
     this.lastSavedState = await this.cloneState(this.currentState);
+  }
+
+  /**
+   * Writes one entry of the record this library keeps in `data.json` beside the plugin's own settings, and saves
+   * the file. `undefined` deletes the entry.
+   *
+   * A component with no settings properties (the placeholder `PluginBase` adds before the plugin's own) keeps the
+   * entry in memory only, because its save would write nothing but this record over the plugin's settings.
+   *
+   * @param key - The entry key.
+   * @param value - The value, a plain JSON value, or `undefined` to delete the entry.
+   * @returns A {@link Promise} that resolves when the file is saved.
+   */
+  public async setLibraryRecordValue(key: string, value: unknown): Promise<void> {
+    this.ensureLoaded();
+    const libraryRecord: GenericObject = Object.fromEntries(Object.entries(this.libraryRecord).filter(([entryKey]) => entryKey !== key));
+    if (value !== undefined) {
+      libraryRecord[key] = value;
+    }
+    this.libraryRecord = libraryRecord;
+    if (this.propertyNames.length === 0) {
+      return;
+    }
+    await this.saveToFileImpl();
   }
 
   /**
@@ -963,23 +1015,24 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
     return settings;
   }
 
-  private async replaceAllSettings(newSettings: PluginSettings, context: unknown): Promise<void> {
+  private async replaceAllSettings(newSettings: PluginSettings, context: unknown, newLibraryRecord: GenericObject): Promise<void> {
+    const currentRecord = await this.settingsToRawRecord(this.currentState.inputValues);
+    const oldLibraryRecord = this.libraryRecord;
+    this.libraryRecord = newLibraryRecord;
+    const newRecord = await this.settingsToRawRecord(newSettings);
+    this.libraryRecord = oldLibraryRecord;
     const recoveryStore = this.dataHandler.recoveryStore;
-    if (recoveryStore) {
-      const currentRecord = await this.settingsToRawRecord(this.currentState.inputValues);
-      const newRecord = await this.settingsToRawRecord(newSettings);
-      if (!isDeepEqual(currentRecord, newRecord)) {
-        try {
-          await recoveryStore.keep({
-            path: 'data.json',
-            rawText: JSON.stringify(currentRecord, undefined, JSON_INDENT),
-            reason: SettingsRecoveryReason.LossyRewrite
-          });
-        } catch (error) {
-          // The user confirmed the replacement, and could export the settings first, so a store that cannot keep a
-          // copy (no IndexedDB on this device) must not make reset and import impossible.
-          console.error(new Error('Could not keep a recovery copy of the settings before replacing them.', { cause: error }));
-        }
+    if (recoveryStore && !isDeepEqual(currentRecord, newRecord)) {
+      try {
+        await recoveryStore.keep({
+          path: 'data.json',
+          rawText: JSON.stringify(currentRecord, undefined, JSON_INDENT),
+          reason: SettingsRecoveryReason.LossyRewrite
+        });
+      } catch (error) {
+        // The user confirmed the replacement, and could export the settings first, so a store that cannot keep a
+        // copy (no IndexedDB on this device) must not make reset and import impossible.
+        console.error(new Error('Could not keep a recovery copy of the settings before replacing them.', { cause: error }));
       }
     }
 
@@ -988,6 +1041,11 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
         settings[propertyName] = newSettings[propertyName];
       }
     });
+    this.libraryRecord = newLibraryRecord;
+    // `saveToFile` writes only when a setting changed, so a change to the library record alone is written here.
+    if (!isDeepEqual(oldLibraryRecord, newLibraryRecord) && isDeepEqual(this.lastSavedState.inputValues, this.currentState.inputValues)) {
+      await this.saveToFileImpl();
+    }
     await this.saveToFile(context);
   }
 
@@ -1016,7 +1074,11 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
 
     await this.onSavingRecord(rawRecord);
 
-    return this.getTransformer().transformObjectRecursively(rawRecord);
+    const transformedRecord = this.getTransformer().transformObjectRecursively(rawRecord);
+    if (Object.keys(this.libraryRecord).length > 0) {
+      transformedRecord[LIBRARY_RECORD_KEY] = this.libraryRecord;
+    }
+    return transformedRecord;
   }
 }
 

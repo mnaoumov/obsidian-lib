@@ -12,7 +12,10 @@ import type {
   TFolder as TFolderOriginal
 } from 'obsidian';
 
-import { noopAsync } from '@mnaoumov/typescript-lib/function';
+import {
+  noop,
+  noopAsync
+} from '@mnaoumov/typescript-lib/function';
 import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import {
@@ -479,5 +482,25 @@ describe('FolderCommandHandler', () => {
       const command = handler.buildCommand();
       expect(command.checkCallback?.(true)).toBe(false);
     });
+  });
+});
+
+describe('FolderCommandHandler.isMenuCommand', () => {
+  class PaletteOnlyHandler extends FolderCommandHandler {
+    protected override executeFolder(): void {
+      noop();
+    }
+  }
+
+  const overriddenHookNames = ['shouldAddToFolderMenu', 'shouldAddToFoldersMenu', 'shouldAddToAbstractFileMenu', 'shouldAddToAbstractFilesMenu'];
+
+  it('should not be a menu command when no menu hook is overridden', () => {
+    expect(new PaletteOnlyHandler({ icon: 'i', id: 'id', name: 'Name' }).isMenuCommand()).toBe(false);
+  });
+
+  it.each(overriddenHookNames)('should be a menu command when %s is overridden', (hookName) => {
+    class MenuHandler extends PaletteOnlyHandler {}
+    Object.defineProperty(MenuHandler.prototype, hookName, { value: (): boolean => true });
+    expect(new MenuHandler({ icon: 'i', id: 'id', name: 'Name' }).isMenuCommand()).toBe(true);
   });
 });
