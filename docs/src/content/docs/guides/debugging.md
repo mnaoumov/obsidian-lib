@@ -20,7 +20,7 @@ By default, none of the debug messages are shown. You have to enable the debug n
 The easiest route for a plugin user is the [`Advanced Debug Mode`](https://community.obsidian.md/plugins/advanced-debug-mode) plugin:
 
 1. Install and enable `Advanced Debug Mode`.
-2. Either run the command **`Advanced Debug Mode`: Open plugin debug messages** and tick the plugin in the view it opens, or run **`Advanced Debug Mode`: Toggle debug messages for a plugin...** and pick the plugin.
+2. Either run the command `Advanced Debug Mode: Open plugin debug messages` and tick the plugin in the view it opens, or run `Advanced Debug Mode: Toggle debug messages for a plugin...` and pick the plugin.
 
 `Advanced Debug Mode`'s settings also let you edit the debug namespaces directly.
 
@@ -71,7 +71,7 @@ The member is `protected`, so call it from inside your plugin class.
 
 ## Cancelling a runaway operation
 
-A vault-wide operation that turns out to be slower, or wronger, than expected can be aborted with the **`Advanced Debug Mode`: Abort the running operation** command, or from the console:
+A vault-wide operation that turns out to be slower, or wronger, than expected can be aborted with the `Advanced Debug Mode: Abort the running operation` command, or from the console:
 
 ```javascript
 globalThis[Symbol.for('@mnaoumov/typescript-lib/state')].values.sharedAbortController.value.abort();
