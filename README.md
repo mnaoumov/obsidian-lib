@@ -16,15 +16,15 @@ npm install @mnaoumov/obsidian-lib
 
 The guides and the API reference are at [mnaoumov.dev/obsidian-lib](https://mnaoumov.dev/obsidian-lib/).
 
-Register custom global and instance functions for Bases with the [formula-function helpers](./docs/src/content/docs/guides/bases-formula-functions.md).
+Register custom global and instance functions for Bases with the [formula-function helpers](https://mnaoumov.dev/obsidian-lib/guides/bases-formula-functions/).
 
-Apply behavior to the main window and existing or future popouts with the [window helpers](./docs/src/content/docs/guides/windows.md), with cleanup when the window closes or the owner unloads.
+Apply behavior to the main window and existing or future popouts with the [window helpers](https://mnaoumov.dev/obsidian-lib/guides/windows/), with cleanup when the window closes or the owner unloads.
 
-Keep plugin state with the workspace layout, so each saved workspace restores its own values, with [workspace layout state](./docs/src/content/docs/guides/workspace-layout-state.md).
+Keep plugin state with the workspace layout, so each saved workspace restores its own values, with [workspace layout state](https://mnaoumov.dev/obsidian-lib/guides/workspace-layout-state/).
 
-Share one loaded component per key among several panels, and unload it after the last one closes, with [shared component pools](./docs/src/content/docs/guides/shared-component-pools.md).
+Share one loaded component per key among several panels, and unload it after the last one closes, with [shared component pools](https://mnaoumov.dev/obsidian-lib/guides/shared-component-pools/).
 
-Let users group a plugin's context-menu commands under one submenu and show or hide each of them, from a settings section the tab adds by itself, with [command switches](./docs/src/content/docs/guides/command-switches.md).
+Let users group a plugin's context-menu commands under one submenu and show or hide each of them, from a settings section the tab adds by itself, with [command switches](https://mnaoumov.dev/obsidian-lib/guides/command-switches/).
 
 ## Where it fits
 
