@@ -71,6 +71,7 @@ describe('PluginMarkdownCodeBlockProcessorRegistrar', () => {
   describe('with a lifetime owner', () => {
     interface CodeBlockRendererStatics {
       codeBlockPostProcessors?: Record<string, unknown>; // eslint-disable-line typescript-dev-toolkit/readonly-interface-members -- The test installs and removes the statics the mock lacks.
+      registerCodeBlockPostProcessor?: (language: string, handler: unknown) => void; // eslint-disable-line typescript-dev-toolkit/readonly-interface-members -- The test installs and removes the statics the mock lacks.
       unregisterCodeBlockPostProcessor?: (language: string) => void; // eslint-disable-line typescript-dev-toolkit/readonly-interface-members -- The test installs and removes the statics the mock lacks.
     }
 
@@ -80,6 +81,13 @@ describe('PluginMarkdownCodeBlockProcessorRegistrar', () => {
     beforeEach(() => {
       codeBlockPostProcessors = {};
       statics.codeBlockPostProcessors = codeBlockPostProcessors;
+      statics.registerCodeBlockPostProcessor = (language: string, handler: unknown): void => {
+        // Mirrors Obsidian `1.15.1`'s own check and its message. `Object.hasOwn` would narrow `language` to `never` below.
+        if (Object.keys(codeBlockPostProcessors).includes(language)) {
+          throw new Error(`Code block postprocessor for language ${language} is already registered`);
+        }
+        codeBlockPostProcessors[language] = handler;
+      };
       statics.unregisterCodeBlockPostProcessor = (language: string): void => {
         // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- Mirrors how Obsidian removes a language.
         delete codeBlockPostProcessors[language];
@@ -88,6 +96,7 @@ describe('PluginMarkdownCodeBlockProcessorRegistrar', () => {
 
     afterEach(() => {
       delete statics.codeBlockPostProcessors;
+      delete statics.registerCodeBlockPostProcessor;
       delete statics.unregisterCodeBlockPostProcessor;
     });
 
@@ -117,9 +126,12 @@ describe('PluginMarkdownCodeBlockProcessorRegistrar', () => {
       const context = strictProxy<MarkdownPostProcessorContext>({});
       await registeredHandler('source', element, context);
       expect(handler).toHaveBeenCalledWith('source', element, context);
+      const registerPostProcessorSpy = vi.spyOn(MarkdownPreviewRenderer, 'registerPostProcessor');
       expect(() => registrar.registerMarkdownCodeBlockProcessor({ handler, language: 'owned', lifetimeOwner: owner })).toThrow(
         'Code block postprocessor for language owned is already registered'
       );
+      expect(registerPostProcessorSpy).not.toHaveBeenCalled();
+      registerPostProcessorSpy.mockRestore();
 
       owner.unload();
       expect(codeBlockPostProcessors).not.toHaveProperty('owned');
