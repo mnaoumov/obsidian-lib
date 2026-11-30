@@ -12,14 +12,19 @@ import {
 } from 'vitest';
 
 import type { CommandHandlerComponent } from '../command-handlers/command-handler-component.ts';
+import type { ChangelogNoticeController } from '../plugin/changelog-notice-controller.ts';
 
+import { ShowChangelogOn } from '../changelog-notice.ts';
 import { PluginSettingsTabBase } from '../plugin/plugin-settings-tab.ts';
+import { ChangelogNoticeComponent } from './changelog-notice-component.ts';
 import { PluginSettingsTabComponent } from './plugin-settings-tab-component.ts';
 
 describe('PluginSettingsTabComponent', () => {
   function createMockPlugin(): Plugin {
     return strictProxy<Plugin>({
-      addSettingTab: vi.fn()
+      addSettingTab: vi.fn(),
+      app: { workspace: { onLayoutReady: vi.fn() } },
+      manifest: { id: 'sample-plugin', name: 'Sample Plugin', version: '1.0.0' }
     });
   }
 
@@ -43,13 +48,16 @@ describe('PluginSettingsTabComponent', () => {
   function createLibraryTab(): PluginSettingsTabBase<object> {
     const tab = Object.create(PluginSettingsTabBase.prototype) as PluginSettingsTabBase<object>;
     Object.assign(tab, {
+      attachChangelogNotice: vi.fn(() => changelogNoticeController),
       attachCommandSwitches: vi.fn(() => switches),
+      detachChangelogNotice: vi.fn(),
       detachCommandSwitches: vi.fn()
     });
     return tab;
   }
 
   const switches = { isCommandShownInMenus: (): boolean => true, shouldAddCommandsToSubmenu: true };
+  const changelogNoticeController = strictProxy<ChangelogNoticeController>({});
 
   function createCommandHandlerComponent(): CommandHandlerComponent {
     return strictProxy<CommandHandlerComponent>({ setCommandSwitches: vi.fn() });
@@ -97,5 +105,35 @@ describe('PluginSettingsTabComponent', () => {
     other.unload();
     expect(commandHandlerComponent.setCommandSwitches).toHaveBeenCalledTimes(2);
     expect(commandHandlerComponent.setCommandSwitches).toHaveBeenCalledWith(null);
+  });
+
+  it('should attach the changelog notice to a library tab, with its default, and detach it on unload', () => {
+    const pluginSettingsTab = createLibraryTab();
+    const component = new PluginSettingsTabComponent({ plugin: createMockPlugin(), pluginSettingsTab });
+    component.load();
+    expect(pluginSettingsTab.attachChangelogNotice).toHaveBeenCalledWith({ defaultShowChangelogOn: ShowChangelogOn.MajorAndMinorUpdates });
+    expect(component._children.some((child) => child instanceof ChangelogNoticeComponent)).toBe(true);
+    component.unload();
+    expect(pluginSettingsTab.detachChangelogNotice).toHaveBeenCalledOnce();
+
+    const majorTab = createLibraryTab();
+    new PluginSettingsTabComponent({
+      changelogUrlProvider: (): null => null,
+      defaultShowChangelogOn: ShowChangelogOn.MajorUpdates,
+      gitHubRepo: 'owner/repo',
+      plugin: createMockPlugin(),
+      pluginSettingsTab: majorTab
+    }).load();
+    expect(majorTab.attachChangelogNotice).toHaveBeenCalledWith({ defaultShowChangelogOn: ShowChangelogOn.MajorUpdates });
+  });
+
+  it('should attach no changelog notice when switched off or for a tab of another kind', () => {
+    const offTab = createLibraryTab();
+    new PluginSettingsTabComponent({ plugin: createMockPlugin(), pluginSettingsTab: offTab, shouldShowChangelogNotice: false }).load();
+    expect(offTab.attachChangelogNotice).not.toHaveBeenCalled();
+
+    const other = new PluginSettingsTabComponent({ plugin: createMockPlugin(), pluginSettingsTab: createMockSettingsTab() });
+    other.load();
+    expect(other._children).toHaveLength(0);
   });
 });

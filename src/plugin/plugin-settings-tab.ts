@@ -58,6 +58,10 @@ import type { SettingEx } from '../setting-ex.ts';
 import type { SettingsRecoveryCopy } from '../settings-recovery.ts';
 import type { ValidationMessageHolder } from '../validation.ts';
 
+import {
+  isShowChangelogOn,
+  ShowChangelogOn
+} from '../changelog-notice.ts';
 import { registerAsyncEvent } from '../components/async-events-component.ts';
 import { ComponentEx } from '../components/component-ex.ts';
 import { PluginSettingsImportError } from '../components/plugin-settings-component.ts';
@@ -76,6 +80,7 @@ import { getTextBasedComponentValue } from '../setting-components/text-based-com
 import { getValidatorComponent } from '../setting-components/validator-component.ts';
 import { adoptSettingEx } from '../setting-ex.ts';
 import { isValidationMessageHolder } from '../validation.ts';
+import { ChangelogNoticeController } from './changelog-notice-controller.ts';
 import { CommandSwitchesController } from './command-switches-controller.ts';
 import { addPluginCssClasses } from './plugin-context.ts';
 
@@ -152,6 +157,16 @@ export interface BindOptionsExtended<
    * @returns The value to set on the UI component.
    */
   readonly pluginSettingsToComponentValueConverter: (pluginSettingsValue: ReadonlyDeep<PluginSettings[PropertyName]>) => UIValue;
+}
+
+/**
+ * Parameters for {@link PluginSettingsTabBase.attachChangelogNotice}.
+ */
+export interface PluginSettingsTabBaseAttachChangelogNoticeParams {
+  /**
+   * Which updates show a changelog notice while the user has not chosen.
+   */
+  readonly defaultShowChangelogOn: ShowChangelogOn;
 }
 
 /**
@@ -298,9 +313,18 @@ export interface PluginSettingsTabBaseSettingExParams {
 export type PluginSettingsTabBaseSettingGroupExParams = Except<SettingDefinitionGroup, 'type'>;
 
 /**
- * A row of the `Commands and menus` section, rendered declaratively or imperatively alike.
+ * A section the library adds to the tab (`Commands and menus`, `Updates`), rendered declaratively or imperatively
+ * alike.
  */
-interface CommandSwitchesRow {
+interface LibrarySection {
+  readonly heading: string;
+  readonly rows: readonly LibrarySectionRow[];
+}
+
+/**
+ * A row of a {@link LibrarySection}.
+ */
+interface LibrarySectionRow {
   readonly desc: string;
   readonly name: string;
   readonly render: (setting: SettingEx) => void;
@@ -468,6 +492,7 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
   }
 
   private _isOpen = false;
+  private changelogNoticeController: ChangelogNoticeController | null = null;
   private commandSwitchesController: CommandSwitchesController | null = null;
   private readonly component: PluginSettingsTabEventsComponent<PluginSettings>;
   private currentRenderComponent: ComponentEx | null = null;
@@ -495,6 +520,24 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
       onSaveSettings: (newState, oldState, context): Promisable<void> => this.onSaveSettings({ context, newState, oldState }),
       pluginSettingsComponent: this.pluginSettingsComponent
     });
+  }
+
+  /**
+   * Attaches the changelog notice state: the tab gains an `Updates` section with the `Show changelog on` setting,
+   * stored in the plugin's `data.json`, and the returned controller is what the changelog notice reads.
+   *
+   * `PluginSettingsTabComponent` calls it on load when its `shouldShowChangelogNotice` option is on; nothing else
+   * should.
+   *
+   * @param params - The parameters.
+   * @returns The controller.
+   */
+  public attachChangelogNotice(params: PluginSettingsTabBaseAttachChangelogNoticeParams): ChangelogNoticeController {
+    this.changelogNoticeController = new ChangelogNoticeController({
+      defaultShowChangelogOn: params.defaultShowChangelogOn,
+      pluginSettingsComponent: castTo<PluginSettingsComponentBase<object>>(this.pluginSettingsComponent)
+    });
+    return this.changelogNoticeController;
   }
 
   /**
@@ -730,6 +773,13 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
   }
 
   /**
+   * Detaches the changelog notice state {@link attachChangelogNotice} attached, removing the section.
+   */
+  public detachChangelogNotice(): void {
+    this.changelogNoticeController = null;
+  }
+
+  /**
    * Detaches the command switches {@link attachCommandSwitches} attached, removing the section.
    */
   public detachCommandSwitches(): void {
@@ -739,18 +789,16 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
   /**
    * Renders the plugin settings tab.
    *
-   * An imperative tab gets the `Commands and menus` section after whatever {@link displayLegacy} rendered, while
-   * command switches are attached.
+   * An imperative tab gets the `Commands and menus` and `Updates` sections after whatever {@link displayLegacy}
+   * rendered, while the command switches and the changelog notice are attached.
    */
   public override display(): void {
     this.displayLegacy();
-    if (!this.commandSwitchesController) {
-      return;
-    }
-
-    new SettingClass(this.containerEl).setName(t(($) => $.obsidianLib.commandSwitches.heading)).setHeading();
-    for (const row of this.commandSwitchesRows(this.commandSwitchesController)) {
-      row.render(adoptSettingEx(new SettingClass(this.containerEl).setName(row.name).setDesc(row.desc)));
+    for (const section of this.getLibrarySections()) {
+      new SettingClass(this.containerEl).setName(section.heading).setHeading();
+      for (const row of section.rows) {
+        row.render(adoptSettingEx(new SettingClass(this.containerEl).setName(row.name).setDesc(row.desc)));
+      }
     }
   }
 
@@ -791,7 +839,19 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
   public override getSettingDefinitions(): SettingDefinitionItem[] {
     const items = this.getSettingDefinitionItems();
     // An empty list is what makes Obsidian call `display()` instead, so an imperative tab gets the section there.
-    return items.length === 0 || !this.commandSwitchesController ? items : [...items, this.commandSwitchesGroupEx(this.commandSwitchesController)];
+    if (items.length === 0) {
+      return items;
+    }
+
+    return [
+      ...items,
+      ...this.getLibrarySections().map((section) =>
+        this.settingGroupEx({
+          heading: section.heading,
+          items: section.rows.map((row) => this.settingEx(row))
+        })
+      )
+    ];
   }
 
   /**
@@ -998,14 +1058,30 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
     this.currentRenderComponent = this.createRenderComponent();
   }
 
-  private commandSwitchesGroupEx(controller: CommandSwitchesController): SettingDefinitionGroup {
-    return this.settingGroupEx({
-      heading: t(($) => $.obsidianLib.commandSwitches.heading),
-      items: this.commandSwitchesRows(controller).map((row) => this.settingEx(row))
-    });
+  private changelogNoticeRows(controller: ChangelogNoticeController): LibrarySectionRow[] {
+    return [{
+      desc: t(($) => $.obsidianLib.changelogNotice.showChangelogOnDescription),
+      name: t(($) => $.obsidianLib.changelogNotice.showChangelogOnName),
+      render: (setting): void => {
+        setting.addDropdown((dropdown) => {
+          dropdown.addOptions({
+            [ShowChangelogOn.EveryUpdate]: t(($) => $.obsidianLib.changelogNotice.everyUpdate),
+            [ShowChangelogOn.MajorAndMinorUpdates]: t(($) => $.obsidianLib.changelogNotice.majorAndMinorUpdates),
+            [ShowChangelogOn.MajorUpdates]: t(($) => $.obsidianLib.changelogNotice.majorUpdates),
+            [ShowChangelogOn.Never]: t(($) => $.obsidianLib.changelogNotice.never)
+          });
+          dropdown.setValue(controller.showChangelogOn);
+          dropdown.onChange((value) => {
+            if (isShowChangelogOn(value)) {
+              invokeAsyncSafely(() => controller.setShowChangelogOn(value));
+            }
+          });
+        });
+      }
+    }];
   }
 
-  private commandSwitchesRows(controller: CommandSwitchesController): CommandSwitchesRow[] {
+  private commandSwitchesRows(controller: CommandSwitchesController): LibrarySectionRow[] {
     return [
       {
         desc: t(($) => $.obsidianLib.commandSwitches.submenuDescription),
@@ -1035,7 +1111,7 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
           });
         }
       },
-      ...controller.getMenuCommands().map((menuCommand): CommandSwitchesRow => ({
+      ...controller.getMenuCommands().map((menuCommand): LibrarySectionRow => ({
         desc: t(($) => $.obsidianLib.commandSwitches.commandDescription),
         name: menuCommand.name,
         render: (setting): void => {
@@ -1095,6 +1171,17 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
         title: t(($) => $.obsidianLib.settingsManagement.copyManuallyTitle)
       });
     }
+  }
+
+  private getLibrarySections(): LibrarySection[] {
+    const sections: LibrarySection[] = [];
+    if (this.commandSwitchesController) {
+      sections.push({ heading: t(($) => $.obsidianLib.commandSwitches.heading), rows: this.commandSwitchesRows(this.commandSwitchesController) });
+    }
+    if (this.changelogNoticeController) {
+      sections.push({ heading: t(($) => $.obsidianLib.changelogNotice.heading), rows: this.changelogNoticeRows(this.changelogNoticeController) });
+    }
+    return sections;
   }
 
   private getPluginSettingsProperty<PropertyName extends StringKeys<PluginSettings>>(
