@@ -30,13 +30,25 @@ describe('canonicalizeObsidianText', () => {
   });
 
   it('should agree with native ignore-case regex matching for every UTF-16 code unit', () => {
+    // One ignore-case regex per block of code units, each unit written as `\uXXXX`, tested against the block folded:
+    // without the `u` flag the regex reads code units one by one, so it matches only when every unit of the block
+    // matches its own folding. A block that fails is rechecked unit by unit to name the mismatches. One regex per code
+    // unit cost 65 536 compilations, which overran 5 s on a loaded machine.
+    const BLOCK_SIZE = 1024;
+    const UTF16_CODE_UNIT_COUNT = 65_536;
     const mismatches: number[] = [];
-    for (let code = 0; code < 65_536; code++) {
-      const text = String.fromCharCode(code);
-      const folded = canonicalizeObsidianText(text);
-      const regex = new RegExp(String.raw`^\u${code.toString(16).padStart(4, '0')}$`, 'i');
-      if (folded.length !== 1 || !regex.test(folded) || canonicalizeObsidianText(folded) !== folded) {
-        mismatches.push(code);
+    for (let blockStart = 0; blockStart < UTF16_CODE_UNIT_COUNT; blockStart += BLOCK_SIZE) {
+      const codes = Array.from({ length: BLOCK_SIZE }, (_, index) => blockStart + index);
+      const foldedUnits = codes.map((code) => canonicalizeObsidianText(String.fromCharCode(code)));
+      const isBlockWellFormed = foldedUnits.every((folded) => folded.length === 1 && canonicalizeObsidianText(folded) === folded);
+      if (isBlockWellFormed && createIgnoreCaseCodeUnitsRegExp(codes).test(foldedUnits.join(''))) {
+        continue;
+      }
+      for (const [index, code] of codes.entries()) {
+        const folded = foldedUnits[index] ?? '';
+        if (folded.length !== 1 || !createIgnoreCaseCodeUnitsRegExp([code]).test(folded) || canonicalizeObsidianText(folded) !== folded) {
+          mismatches.push(code);
+        }
       }
     }
     expect(mismatches).toEqual([]);
@@ -133,6 +145,11 @@ describe('tokenizeObsidianWords', () => {
     expect(checkedMatchCount).toBeGreaterThan(100);
   });
 });
+
+function createIgnoreCaseCodeUnitsRegExp(codes: readonly number[]): RegExp {
+  const pattern = codes.map((code) => String.raw`\u${code.toString(16).padStart(4, '0')}`).join('');
+  return new RegExp(`^${pattern}$`, 'i');
+}
 
 // A fixed-seed linear congruential generator, so a failure reproduces.
 function createRandom(initialSeed: number): (limit: number) => number {

@@ -3,6 +3,7 @@ import type { ExecException } from 'node:child_process';
 import { noopAsync } from '@mnaoumov/typescript-lib/function';
 import { execFileSync } from 'node:child_process';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,7 +18,9 @@ import {
 } from 'node:os';
 import { join } from 'node:path';
 import {
+  afterAll,
   afterEach,
+  beforeAll,
   beforeEach,
   describe,
   expect,
@@ -82,6 +85,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 vi.setConfig({ testTimeout: 60_000 });
 
 const PLUGIN_ID = 'my-plugin';
+const WAIT_UNTIL_TIMEOUT_IN_MILLISECONDS = 30_000;
 const temporaryFolders: string[] = [];
 
 interface TestRepo {
@@ -105,21 +109,29 @@ function createLock(overrides: Partial<BulkOperationLock> = {}): BulkOperationLo
 function createRepo(): TestRepo {
   const root = mkdtempSync(join(tmpdir(), 'obsidian-lib-bulk-operation-'));
   temporaryFolders.push(root);
+  // A copy of the template's git directory, not `git init` and five `git config` runs: under load each git process
+  // costs a large share of a case's budget, and the cases themselves already run git several times.
+  cpSync(join(templateRepoRoot, '.git'), join(root, '.git'), { recursive: true });
+  return { gitDirectory: join(root, '.git'), root };
+}
+
+function createTemplateRepo(): string {
+  const root = mkdtempSync(join(tmpdir(), 'obsidian-lib-bulk-operation-template-'));
   git(root, 'init', '--quiet', '--initial-branch=main');
-  const hooksPath = join(root, '.git', 'test-hooks');
-  mkdirSync(hooksPath);
+  mkdirSync(join(root, '.git', 'test-hooks'));
   for (
     const [key, value] of [
       ['user.name', 'Test'],
       ['user.email', 'test@example.com'],
       ['commit.gpgSign', 'false'],
       ['core.autocrlf', 'false'],
-      ['core.hooksPath', hooksPath]
+      // Relative, so every copy runs its own hooks: git resolves it against the top of the work tree.
+      ['core.hooksPath', '.git/test-hooks']
     ] as const
   ) {
     git(root, 'config', key, value);
   }
-  return { gitDirectory: join(root, '.git'), root };
+  return root;
 }
 
 function git(cwd: string, ...gitArguments: string[]): string {
@@ -145,6 +157,16 @@ function openRepo(repo: TestRepo, workingDirectory = repo.root, lockWaitTimeoutI
 function writeLock(repo: TestRepo, lock: BulkOperationLock): void {
   writeFileSync(lockPath(repo), JSON.stringify(lock));
 }
+
+let templateRepoRoot = '';
+
+beforeAll(() => {
+  templateRepoRoot = createTemplateRepo();
+});
+
+afterAll(() => {
+  rmSync(templateRepoRoot, { force: true, recursive: true });
+});
 
 beforeEach(() => {
   execFileOverrides.length = 0;
@@ -860,7 +882,9 @@ function readLock(repo: TestRepo): BulkOperationLock {
 }
 
 async function waitUntil(isDone: () => boolean): Promise<void> {
-  const deadline = performance.now() + 5000;
+  // Half the case's 60 s budget, so a condition that never comes fails here, with its own message. The waits are for
+  // a heartbeat's lock read and write, which overran 5 s on a loaded machine.
+  const deadline = performance.now() + WAIT_UNTIL_TIMEOUT_IN_MILLISECONDS;
   while (!isDone()) {
     if (performance.now() > deadline) {
       throw new Error('Timed out');
