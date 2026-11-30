@@ -11,6 +11,8 @@ import {
 import { addPluginCssClasses } from '../plugin/plugin-context.ts';
 import { MultipleDropdownComponent } from '../setting-components/multiple-dropdown-component.ts';
 
+const COMPILED_STYLES_TEST_TIMEOUT_IN_MILLISECONDS = 30_000;
+
 function getCompiledSelectors(): string[] {
   const { css } = compile(join(import.meta.dirname, 'main.scss'));
   const styleEl = createEl('style');
@@ -26,7 +28,9 @@ function getCompiledSelectors(): string[] {
   return selectors;
 }
 
-describe('compiled styles', () => {
+// Each case matches an element against every compiled selector through jsdom. That took 31 ms on an idle machine and
+// overran the default 5 s with five bulk items sharing two processors (2026-11-26), so it gets a budget for that load.
+describe('compiled styles', { timeout: COMPILED_STYLES_TEST_TIMEOUT_IN_MILLISECONDS }, () => {
   const selectors = getCompiledSelectors();
 
   it('should never glue a selector onto the library class', () => {

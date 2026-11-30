@@ -213,8 +213,13 @@ describe('restoreCodeBlockFocus', () => {
   it('should give up when the element is never attached', async () => {
     const el = createBlock();
     el.createEl('button');
+    // Fake clocks: on real ones the 60 frames, each raced against a 100 ms fallback, outran 5 s on a loaded machine.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
 
-    expect(await restoreCodeBlockFocus(el, { childIndexPath: [0], selection: null })).toBe(false);
+    const promise = restoreCodeBlockFocus(el, { childIndexPath: [0], selection: null });
+    await vi.runAllTimersAsync();
+
+    expect(await promise).toBe(false);
   });
 
   it('should give up when the new render has no element at the path', async () => {
