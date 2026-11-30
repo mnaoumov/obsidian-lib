@@ -23,6 +23,7 @@ import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import {
   App,
   ButtonComponent,
+  DropdownComponent,
   Setting,
   SettingGroup
 } from 'obsidian-test-mocks/obsidian';
@@ -46,6 +47,7 @@ import type {
   PluginSettingsTabBaseSettingGroupExParams
 } from './plugin-settings-tab.ts';
 
+import { ShowChangelogOn } from '../changelog-notice.ts';
 import { PluginSettingsImportError } from '../components/plugin-settings-component.ts';
 import { SettingsRecoveryCopyAction } from '../modals/settings-recovery-copies.ts';
 import { SettingEx } from '../setting-ex.ts';
@@ -1675,6 +1677,65 @@ describe('PluginSettingsTabBase command switches', () => {
     });
     tab.display();
     expect(tab.containerEl.childElementCount).toBe(rowCountWithout + 4);
+  });
+});
+
+describe('PluginSettingsTabBase changelog notice', () => {
+  interface ChangelogFixture {
+    readonly record: () => unknown;
+    readonly tab: DeclarativeSettingsTab;
+  }
+
+  function createChangelogFixture(): ChangelogFixture {
+    let record: unknown = { lastSeenVersion: '1.0.0' };
+    const pluginSettingsComponent = createMockSettingsComponent({
+      getLibraryRecordValue: vi.fn(() => record),
+      setLibraryRecordValue: vi.fn((_key: string, value: unknown) => {
+        record = value;
+        return noopAsync();
+      })
+    });
+    const tab = new DeclarativeSettingsTab({ plugin: createMockPlugin(app), pluginSettingsComponent });
+    tab.attachChangelogNotice({ defaultShowChangelogOn: ShowChangelogOn.MajorAndMinorUpdates });
+    return { record: () => record, tab };
+  }
+
+  it('should append the Updates section with the Show changelog on dropdown, and remove it on detach', async () => {
+    const { record, tab } = createChangelogFixture();
+    const row = tab.settingEx({ name: 'Name', render: noop });
+    tab.definitionItems = [row];
+
+    const definitions = tab.getSettingDefinitions();
+    expect(definitions).toHaveLength(2);
+    const group = castTo<SettingDefinitionGroup>(definitions[1]);
+    expect(group.items).toHaveLength(1);
+
+    const setting = createMockSetting();
+    castTo<SettingDefinitionRender>(group.items?.[0]).render(setting, createMockSettingGroup());
+    const dropdown = castTo<DropdownComponent>(setting.components[0]);
+    dropdown.setValue('sometimes').simulateChange__();
+    await waitForAllAsyncOperations();
+    expect(record()).toEqual({ lastSeenVersion: '1.0.0' });
+
+    dropdown.setValue(ShowChangelogOn.Never).simulateChange__();
+    await waitForAllAsyncOperations();
+    expect(record()).toEqual({ lastSeenVersion: '1.0.0', showChangelogOn: ShowChangelogOn.Never });
+
+    tab.detachChangelogNotice();
+    expect(tab.getSettingDefinitions()).toEqual([row]);
+  });
+
+  it('should render the Updates section after the legacy rows of an imperative tab', () => {
+    const tab = new TestSettingsTab({
+      plugin: createMockPlugin(app),
+      pluginSettingsComponent: createMockSettingsComponent({ getLibraryRecordValue: vi.fn(() => undefined) })
+    });
+    tab.display();
+    const rowCountWithout = tab.containerEl.childElementCount;
+
+    tab.attachChangelogNotice({ defaultShowChangelogOn: ShowChangelogOn.MajorUpdates });
+    tab.display();
+    expect(tab.containerEl.childElementCount).toBe(rowCountWithout + 2);
   });
 });
 function createDeclarativeTab(): DeclarativeSettingsTab {

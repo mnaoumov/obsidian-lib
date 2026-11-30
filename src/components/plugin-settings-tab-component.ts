@@ -11,10 +11,18 @@ import type {
 
 import type { CommandHandlerComponent } from '../command-handlers/command-handler-component.ts';
 
+import { ShowChangelogOn } from '../changelog-notice.ts';
 import { PluginSettingsTabBase } from '../plugin/plugin-settings-tab.ts';
+import { ChangelogNoticeComponent } from './changelog-notice-component.ts';
 import { ComponentEx } from './component-ex.ts';
 
 interface PluginSettingsTabComponentConstructorParams {
+  /**
+   * Builds the link the changelog notice's `What's new` button opens, for a plugin whose changelog lives elsewhere,
+   * such as its documentation site. Returning `null` falls back to `CHANGELOG.md` on GitHub.
+   */
+  readonly changelogUrlProvider?: ((version: string) => null | string) | undefined;
+
   /**
    * The component that registers the plugin's commands, whose context-menu commands the command switches list.
    *
@@ -28,6 +36,19 @@ interface PluginSettingsTabComponentConstructorParams {
    * @default `true`
    */
   readonly defaultShouldAddCommandsToSubmenu?: boolean | undefined;
+
+  /**
+   * Which plugin updates show a changelog notice while the user has not chosen.
+   *
+   * @default {@link ShowChangelogOn.MajorAndMinorUpdates}
+   */
+  readonly defaultShowChangelogOn?: ShowChangelogOn | undefined;
+
+  /**
+   * The plugin's `owner/name` GitHub repository, whose `CHANGELOG.md` the changelog notice links to. Without it,
+   * the repository is looked up in Obsidian's community plugin list when the user asks for the changelog.
+   */
+  readonly gitHubRepo?: string | undefined;
   readonly plugin: Plugin;
   readonly pluginSettingsTab: PluginSettingTab;
 
@@ -41,6 +62,17 @@ interface PluginSettingsTabComponentConstructorParams {
    * @default `true`
    */
   readonly shouldRegisterCommandSwitches?: boolean | undefined;
+
+  /**
+   * Whether to tell the user, once, that the plugin was updated, with a link to its changelog, and to give the tab
+   * an `Updates` section with the `Show changelog on` setting that governs it.
+   *
+   * Takes effect only with a tab built on `PluginSettingsTabBase`, which stores the setting. `false` shows nothing
+   * and leaves the tab as the plugin built it.
+   *
+   * @default `true`
+   */
+  readonly shouldShowChangelogNotice?: boolean | undefined;
 }
 
 /**
@@ -76,6 +108,15 @@ export class PluginSettingsTabComponent extends ComponentEx {
   protected readonly shouldRegisterCommandSwitches: boolean;
 
   /**
+   * Whether to attach the changelog notice.
+   */
+  protected readonly shouldShowChangelogNotice: boolean;
+
+  private readonly changelogUrlProvider: ((version: string) => null | string) | undefined;
+  private readonly defaultShowChangelogOn: ShowChangelogOn;
+  private readonly gitHubRepo: string | undefined;
+
+  /**
    * Creates a new plugin settings tab component.
    *
    * @param params - The plugin settings tab component constructor parameters.
@@ -87,27 +128,51 @@ export class PluginSettingsTabComponent extends ComponentEx {
     this.commandHandlerComponent = params.commandHandlerComponent ?? null;
     this.defaultShouldAddCommandsToSubmenu = params.defaultShouldAddCommandsToSubmenu ?? true;
     this.shouldRegisterCommandSwitches = params.shouldRegisterCommandSwitches ?? true;
+    this.shouldShowChangelogNotice = params.shouldShowChangelogNotice ?? true;
+    this.defaultShowChangelogOn = params.defaultShowChangelogOn ?? ShowChangelogOn.MajorAndMinorUpdates;
+    this.gitHubRepo = params.gitHubRepo;
+    this.changelogUrlProvider = params.changelogUrlProvider;
   }
 
   /**
-   * Attaches the command switches, when they apply, then registers the settings tab with Obsidian.
+   * Attaches the command switches and the changelog notice, when they apply, then registers the settings tab with
+   * Obsidian.
    *
-   * The switches are attached first because Obsidian builds the tab's setting definitions as the tab is added, to
-   * index them for search.
+   * They are attached first because Obsidian builds the tab's setting definitions as the tab is added, to index
+   * them for search.
    */
   public override onload(): void {
     this.attachCommandSwitches();
+    this.attachChangelogNotice();
     this.plugin.addSettingTab(this.pluginSettingsTab);
   }
 
   /**
-   * Detaches the command switches, so the menus fall back to the plugin's plain registrations.
+   * Detaches the command switches, so the menus fall back to the plugin's plain registrations, and the changelog
+   * notice section.
    */
   public override onunload(): void {
     if (this.pluginSettingsTab instanceof PluginSettingsTabBase) {
       this.pluginSettingsTab.detachCommandSwitches();
+      this.pluginSettingsTab.detachChangelogNotice();
     }
     this.commandHandlerComponent?.setCommandSwitches(null);
+  }
+
+  private attachChangelogNotice(): void {
+    if (!this.shouldShowChangelogNotice || !(this.pluginSettingsTab instanceof PluginSettingsTabBase)) {
+      return;
+    }
+
+    this.addChild(
+      new ChangelogNoticeComponent({
+        app: this.plugin.app,
+        changelogNoticeController: this.pluginSettingsTab.attachChangelogNotice({ defaultShowChangelogOn: this.defaultShowChangelogOn }),
+        changelogUrlProvider: this.changelogUrlProvider,
+        gitHubRepo: this.gitHubRepo,
+        manifest: this.plugin.manifest
+      })
+    );
   }
 
   private attachCommandSwitches(): void {

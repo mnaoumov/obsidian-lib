@@ -1,0 +1,66 @@
+---
+title: Changelog Notice
+description: Tell users once, after a plugin update, what changed, with a per-plugin Show changelog on setting and no modal.
+---
+
+After a plugin updates, users rarely learn what the new version brought. The changelog notice tells them, once, without getting in the way: every plugin built on this library gets it with no code of its own.
+
+1. On load, the plugin's version is compared with the version recorded at the previous load. A first install records the version and shows nothing.
+2. When the update qualifies under the user's `Show changelog on` setting, a notice says `<Plugin> updated to X.Y.Z.` with a `What's new` button, which opens the changelog in the browser, and a `Don't show again` button, which sets the setting to `Never`.
+3. The notice appears after the workspace layout is ready and stays until it is dismissed. It never opens a modal over the workspace.
+4. Plugins that update at the same time share one notice: it lists each of them with its own buttons.
+
+The settings tab gains an `Updates` section with the `Show changelog on` dropdown:
+
+| Value | Shows the notice when |
+| --- | --- |
+| `Never` | never |
+| `Major updates` | the first number of the version changes (`1.4.2` to `2.0.0`) |
+| `Major and minor updates` | the first or the second number changes (`1.4.2` to `1.5.0`); the default |
+| `Every update` | any newer version is installed, fixes included |
+
+A downgrade, a reinstall of the same version, or a version that is not semantic never shows the notice.
+
+## Turn it on
+
+It is on by default in the [PluginSettingsTabComponent](/obsidian-lib/api/components/plugin-settings-tab-component/PluginSettingsTabComponent/), for a tab built on `PluginSettingsTabBase`, which stores the setting. Pass the plugin's GitHub repository so the link needs no lookup:
+
+<!-- snippet-check: context declare const plugin: import('obsidian').Plugin; -->
+<!-- snippet-check: context declare const pluginSettingsTab: import('obsidian').PluginSettingTab; -->
+
+```ts
+import { PluginSettingsTabComponent } from '@mnaoumov/obsidian-lib/components/plugin-settings-tab-component';
+
+const settingsTabComponent = new PluginSettingsTabComponent({
+  gitHubRepo: 'owner/obsidian-sample-plugin',
+  plugin,
+  pluginSettingsTab
+});
+```
+
+The options:
+
+1. `shouldShowChangelogNotice` (default `true`): `false` shows no notice and adds no section.
+2. `defaultShowChangelogOn` (default `ShowChangelogOn.MajorAndMinorUpdates`): the value used while the user has not chosen.
+3. `gitHubRepo`: the `owner/name` repository whose `CHANGELOG.md` the notice links to. Without it, the repository is looked up in Obsidian's community plugin list when the user clicks `What's new`.
+4. `changelogUrlProvider`: a function from the new version to a URL, for a changelog that lives elsewhere, such as the plugin's documentation site. Returning `null` falls back to GitHub.
+
+## Where the link points
+
+`What's new` opens the first of these that applies:
+
+1. the URL `changelogUrlProvider` returns,
+2. `https://github.com/<owner>/<name>/blob/HEAD/CHANGELOG.md#<anchor>`, deep-linked to the `## <version>` heading every release writes, with the anchor GitHub gives that heading (`1.3.1` becomes `#131`),
+3. the plugin's page in Obsidian's community plugin browser, when the repository cannot be found (offline, or a plugin that is not listed).
+
+No changelog is bundled with the plugin: updating needs the network, so the changelog is read where it already lives.
+
+## What is stored
+
+The state lives in the plugin's `data.json`, beside its settings, under `__obsidianLib` → `changelogNotice`: `lastSeenVersion` and, once the user chooses, `showChangelogOn`. It syncs with the plugin's settings, and a plugin's own settings class needs no key for it.
+
+A plugin that adopts the feature in an update has no `lastSeenVersion` yet, so that first load only records the version, exactly like a first install. The first notice comes with the next qualifying update.
+
+## Batching across plugins
+
+Every plugin bundles its own copy of this library, so the queue lives in the shared state on `globalThis.__obsidianLib`, under `changelogNoticeBatchV1`. Each plugin queues its entry and restarts one shared two-second timer; whichever copy's timer fires shows the notice for all of them. A plugin unloaded before the notice appears takes its entry out of the queue.
