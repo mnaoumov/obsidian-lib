@@ -62,13 +62,6 @@
       "check": null,
       "manualCheck": "Re-evaluate the inherited override against npm audit and Webdriver's dependency ranges. Remove when all parents admit the patched version."
     },
-    "eslint-plugin-obsidianmd": {
-      "section": "devDependencies",
-      "why": "Must be the copy @mnaoumov/obsidian-dev-toolkit brings (its dependency ^0.5.1), or ESLint aborts with ConfigError: Cannot redefine plugin \"obsidianmd\", because the shared config and this repo would register two copies. The sweep's ^0.6.0 did exactly that on 2026-11-26.",
-      "check": "npm view @mnaoumov/obsidian-dev-toolkit@latest dependencies.eslint-plugin-obsidianmd",
-      "expect": "^0.5.1",
-      "manualCheck": "When the toolkit takes 0.6, move to its range and run npm run lint."
-    },
     "eslint-plugin-tsdoc": {
       "section": "overrides",
       "why": "A nested override, { \"minimatch\": \"^11.0.5\" }, clearing GHSA-g3hv-75wg-m249 (minimatch >=7.0.0 <11.0.1) for the copy under eslint-plugin-tsdoc alone. eslint-plugin-tsdoc 0.5.4 pins @typescript-eslint/utils ~8.56.0, whose typescript-estree keeps minimatch 10 and calls only minimatch(filePath, pattern, { dot: true }), which minimatch 11 keeps. Scoped rather than global because typedoc 0.28.20 calls Minimatch#set with matchOne, which minimatch 11 removed (T6738 tracks typedoc's own copy upstream, TypeStrong/typedoc#3151).",
@@ -103,10 +96,10 @@
     },
     "type-fest": {
       "section": "dependencies",
-      "why": "obsidian-integration-testing 18.1.0 declares peer type-fest ^5.6.0, so the sweep's ^6.0.3 fails npm install with ERESOLVE. 5.10.0 is the last 5.x release, so the exact pin resolves exactly as ^5.10.0 would for consumers. T7002-P2 moves the harness to type-fest 6.",
-      "check": "npm view obsidian-integration-testing@latest peerDependencies.type-fest",
-      "expect": "^5.6.0",
-      "manualCheck": "When the harness peer admits type-fest 6, move this dependency to ^6 and run the gate, including tsc over the public declarations."
+      "why": "Keeps one type-fest copy with @mnaoumov/typescript-lib, a runtime dependency of this package that depends on type-fest ^5.10.0. The harness peer admits ^6 since obsidian-integration-testing 18.2.0, so typescript-lib is the remaining reason. 5.10.0 is the last 5.x release, so the exact pin resolves exactly as ^5.10.0 would for consumers.",
+      "check": "npm view @mnaoumov/typescript-lib@latest dependencies.type-fest",
+      "expect": "^5.10.0",
+      "manualCheck": "When typescript-lib moves to type-fest 6, move this dependency to ^6 and run the gate, including tsc over the public declarations."
     },
     "typescript": {
       "section": "devDependencies",
