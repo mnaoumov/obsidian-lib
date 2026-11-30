@@ -319,7 +319,17 @@ export class EmbeddableMarkdownEditorComponent extends ComponentEx {
    * Focuses the editor.
    */
   public focus(): void {
-    this.getScrollableEditor().focus();
+    const scrollableEditor = this.getScrollableEditor();
+    scrollableEditor.focus();
+    // Chromium holds the DOM `focus` event back while the window lacks the operating system's focus, and both Obsidian
+    // (which makes the editor the active one there) and this component's keymap scope react only to that event. The
+    // DOM focus is already held, so the editor commands would have no target until the user returns to the window.
+    const editorView = scrollableEditor.activeCM;
+    if (!isEditorViewFocusedInItsWindow(editorView) || editorView.dom.ownerDocument.hasFocus()) {
+      return;
+    }
+    this.app.workspace.activeEditor = this.owner;
+    this.app.keymap.pushScope(this.keymapScope);
   }
 
   /**
