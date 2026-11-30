@@ -145,6 +145,10 @@ export class PluginMarkdownCodeBlockProcessorRegistrar implements MarkdownCodeBl
    * Registers a processor the way Obsidian `1.15.1`'s `Plugin.registerMarkdownCodeBlockProcessor` does, with the
    * cleanup on the lifetime owner instead of the plugin.
    *
+   * The language is claimed first, unlike Obsidian's own order: `registerCodeBlockPostProcessor` throws `Code block
+   * postprocessor for language ... is already registered` for a taken language, and claiming it before the post
+   * processor is registered means that throw leaves nothing behind.
+   *
    * @param language - The code block language.
    * @param handler - The code block handler.
    * @param lifetimeOwner - The component whose unload unregisters the processor.
@@ -157,20 +161,13 @@ export class PluginMarkdownCodeBlockProcessorRegistrar implements MarkdownCodeBl
     lifetimeOwner: Component,
     sortOrder: number | undefined
   ): MarkdownPostProcessor {
-    const codeBlockPostProcessors: Record<string, CodeBlockPostProcessorHandler> = MarkdownPreviewRenderer.codeBlockPostProcessors;
-    // `Object.hasOwn` is a type guard here, which would narrow `language` to `never` for the assignment below.
-    if (Object.keys(codeBlockPostProcessors).includes(language)) {
-      throw new Error(`Code block postprocessor for language ${language} is already registered`);
-    }
-
+    MarkdownPreviewRenderer.registerCodeBlockPostProcessor(language, handler);
     const postProcessor = MarkdownPreviewRenderer.createCodeBlockPostProcessor(language, handler);
     MarkdownPreviewRenderer.registerPostProcessor(postProcessor, sortOrder);
-    // TODO: Call `MarkdownPreviewRenderer.registerCodeBlockPostProcessor` once `obsidian-typings` declares it; this line and the check above mirror it.
-    codeBlockPostProcessors[language] = handler;
     this.plugin.app.workspace.trigger(POST_PROCESSOR_CHANGE_EVENT_NAME);
 
     lifetimeOwner.register(() => {
-      if (codeBlockPostProcessors[language] === handler) {
+      if (MarkdownPreviewRenderer.codeBlockPostProcessors[language] === handler) {
         MarkdownPreviewRenderer.unregisterCodeBlockPostProcessor(language);
       }
       MarkdownPreviewRenderer.unregisterPostProcessor(postProcessor);
