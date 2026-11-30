@@ -9,7 +9,8 @@ import type {
   SettingDefinitionGroup,
   SettingDefinitionItem,
   SettingDefinitionRender,
-  SettingGroup as SettingGroupApi
+  SettingGroup as SettingGroupApi,
+  ToggleComponent as ToggleComponentApi
 } from 'obsidian';
 
 import {
@@ -21,6 +22,7 @@ import { waitForAllAsyncOperations } from '@mnaoumov/typescript-test-toolkit/asy
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import {
   App,
+  ButtonComponent,
   Setting,
   SettingGroup
 } from 'obsidian-test-mocks/obsidian';
@@ -32,6 +34,7 @@ import {
   vi
 } from 'vitest';
 
+import type { CommandHandlerComponent } from '../command-handlers/command-handler-component.ts';
 import type {
   PluginSettingsComponentBase,
   PluginSettingsImportResult
@@ -1581,6 +1584,99 @@ describe('PluginSettingsTabBase settings management', () => {
   });
 });
 
+describe('PluginSettingsTabBase command switches', () => {
+  interface SwitchesFixture {
+    readonly record: () => unknown;
+    readonly tab: DeclarativeSettingsTab;
+  }
+
+  function createSwitchesFixture(): SwitchesFixture {
+    let record: unknown;
+    const pluginSettingsComponent = createMockSettingsComponent({
+      getLibraryRecordValue: vi.fn(() => record),
+      setLibraryRecordValue: vi.fn((_key: string, value: unknown) => {
+        record = value;
+        return noopAsync();
+      })
+    });
+    const tab = new DeclarativeSettingsTab({ plugin: createMockPlugin(app), pluginSettingsComponent });
+    tab.attachCommandSwitches({
+      commandHandlerComponent: castTo<CommandHandlerComponent>({ getMenuCommands: () => [{ id: 'a', name: 'A' }] }),
+      defaultShouldAddCommandsToSubmenu: true
+    });
+    return { record: () => record, tab };
+  }
+
+  function renderRow(item: SettingDefinitionItem | undefined): SettingApi {
+    const setting = createMockSetting();
+    castTo<SettingDefinitionRender>(item).render(setting, createMockSettingGroup());
+    return setting;
+  }
+
+  it('should append the section after the consumer definitions and remove it on detach', () => {
+    const { tab } = createSwitchesFixture();
+    const row = tab.settingEx({ name: 'Name', render: noop });
+    tab.definitionItems = [row];
+
+    const definitions = tab.getSettingDefinitions();
+    expect(definitions).toHaveLength(2);
+    const group = castTo<SettingDefinitionGroup>(definitions[1]);
+    expect(group.type).toBe('group');
+    expect(group.items).toHaveLength(3);
+
+    tab.detachCommandSwitches();
+    expect(tab.getSettingDefinitions()).toEqual([row]);
+  });
+
+  it('should leave an imperative tab on its legacy path', () => {
+    const { tab } = createSwitchesFixture();
+    expect(tab.getSettingDefinitions()).toEqual([]);
+  });
+
+  it('should save each switch the rows change', async () => {
+    const { record, tab } = createSwitchesFixture();
+    const refresh = vi.spyOn(tab, 'refresh').mockImplementation(noop);
+    tab.definitionItems = [tab.settingEx({ name: 'Name', render: noop })];
+    const items = castTo<SettingDefinitionGroup>(tab.getSettingDefinitions()[1]).items ?? [];
+
+    const submenuToggle = castTo<ToggleComponentApi>(renderRow(items[0]).components[0]);
+    submenuToggle.setValue(false);
+    await waitForAllAsyncOperations();
+    expect(record()).toEqual({ shouldAddCommandsToSubmenu: false });
+
+    const commandToggle = castTo<ToggleComponentApi>(renderRow(items[2]).components[0]);
+    commandToggle.setValue(false);
+    await waitForAllAsyncOperations();
+    expect(record()).toEqual({ hiddenCommandIds: ['a'], shouldAddCommandsToSubmenu: false });
+
+    const [hideAllButton, resetButton] = castTo<ButtonComponent[]>(renderRow(items[1]).components);
+    resetButton?.simulateClick__();
+    await waitForAllAsyncOperations();
+    expect(record()).toBeUndefined();
+
+    hideAllButton?.simulateClick__();
+    await waitForAllAsyncOperations();
+    expect(record()).toEqual({ hiddenCommandIds: ['a'] });
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it('should render the section after the legacy rows of an imperative tab', () => {
+    const record: unknown = { hiddenCommandIds: ['a'] };
+    const tab = new TestSettingsTab({
+      plugin: createMockPlugin(app),
+      pluginSettingsComponent: createMockSettingsComponent({ getLibraryRecordValue: vi.fn(() => record) })
+    });
+    tab.display();
+    const rowCountWithout = tab.containerEl.childElementCount;
+
+    tab.attachCommandSwitches({
+      commandHandlerComponent: castTo<CommandHandlerComponent>({ getMenuCommands: () => [{ id: 'a', name: 'A' }] }),
+      defaultShouldAddCommandsToSubmenu: false
+    });
+    tab.display();
+    expect(tab.containerEl.childElementCount).toBe(rowCountWithout + 4);
+  });
+});
 function createDeclarativeTab(): DeclarativeSettingsTab {
   return new DeclarativeSettingsTab({
     plugin: createMockPlugin(app),

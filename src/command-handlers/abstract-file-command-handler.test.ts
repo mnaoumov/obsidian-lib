@@ -11,7 +11,10 @@ import type {
   TFile as TFileOriginal
 } from 'obsidian';
 
-import { noopAsync } from '@mnaoumov/typescript-lib/function';
+import {
+  noop,
+  noopAsync
+} from '@mnaoumov/typescript-lib/function';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import {
   describe,
@@ -31,6 +34,7 @@ import type {
   AbstractFileCommandHandlerShouldAddToAbstractFilesMenuParams
 } from './abstract-file-command-handler.ts';
 import type { CommandHandlerRegistrationContext } from './command-handler.ts';
+import type { CommandSwitches } from './command-switches.ts';
 
 import { AbstractFileCommandHandler } from './abstract-file-command-handler.ts';
 
@@ -877,6 +881,52 @@ describe('AbstractFileCommandHandler', () => {
 
       const command = handler.buildCommand();
       expect(() => command.checkCallback?.(true)).toThrow();
+    });
+  });
+
+  describe('command switches', () => {
+    const hiddenSwitches: CommandSwitches = { isCommandShownInMenus: () => false, shouldAddCommandsToSubmenu: false };
+
+    it('should add no file or files menu item for a hidden command', async () => {
+      const handler = new TestAbstractFileHandler(createParams());
+      handler.shouldAddToMenuFunction.mockReturnValue(true);
+      const { context, fileMenuHandlers, filesMenuHandlers } = createMockContext();
+      await handler.onRegistered({ ...context, commandSwitchesProvider: () => hiddenSwitches });
+
+      const addItem = vi.fn();
+      const menu = strictProxy<MenuOriginal>({ addItem });
+      fileMenuHandlers[0]?.(menu, createMockFile(), 'file-explorer');
+      filesMenuHandlers[0]?.(menu, [createMockFile()], 'file-explorer');
+      expect(addItem).not.toHaveBeenCalled();
+    });
+
+    it('should let the command switches win over the constructor submenu value', async () => {
+      const handler = new TestAbstractFileHandler(createParams({ shouldAddCommandToSubmenu: false }));
+      handler.shouldAddToMenuFunction.mockReturnValue(true);
+      const { context, fileMenuHandlers } = createMockContext();
+      await handler.onRegistered({ ...context, commandSwitchesProvider: (): CommandSwitches => ({ isCommandShownInMenus: () => true, shouldAddCommandsToSubmenu: true }) });
+
+      const setSectionSubmenu = vi.fn();
+      fileMenuHandlers[0]?.(strictProxy<MenuOriginal>({ addItem: vi.fn(), setSectionSubmenu }), createMockFile(), 'file-explorer');
+      expect(setSectionSubmenu).toHaveBeenCalledOnce();
+    });
+
+    it('should be a menu command only when a menu hook is overridden', () => {
+      class PaletteOnlyHandler extends AbstractFileCommandHandler {
+        protected override executeAbstractFile(): void {
+          noop();
+        }
+      }
+
+      class FilesOnlyHandler extends PaletteOnlyHandler {
+        protected override shouldAddToAbstractFilesMenu(): boolean {
+          return true;
+        }
+      }
+
+      expect(new PaletteOnlyHandler(createParams()).isMenuCommand()).toBe(false);
+      expect(new FilesOnlyHandler(createParams()).isMenuCommand()).toBe(true);
+      expect(new TestAbstractFileHandler(createParams()).isMenuCommand()).toBe(true);
     });
   });
 });

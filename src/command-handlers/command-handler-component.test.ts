@@ -501,3 +501,51 @@ describe('CommandHandlerComponent', () => {
     expect(menuDisposeSpy).toHaveBeenCalledTimes(1);
   });
 });
+
+class MenuCommandHandler extends TestHandler {
+  public override isMenuCommand(): boolean {
+    return true;
+  }
+}
+
+describe('CommandHandlerComponent command switches', () => {
+  it('should list the menu commands it registered, once per id, until their registration is disposed', async () => {
+    const component = createComponent(createMockCommandRegistrar());
+    component.load();
+
+    const first = await component.registerCommandHandlers(() => [
+      new MenuCommandHandler({ icon: 'i', id: 'menu-a', name: 'Menu A' }),
+      new TestHandler({ icon: 'i', id: 'palette-only', name: 'Palette only' })
+    ]);
+    const second = await component.registerCommandHandlers(() => [
+      new MenuCommandHandler({ icon: 'i', id: 'menu-a', name: 'Menu A again' }),
+      new MenuCommandHandler({ icon: 'i', id: 'menu-b', name: 'Menu B' })
+    ]);
+
+    expect(component.getMenuCommands()).toEqual([{ id: 'menu-a', name: 'Menu A' }, { id: 'menu-b', name: 'Menu B' }]);
+
+    dispose(first);
+    expect(component.getMenuCommands()).toEqual([{ id: 'menu-a', name: 'Menu A again' }, { id: 'menu-b', name: 'Menu B' }]);
+
+    dispose(second);
+    expect(component.getMenuCommands()).toEqual([]);
+  });
+
+  it('should hand every handler the switches attached at the time of asking', async () => {
+    const component = createComponent(createMockCommandRegistrar());
+    component.load();
+    const handler = new TestHandler({ icon: 'i', id: 'cmd', name: 'Cmd' });
+    await component.registerCommandHandlers(() => [handler]);
+
+    const provider = handler.registeredContext?.commandSwitchesProvider;
+    assertNonNullable(provider);
+    expect(provider()).toBeNull();
+
+    const switches = { isCommandShownInMenus: (): boolean => true, shouldAddCommandsToSubmenu: true };
+    component.setCommandSwitches(switches);
+    expect(provider()).toBe(switches);
+
+    component.setCommandSwitches(null);
+    expect(provider()).toBeNull();
+  });
+});

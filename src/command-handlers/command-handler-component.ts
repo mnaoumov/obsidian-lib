@@ -25,6 +25,7 @@ import type {
   CommandHandler,
   CommandHandlerRegistrationContext
 } from './command-handler.ts';
+import type { CommandSwitches } from './command-switches.ts';
 
 import { ComponentEx } from '../components/component-ex.ts';
 
@@ -44,6 +45,22 @@ import { ComponentEx } from '../components/component-ex.ts';
  * @returns The command handlers to register. A NEW instance of each on every call.
  */
 export type CommandHandlerFactory = () => CommandHandler[];
+
+/**
+ * A command registered through {@link CommandHandlerComponent} that can appear in a context menu, as the command
+ * switches list it.
+ */
+export interface MenuCommandInfo {
+  /**
+   * The command id, without the plugin-id prefix Obsidian adds.
+   */
+  readonly id: string;
+
+  /**
+   * The command name, as the command palette shows it after the plugin name.
+   */
+  readonly name: string;
+}
 
 interface CommandHandlerComponentConstructorParams {
   readonly activeFileProvider: ActiveFileProvider;
@@ -188,6 +205,8 @@ export class CommandHandlerComponent extends ComponentEx {
   protected readonly pluginName: string;
 
   private readonly commandLifetimeOwnerProvider: CommandLifetimeOwnerProvider;
+  private commandSwitches: CommandSwitches | null = null;
+  private readonly menuCommands: MenuCommandInfo[] = [];
 
   /**
    * Creates a new command handler component.
@@ -202,6 +221,24 @@ export class CommandHandlerComponent extends ComponentEx {
     this.commandRegistrar = params.commandRegistrar;
     this.pluginName = params.pluginName;
     this.commandLifetimeOwnerProvider = params.commandLifetimeOwnerProvider ?? ((): ComponentEx => this);
+  }
+
+  /**
+   * The context-menu commands registered through this component and still registered, in registration order.
+   *
+   * What the command switches list a show/hide row for. A command registered twice under one id is listed once.
+   *
+   * @returns The menu commands.
+   */
+  public getMenuCommands(): readonly MenuCommandInfo[] {
+    const ids = new Set<string>();
+    return this.menuCommands.filter((menuCommand) => {
+      if (ids.has(menuCommand.id)) {
+        return false;
+      }
+      ids.add(menuCommand.id);
+      return true;
+    });
   }
 
   /**
@@ -238,6 +275,10 @@ export class CommandHandlerComponent extends ComponentEx {
       // Reading `command.id` after `addCommand` would double-prefix it, so the command is never removed.
       const commandId = command.id;
       this.commandRegistrar.addCommand(command);
+      const menuCommand: MenuCommandInfo | null = commandHandler.isMenuCommand() ? { id: commandId, name: command.name } : null;
+      if (menuCommand) {
+        this.menuCommands.push(menuCommand);
+      }
 
       // Each command gets its own registration context with a per-command menu-event scope, so disposing one
       // command tears down its own menu events without affecting the others.
@@ -247,6 +288,9 @@ export class CommandHandlerComponent extends ComponentEx {
         callback: (): void => {
           this.commandRegistrar.removeCommand(commandId);
           menuEventScope.dispose();
+          if (menuCommand) {
+            this.menuCommands.splice(this.menuCommands.indexOf(menuCommand), 1);
+          }
         }
       });
       // Tie removal to the lifetime owner's unload, so a command never outlives what it calls into.
@@ -266,6 +310,20 @@ export class CommandHandlerComponent extends ComponentEx {
   }
 
   /**
+   * Attaches the user's command switches, which every handler registered through this component reads each time
+   * a menu is built, or detaches them with
+ull. Handlers registered before the call see it too.
+   *
+   * PluginSettingsTabComponent calls it on load and unload; nothing else should.
+   *
+   * @param commandSwitches - The switches, or
+ull to detach them.
+   */
+  public setCommandSwitches(commandSwitches: CommandSwitches | null): void {
+    this.commandSwitches = commandSwitches;
+  }
+
+  /**
    * Hands a command handler its registration context, scoped so that disposing the returned scope
    * unregisters exactly the menu events that handler registered.
    *
@@ -276,6 +334,7 @@ export class CommandHandlerComponent extends ComponentEx {
     const menuEventScope = new CommandMenuEventScope(params.menuEventRegistrar);
     const context: CommandHandlerRegistrationContext = {
       activeFileProvider: this.activeFileProvider,
+      commandSwitchesProvider: (): CommandSwitches | null => this.commandSwitches,
       menuEventRegistrar: menuEventScope,
       pluginName: this.pluginName,
       shouldAddCommandToSubmenu: params.shouldAddCommandToSubmenu

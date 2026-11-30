@@ -25,6 +25,7 @@ import {
   isFolder
 } from '../file-system.ts';
 import { AbstractFileCommandHandler } from './abstract-file-command-handler.ts';
+import { isMethodOverridden } from './command-handler.ts';
 
 /**
  * Parameters for {@link FolderCommandHandler.shouldAddToFolderMenu}.
@@ -81,6 +82,17 @@ export abstract class FolderCommandHandler extends AbstractFileCommandHandler {
   // eslint-disable-next-line typescript-dev-toolkit/params-options-name-match -- Inherits parent's params type.
   public constructor(params: AbstractFileCommandHandlerConstructorParams) {
     super(params);
+  }
+
+  /**
+   * Whether the command can appear in a context menu: whether the subclass overrides {@link shouldAddToFolderMenu} or
+   * {@link shouldAddToFoldersMenu}, or one of the abstract-file menu hooks this class implements.
+   *
+   * @returns Whether the command is a context-menu command.
+   */
+  public override isMenuCommand(): boolean {
+    return isMethodOverridden(this, FolderCommandHandler, 'shouldAddToFolderMenu') || isMethodOverridden(this, FolderCommandHandler, 'shouldAddToFoldersMenu')
+      || isMethodOverridden(this, FolderCommandHandler, 'shouldAddToAbstractFileMenu') || isMethodOverridden(this, FolderCommandHandler, 'shouldAddToAbstractFilesMenu');
   }
 
   /**

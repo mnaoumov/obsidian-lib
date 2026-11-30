@@ -41,9 +41,12 @@ import {
   debounce,
   Notice,
   PluginSettingTab,
+  Setting as SettingClass,
   setTooltip
 } from 'obsidian';
 
+import type { CommandHandlerComponent } from '../command-handlers/command-handler-component.ts';
+import type { CommandSwitches } from '../command-handlers/command-switches.ts';
 import type {
   PluginSettingsComponentBase,
   PluginSettingsImportResult,
@@ -73,6 +76,7 @@ import { getTextBasedComponentValue } from '../setting-components/text-based-com
 import { getValidatorComponent } from '../setting-components/validator-component.ts';
 import { adoptSettingEx } from '../setting-ex.ts';
 import { isValidationMessageHolder } from '../validation.ts';
+import { CommandSwitchesController } from './command-switches-controller.ts';
 import { addPluginCssClasses } from './plugin-context.ts';
 
 /**
@@ -148,6 +152,21 @@ export interface BindOptionsExtended<
    * @returns The value to set on the UI component.
    */
   readonly pluginSettingsToComponentValueConverter: (pluginSettingsValue: ReadonlyDeep<PluginSettings[PropertyName]>) => UIValue;
+}
+
+/**
+ * Parameters for {@link PluginSettingsTabBase.attachCommandSwitches}.
+ */
+export interface PluginSettingsTabBaseAttachCommandSwitchesParams {
+  /**
+   * The component that registered the commands the switches list.
+   */
+  readonly commandHandlerComponent: CommandHandlerComponent;
+
+  /**
+   * Whether the commands are grouped under one submenu entry while the user has not chosen.
+   */
+  readonly defaultShouldAddCommandsToSubmenu: boolean;
 }
 
 /**
@@ -277,6 +296,15 @@ export interface PluginSettingsTabBaseSettingExParams {
  * {@link PluginSettingsTabBase.settingGroupEx} sets.
  */
 export type PluginSettingsTabBaseSettingGroupExParams = Except<SettingDefinitionGroup, 'type'>;
+
+/**
+ * A row of the `Commands and menus` section, rendered declaratively or imperatively alike.
+ */
+interface CommandSwitchesRow {
+  readonly desc: string;
+  readonly name: string;
+  readonly render: (setting: SettingEx) => void;
+}
 
 /**
  * Implementation params for {@link PluginSettingsTabBase.bind}.
@@ -440,6 +468,7 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
   }
 
   private _isOpen = false;
+  private commandSwitchesController: CommandSwitchesController | null = null;
   private readonly component: PluginSettingsTabEventsComponent<PluginSettings>;
   private currentRenderComponent: ComponentEx | null = null;
   private readonly saveSettingsDebounced: Debouncer<[], void>;
@@ -466,6 +495,25 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
       onSaveSettings: (newState, oldState, context): Promisable<void> => this.onSaveSettings({ context, newState, oldState }),
       pluginSettingsComponent: this.pluginSettingsComponent
     });
+  }
+
+  /**
+   * Attaches the user's command switches: the tab gains a `Commands and menus` section, stored in the plugin's
+   * `data.json`, and the returned view is what the command handlers read at menu time.
+   *
+   * `PluginSettingsTabComponent` calls it on load when its `shouldRegisterCommandSwitches` option is on; nothing
+   * else should.
+   *
+   * @param params - The parameters.
+   * @returns The switches.
+   */
+  public attachCommandSwitches(params: PluginSettingsTabBaseAttachCommandSwitchesParams): CommandSwitches {
+    this.commandSwitchesController = new CommandSwitchesController({
+      commandHandlerComponent: params.commandHandlerComponent,
+      defaultShouldAddCommandsToSubmenu: params.defaultShouldAddCommandsToSubmenu,
+      pluginSettingsComponent: castTo<PluginSettingsComponentBase<object>>(this.pluginSettingsComponent)
+    });
+    return this.commandSwitchesController;
   }
 
   /**
@@ -682,10 +730,28 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
   }
 
   /**
+   * Detaches the command switches {@link attachCommandSwitches} attached, removing the section.
+   */
+  public detachCommandSwitches(): void {
+    this.commandSwitchesController = null;
+  }
+
+  /**
    * Renders the plugin settings tab.
+   *
+   * An imperative tab gets the `Commands and menus` section after whatever {@link displayLegacy} rendered, while
+   * command switches are attached.
    */
   public override display(): void {
     this.displayLegacy();
+    if (!this.commandSwitchesController) {
+      return;
+    }
+
+    new SettingClass(this.containerEl).setName(t(($) => $.obsidianLib.commandSwitches.heading)).setHeading();
+    for (const row of this.commandSwitchesRows(this.commandSwitchesController)) {
+      row.render(adoptSettingEx(new SettingClass(this.containerEl).setName(row.name).setDesc(row.desc)));
+    }
   }
 
   /**
@@ -723,7 +789,9 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
    * @returns The setting definitions.
    */
   public override getSettingDefinitions(): SettingDefinitionItem[] {
-    return this.getSettingDefinitionItems();
+    const items = this.getSettingDefinitionItems();
+    // An empty list is what makes Obsidian call `display()` instead, so an imperative tab gets the section there.
+    return items.length === 0 || !this.commandSwitchesController ? items : [...items, this.commandSwitchesGroupEx(this.commandSwitchesController)];
   }
 
   /**
@@ -930,6 +998,58 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
     this.currentRenderComponent = this.createRenderComponent();
   }
 
+  private commandSwitchesGroupEx(controller: CommandSwitchesController): SettingDefinitionGroup {
+    return this.settingGroupEx({
+      heading: t(($) => $.obsidianLib.commandSwitches.heading),
+      items: this.commandSwitchesRows(controller).map((row) => this.settingEx(row))
+    });
+  }
+
+  private commandSwitchesRows(controller: CommandSwitchesController): CommandSwitchesRow[] {
+    return [
+      {
+        desc: t(($) => $.obsidianLib.commandSwitches.submenuDescription),
+        name: t(($) => $.obsidianLib.commandSwitches.submenuName),
+        render: (setting): void => {
+          setting.addToggle((toggle) => {
+            toggle.setValue(controller.shouldAddCommandsToSubmenu);
+            toggle.onChange((value) => {
+              invokeAsyncSafely(() => controller.setShouldAddCommandsToSubmenu(value));
+            });
+          });
+        }
+      },
+      {
+        desc: t(($) => $.obsidianLib.commandSwitches.allCommandsDescription),
+        name: t(($) => $.obsidianLib.commandSwitches.allCommandsName),
+        render: (setting): void => {
+          setting.addButton((button) => {
+            button.setButtonText(t(($) => $.obsidianLib.commandSwitches.hideAll)).onClick(() => {
+              this.saveCommandSwitchesAndRefresh(() => controller.hideAll());
+            });
+          });
+          setting.addButton((button) => {
+            button.setButtonText(t(($) => $.obsidianLib.commandSwitches.reset)).onClick(() => {
+              this.saveCommandSwitchesAndRefresh(() => controller.reset());
+            });
+          });
+        }
+      },
+      ...controller.getMenuCommands().map((menuCommand): CommandSwitchesRow => ({
+        desc: t(($) => $.obsidianLib.commandSwitches.commandDescription),
+        name: menuCommand.name,
+        render: (setting): void => {
+          setting.addToggle((toggle) => {
+            toggle.setValue(controller.isCommandShownInMenus(menuCommand.id));
+            toggle.onChange((isShown) => {
+              invokeAsyncSafely(() => controller.setCommandShownInMenus(menuCommand.id, isShown));
+            });
+          });
+        }
+      }))
+    ];
+  }
+
   private async copyRecoveryCopyText(copy: SettingsRecoveryCopy): Promise<void> {
     try {
       // The clipboard of the focused window: a popout's document is the one that holds the focus.
@@ -1110,6 +1230,13 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
 
     this.refresh();
     new Notice(t(($) => $.obsidianLib.settingsManagement.recoveryCopyRestored));
+  }
+
+  private saveCommandSwitchesAndRefresh(action: () => Promise<void>): void {
+    invokeAsyncSafely(async () => {
+      await action();
+      this.refresh();
+    });
   }
 
   private async showRecoveryCopies(): Promise<void> {

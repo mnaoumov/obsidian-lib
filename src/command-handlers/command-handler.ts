@@ -14,6 +14,7 @@ import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 
 import type { ActiveFileProvider } from '../active-file-provider.ts';
 import type { MenuEventRegistrar } from '../menu-event-registrar.ts';
+import type { CommandSwitches } from './command-switches.ts';
 
 /**
  * Parameters for creating a command handler.
@@ -45,6 +46,12 @@ export interface CommandHandlerRegistrationContext {
   readonly activeFileProvider: ActiveFileProvider;
 
   /**
+   * Resolves the user's command switches, read at menu time rather than captured, because they are attached
+   * and detached with the settings tab component. Omitted, the handler behaves as if none were attached.
+   */
+  readonly commandSwitchesProvider?: CommandSwitchesProvider | undefined;
+
+  /**
    * Registrar for menu event handlers.
    */
   readonly menuEventRegistrar: MenuEventRegistrar;
@@ -65,6 +72,13 @@ export interface CommandHandlerRegistrationContext {
    */
   readonly shouldAddCommandToSubmenu?: boolean | undefined;
 }
+
+/**
+ * Resolves the user's command switches at the moment a menu is built.
+ *
+ * @returns The switches, or `null` while none are attached, in which case the handler behaves as it always has.
+ */
+export type CommandSwitchesProvider = () => CommandSwitches | null;
 
 /**
  * Base class for command handlers.
@@ -97,6 +111,8 @@ export abstract class CommandHandler {
     return ensureNonNullable(this._pluginName);
   }
 
+  private _commandSwitchesProvider?: CommandSwitchesProvider | undefined;
+
   private _pluginName?: string;
 
   /**
@@ -116,6 +132,18 @@ export abstract class CommandHandler {
    * @returns A new {@link Command} object. Obsidian may mutate this object after registration.
    */
   public abstract buildCommand(): Command;
+
+  /**
+   * Whether the command can appear in a context menu, and so gets a show/hide row among the command switches.
+   *
+   * `false` here; the editor and file handlers answer whether a subclass overrides one of their menu hooks,
+   * because a handler that overrides none never adds a menu item.
+   *
+   * @returns Whether the command is a context-menu command.
+   */
+  public isMenuCommand(): boolean {
+    return false;
+  }
 
   /**
    * Called after the command has been registered with Obsidian.
@@ -140,5 +168,41 @@ export abstract class CommandHandler {
     }
 
     this._pluginName = context.pluginName;
+    this._commandSwitchesProvider = context.commandSwitchesProvider;
   }
+
+  /**
+   * The submenu answer of the user's command switches.
+   *
+   * @returns Whether to group the plugin's menu commands under one submenu entry, or `null` while no switches are
+   * attached.
+   */
+  protected getCommandSwitchesShouldAddCommandToSubmenu(): boolean | null {
+    return this._commandSwitchesProvider?.()?.shouldAddCommandsToSubmenu ?? null;
+  }
+
+  /**
+   * Whether the user's command switches let this command into the context menus. Always `true` while no
+   * switches are attached.
+   *
+   * @returns Whether a context menu may offer the command.
+   */
+  protected isShownInMenus(): boolean {
+    return this._commandSwitchesProvider?.()?.isCommandShownInMenus(this.id) ?? true;
+  }
+}
+
+/**
+ * Whether an instance overrides a method its base class declares.
+ *
+ * @param instance - The instance.
+ * @param baseClass - The class whose own implementation counts as not overridden.
+ * @param methodName - The method name.
+ * @returns Whether the instance's method is not the base class's own.
+ */
+export function isMethodOverridden(instance: object, baseClass: abstract new (...arguments_: never[]) => object, methodName: string): boolean {
+  // `Reflect.get` because the methods asked about are `protected`, which a typed index cannot name.
+  const instanceMethod: unknown = Reflect.get(instance, methodName);
+  const baseMethod: unknown = Reflect.get(baseClass.prototype, methodName);
+  return instanceMethod !== baseMethod;
 }

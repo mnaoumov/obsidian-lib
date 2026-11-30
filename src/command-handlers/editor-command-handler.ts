@@ -24,7 +24,10 @@ import type {
   CommandHandlerRegistrationContext
 } from './command-handler.ts';
 
-import { CommandHandler } from './command-handler.ts';
+import {
+  CommandHandler,
+  isMethodOverridden
+} from './command-handler.ts';
 
 /**
  * Parameters for creating an editor command handler.
@@ -194,6 +197,16 @@ export abstract class EditorCommandHandler extends CommandHandler {
   }
 
   /**
+   * Whether the command can appear in a context menu: whether the subclass overrides
+   * {@link shouldAddToEditorMenu} or {@link shouldAddToViewportMenu}, which both answer `false` here.
+   *
+   * @returns Whether the command is a context-menu command.
+   */
+  public override isMenuCommand(): boolean {
+    return isMethodOverridden(this, EditorCommandHandler, 'shouldAddToEditorMenu') || isMethodOverridden(this, EditorCommandHandler, 'shouldAddToViewportMenu');
+  }
+
+  /**
    * Registers the editor-menu and markdown-viewport-menu event handlers.
    *
    * Both are registered unconditionally; whether an item actually appears is decided per menu render by
@@ -257,14 +270,16 @@ export abstract class EditorCommandHandler extends CommandHandler {
    * contributed item in a plugin-titled parent entry forces this off, because a section submenu
    * declared here would make `Menu.sort()` nest a second plugin-titled entry inside the first.
    *
-   * When neither sets a value, {@link getDefaultShouldAddCommandToSubmenu} decides. Override that hook, not
-   * this method, to supply a fallback such as a plugin setting, so a registration that forces the flag off
-   * still wins.
+   * Next come the user's command switches, when the settings tab component attached them, then the constructor
+   * value. When none of those sets a value, {@link getDefaultShouldAddCommandToSubmenu} decides. Override that
+   * hook, not this method, to supply a fallback such as a plugin setting, so a registration that forces the flag
+   * off still wins.
    *
    * @returns Whether to add to a submenu.
    */
   protected shouldAddCommandToSubmenu(): boolean {
-    return this._registrationShouldAddCommandToSubmenu ?? this._shouldAddCommandToSubmenu ?? this.getDefaultShouldAddCommandToSubmenu();
+    return this._registrationShouldAddCommandToSubmenu ?? this.getCommandSwitchesShouldAddCommandToSubmenu() ?? this._shouldAddCommandToSubmenu
+      ?? this.getDefaultShouldAddCommandToSubmenu();
   }
 
   /**
@@ -359,7 +374,7 @@ export abstract class EditorCommandHandler extends CommandHandler {
       editor,
       menu
     } = params;
-    if (!this.shouldAddToEditorMenu(editor, context) || !this.canExecuteEditor(editor, context)) {
+    if (!this.isShownInMenus() || !this.shouldAddToEditorMenu(editor, context) || !this.canExecuteEditor(editor, context)) {
       return;
     }
 
@@ -373,7 +388,7 @@ export abstract class EditorCommandHandler extends CommandHandler {
       source,
       view
     } = params;
-    if (!this.shouldAddToViewportMenu(view, mode, source)) {
+    if (!this.isShownInMenus() || !this.shouldAddToViewportMenu(view, mode, source)) {
       return;
     }
 

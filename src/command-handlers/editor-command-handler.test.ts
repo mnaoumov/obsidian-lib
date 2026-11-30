@@ -12,7 +12,10 @@ import type {
   Menu as MenuOriginal
 } from 'obsidian';
 
-import { noopAsync } from '@mnaoumov/typescript-lib/function';
+import {
+  noop,
+  noopAsync
+} from '@mnaoumov/typescript-lib/function';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import {
   describe,
@@ -26,6 +29,7 @@ import type {
   MarkdownViewportMenuEventHandler
 } from '../menu-event-registrar.ts';
 import type { CommandHandlerRegistrationContext } from './command-handler.ts';
+import type { CommandSwitches } from './command-switches.ts';
 import type { EditorCommandHandlerConstructorParams } from './editor-command-handler.ts';
 
 import { EditorCommandHandler } from './editor-command-handler.ts';
@@ -268,6 +272,75 @@ describe('EditorCommandHandler', () => {
     it('should let the constructor value win over getDefaultShouldAddCommandToSubmenu', async () => {
       expect(await renderSubmenuCalls(new DefaultOnHandler(createParams({ editorMenuSection: 's', shouldAddCommandToSubmenu: false }))))
         .toHaveLength(0);
+    });
+
+    async function renderSubmenuCallsWithSwitches(handler: TestEditorHandler, switches: CommandSwitches, shouldRegistrationAddCommandToSubmenu?: boolean): Promise<unknown[][]> {
+      handler.shouldAddToEditorMenuFunction.mockReturnValue(true);
+      const { context, editorMenuHandlers } = createMockContext();
+      await handler.onRegistered({
+        ...context,
+        commandSwitchesProvider: () => switches,
+        shouldAddCommandToSubmenu: shouldRegistrationAddCommandToSubmenu
+      });
+      const setSectionSubmenu = vi.fn();
+      const menu = strictProxy<MenuOriginal>({ addItem: vi.fn(), setSectionSubmenu });
+      editorMenuHandlers[0]?.(menu, createMockEditor(), createMockMarkdownFileInfo());
+      return setSectionSubmenu.mock.calls;
+    }
+
+    it('should let the command switches win over the constructor value', async () => {
+      const switches: CommandSwitches = { isCommandShownInMenus: () => true, shouldAddCommandsToSubmenu: true };
+      expect(await renderSubmenuCallsWithSwitches(new TestEditorHandler(createParams({ editorMenuSection: 's', shouldAddCommandToSubmenu: false })), switches))
+        .toHaveLength(1);
+    });
+
+    it('should let a registration that forces the flag off win over the command switches', async () => {
+      const switches: CommandSwitches = { isCommandShownInMenus: () => true, shouldAddCommandsToSubmenu: true };
+      expect(await renderSubmenuCallsWithSwitches(new TestEditorHandler(createParams({ editorMenuSection: 's' })), switches, false)).toHaveLength(0);
+    });
+  });
+
+  describe('command switches', () => {
+    const hiddenSwitches: CommandSwitches = { isCommandShownInMenus: () => false, shouldAddCommandsToSubmenu: false };
+
+    it('should add no editor menu item for a hidden command', async () => {
+      const handler = new TestEditorHandler(createParams());
+      handler.shouldAddToEditorMenuFunction.mockReturnValue(true);
+      const { context, editorMenuHandlers } = createMockContext();
+      await handler.onRegistered({ ...context, commandSwitchesProvider: () => hiddenSwitches });
+
+      const addItem = vi.fn();
+      editorMenuHandlers[0]?.(strictProxy<MenuOriginal>({ addItem }), createMockEditor(), createMockMarkdownFileInfo());
+      expect(addItem).not.toHaveBeenCalled();
+    });
+
+    it('should add no viewport menu item for a hidden command', async () => {
+      const handler = new TestEditorHandler(createParams());
+      handler.shouldAddToViewportMenuFunction.mockReturnValue(true);
+      const { context, viewportMenuHandlers } = createMockContext();
+      await handler.onRegistered({ ...context, commandSwitchesProvider: () => hiddenSwitches });
+
+      const addItem = vi.fn();
+      viewportMenuHandlers[0]?.(strictProxy<MenuOriginal>({ addItem }), createMockMarkdownView(), 'source', 'gutter');
+      expect(addItem).not.toHaveBeenCalled();
+    });
+
+    it('should be a menu command only when a menu hook is overridden', () => {
+      class PaletteOnlyHandler extends EditorCommandHandler {
+        protected override executeEditor(): void {
+          noop();
+        }
+      }
+
+      class ViewportOnlyHandler extends PaletteOnlyHandler {
+        protected override shouldAddToViewportMenu(): boolean {
+          return true;
+        }
+      }
+
+      expect(new PaletteOnlyHandler(createParams()).isMenuCommand()).toBe(false);
+      expect(new ViewportOnlyHandler(createParams()).isMenuCommand()).toBe(true);
+      expect(new TestEditorHandler(createParams()).isMenuCommand()).toBe(true);
     });
   });
 
