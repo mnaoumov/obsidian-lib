@@ -236,7 +236,7 @@ function buildSandboxNoticeFragment(pluginName: string): DocumentFragment {
 
     fragment.createEl('br');
     fragment.appendText('Executing ');
-    fragment.createEl('b', { text: `${pluginName}: ${OPEN_DEMO_VAULT_COMMAND_NAME}` });
+    appendCodeBlock(fragment, `${pluginName}: ${OPEN_DEMO_VAULT_COMMAND_NAME}`);
     fragment.appendText(' command again creates a new copy with the latest plugin version, so your notes will not appear in it.');
   });
 }

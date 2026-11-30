@@ -483,6 +483,15 @@ describe('bootstrapDemoVault sandbox notice', () => {
     expect((message as DocumentFragment).querySelector('code')?.textContent).toBe(DEMOED_PLUGIN_NAME);
   });
 
+  it('should render the command name as one code span, not bold', async () => {
+    const { app } = createApp();
+    await bootstrapDemoVault({ app });
+    const message = mockNotice.mock.calls.at(-1)?.[0] as DocumentFragment;
+    const codeTexts = Array.from(message.querySelectorAll('code'), (codeEl) => codeEl.textContent);
+    expect(codeTexts).toContain(`${DEMOED_PLUGIN_NAME}: Open demo vault`);
+    expect(message.querySelector('b')).toBeNull();
+  });
+
   it('should stay until the user clicks it', async () => {
     const { app } = createApp();
     await bootstrapDemoVault({ app });
