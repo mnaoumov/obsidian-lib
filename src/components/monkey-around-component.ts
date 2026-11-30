@@ -10,6 +10,7 @@ import type { GenericObject } from '@mnaoumov/typescript-lib/type-guards';
 import type { ConditionalKeys } from 'type-fest';
 
 import { CallbackDisposable } from '@mnaoumov/typescript-lib/disposable';
+// eslint-disable-next-line obsidian-dev-toolkit/no-monkey-around-import -- This module IS the wrapper the rule points every other caller to.
 import { around as originalAround } from 'monkey-around';
 
 import { getObsidianLibState } from '../obsidian-lib-state.ts';

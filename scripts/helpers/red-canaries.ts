@@ -10,7 +10,7 @@
  * The report is Vitest's `json` reporter output. Only the fields read here are typed.
  */
 
-import { WORKAROUND_CANARY_TEST_NAME_PREFIX } from './obsidian-workarounds.ts';
+import { WORKAROUND_CANARY_TEST_NAME_PREFIX } from '@mnaoumov/obsidian-dev-toolkit/obsidian-workarounds';
 
 /**
  * The error name every test of a project throws when its Obsidian global setup failed.
