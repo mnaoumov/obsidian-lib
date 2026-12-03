@@ -865,6 +865,50 @@ describe('PluginSettingsTabBase', () => {
     }
   });
 
+  it('should show the validation message as the row error inside a setting row', async () => {
+    vi.useFakeTimers();
+    // Mock window.requestAnimationFrame to execute callback synchronously
+    stubRequestAnimationFrame();
+    try {
+      const plugin = createMockPlugin(app);
+      const pluginSettingsComponent = createMockSettingsComponent();
+      const tab = new TestSettingsTab({ plugin, pluginSettingsComponent });
+      tab.displayLegacy();
+
+      const settingEl = createDiv('setting-item');
+      const controlEl = settingEl.createDiv('setting-item-control');
+      const validatorEl = createEl('input');
+      controlEl.append(validatorEl);
+      validatorEl.isActiveElement = vi.fn(() => false);
+
+      let changeCallback: ((value: string) => Promise<void>) | undefined;
+      const mockComponent = castTo<MockValueComponentWithValidator & ValueComponentWithChangeTracking<string>>({
+        onChange: vi.fn((callback: (value: string) => Promise<void>) => {
+          changeCallback = callback;
+          return mockComponent;
+        }),
+        setValue: vi.fn(),
+        validatorEl
+      });
+
+      vi.mocked(pluginSettingsComponent.setProperty).mockResolvedValue('Error message');
+
+      // shouldShowValidationMessage defaults to true
+      tab.bind({ propertyName: 'name', valueComponent: mockComponent });
+
+      if (changeCallback) {
+        await changeCallback('badValue');
+        vi.advanceTimersByTime(200);
+      }
+
+      expect(settingEl.querySelector('.setting-item-error')?.textContent).toBe('Error message');
+      expect(settingEl.hasClass('is-invalid')).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
   it('should handle updateValidatorEl when validatorElement is active (isActiveElement=true)', async () => {
     vi.useFakeTimers();
     stubRequestAnimationFrame();
