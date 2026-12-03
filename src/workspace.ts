@@ -74,6 +74,7 @@ export function getAllDomWindows(app: App): Window[] {
  */
 export function getMainWindow(app: App): Window {
   // `obsidian.d.ts` declares `rootSplit` non-null, which is not true before the layout loads.
+  // Drop the cast once a release carries https://github.com/obsidianmd/obsidian-api/pull/190.
   const rootSplit = app.workspace.rootSplit as null | WorkspaceRoot;
   return rootSplit?.win ?? window;
 }

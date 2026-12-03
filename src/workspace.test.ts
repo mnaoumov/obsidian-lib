@@ -144,6 +144,7 @@ describe('getMainWindow', () => {
     const app = strictProxy<App>({
       workspace: {
         // `obsidian.d.ts` declares `rootSplit` non-null, which is not true before the layout loads.
+        // Drop the cast once a release carries https://github.com/obsidianmd/obsidian-api/pull/190.
         rootSplit: castTo<WorkspaceRoot>(null)
       }
     });
