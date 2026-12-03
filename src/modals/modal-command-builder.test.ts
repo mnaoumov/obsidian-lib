@@ -48,7 +48,7 @@ function captureRegisterCalls(scope: Scope): RegisterCall[] {
 }
 
 function commandButtons(host: ModalCommandsHost): HTMLButtonElement[] {
-  return [...host.containerEl.querySelectorAll(`.${CssClass.ModalCommand}`)].filter((el) => el.instanceOf(HTMLButtonElement));
+  return [...host.containerEl.querySelectorAll<HTMLButtonElement>(`button.${CssClass.ModalCommand}`)];
 }
 
 function createMockHost(): ModalCommandsHost {

@@ -1114,15 +1114,25 @@ function getTextNodes(node: Node): Text[] {
 }
 
 /**
- * Checks whether a click landed on an interactive element of a notice, or inside one. It uses Obsidian's
- * cross-window `instanceOf`, since `instanceof Element` is false for a node of a popout window.
+ * Checks whether a node is an element. It reads the node type rather than `instanceof Element`, which before Obsidian
+ * `1.16.0` is false for a node from a popout window's realm.
+ *
+ * @param node - The node to check.
+ * @returns Whether the node is an element.
+ */
+function isElement(node: Node): node is Element {
+  return node.nodeType === Node.ELEMENT_NODE;
+}
+
+/**
+ * Checks whether a click landed on an interactive element of a notice, or inside one.
  *
  * @param target - The click target, which is always a node of the notice the listener sits on.
  * @returns Whether the target is an interactive element or inside one.
  */
 function isInteractiveClickTarget(target: EventTarget | null): boolean {
   const node = castTo<Node | null>(target);
-  return node?.instanceOf(Element) === true && node.closest(INTERACTIVE_ELEMENT_SELECTOR) !== null;
+  return node !== null && isElement(node) && node.closest(INTERACTIVE_ELEMENT_SELECTOR) !== null;
 }
 
 /**
