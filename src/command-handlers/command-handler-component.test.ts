@@ -531,6 +531,20 @@ describe('CommandHandlerComponent command switches', () => {
     expect(component.getMenuCommands()).toEqual([]);
   });
 
+  it('should list the menu command under the name it had before addCommand prefixes command.name', async () => {
+    const commandRegistrar = createMockCommandRegistrar();
+    // Mirror Obsidian's Plugin.addCommand, which mutates command.name by prefixing it with the plugin name.
+    vi.mocked(commandRegistrar.addCommand).mockImplementation((command: Command) => {
+      command.name = `My plugin: ${command.name}`;
+    });
+    const component = createComponent(commandRegistrar);
+    component.load();
+
+    await component.registerCommandHandlers(() => [new MenuCommandHandler({ icon: 'i', id: 'menu-a', name: 'Menu A' })]);
+
+    expect(component.getMenuCommands()).toEqual([{ id: 'menu-a', name: 'Menu A' }]);
+  });
+
   it('should call back when a menu command is registered or removed, until disposed', async () => {
     const component = createComponent(createMockCommandRegistrar());
     component.load();

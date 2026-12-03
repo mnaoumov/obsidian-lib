@@ -292,12 +292,14 @@ export class CommandHandlerComponent extends ComponentEx {
     const disposables: Disposable[] = [];
     for (const commandHandler of commandHandlerFactory()) {
       const command = commandHandler.buildCommand();
-      // Capture the id before registering. `Plugin.addCommand` mutates `command.id` (prefixing it with
+      // Capture the id and the name before registering. `Plugin.addCommand` mutates `command.id` (prefixing it with
       // `this.manifest.id`), while `Plugin.removeCommand` re-prefixes — so removal needs the original id.
       // Reading `command.id` after `addCommand` would double-prefix it, so the command is never removed.
+      // It prefixes `command.name` with the plugin name the same way, which the command switches would then repeat.
       const commandId = command.id;
+      const commandName = command.name;
       this.commandRegistrar.addCommand(command);
-      const menuCommand: MenuCommandInfo | null = commandHandler.isMenuCommand() ? { id: commandId, name: command.name } : null;
+      const menuCommand: MenuCommandInfo | null = commandHandler.isMenuCommand() ? { id: commandId, name: commandName } : null;
       if (menuCommand) {
         this.menuCommands.push(menuCommand);
         this.notifyMenuCommandsChanged();
