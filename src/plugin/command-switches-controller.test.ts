@@ -4,7 +4,10 @@
  * Tests for {@link CommandSwitchesController}.
  */
 
-import { noopAsync } from '@mnaoumov/typescript-lib/function';
+import {
+  noop,
+  noopAsync
+} from '@mnaoumov/typescript-lib/function';
 import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import {
   describe,
@@ -23,11 +26,13 @@ import { CommandSwitchesController } from './command-switches-controller.ts';
 
 interface Fixture {
   readonly controller: CommandSwitchesController;
+  readonly onMenuCommandsChanged: ReturnType<typeof vi.fn>;
   readonly stored: () => unknown;
 }
 
 function createFixture(initialRecord?: unknown, shouldAddCommandsToSubmenuByDefault = true): Fixture {
   let record = initialRecord;
+  const onMenuCommandsChanged = vi.fn(() => ({ dispose: noop }));
   const menuCommands: MenuCommandInfo[] = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
   const pluginSettingsComponent = castTo<PluginSettingsComponentBase<object>>({
     getLibraryRecordValue: (): unknown => record,
@@ -37,11 +42,11 @@ function createFixture(initialRecord?: unknown, shouldAddCommandsToSubmenuByDefa
     })
   });
   const controller = new CommandSwitchesController({
-    commandHandlerComponent: castTo<CommandHandlerComponent>({ getMenuCommands: () => menuCommands }),
+    commandHandlerComponent: castTo<CommandHandlerComponent>({ getMenuCommands: () => menuCommands, onMenuCommandsChanged }),
     defaultShouldAddCommandsToSubmenu: shouldAddCommandsToSubmenuByDefault,
     pluginSettingsComponent
   });
-  return { controller, stored: () => record };
+  return { controller, onMenuCommandsChanged, stored: () => record };
 }
 
 describe('CommandSwitchesController', () => {
@@ -51,6 +56,12 @@ describe('CommandSwitchesController', () => {
     expect(controller.shouldAddCommandsToSubmenu).toBe(true);
     expect(createFixture(undefined, false).controller.shouldAddCommandsToSubmenu).toBe(false);
     expect(controller.getMenuCommands()).toEqual([{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]);
+  });
+
+  it('should pass a menu command subscription on to the command handler component', () => {
+    const { controller, onMenuCommandsChanged } = createFixture();
+    controller.onMenuCommandsChanged(noop);
+    expect(onMenuCommandsChanged).toHaveBeenCalledWith(noop);
   });
 
   it('should store the submenu choice and per-command visibility', async () => {

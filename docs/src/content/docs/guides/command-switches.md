@@ -51,7 +51,7 @@ Otherwise the tab and the menus are exactly what the plugin built. `shouldRegist
 
 A command is listed when it was registered through `CommandHandlerComponent.registerCommandHandlers` and its handler can add a context-menu item: an `EditorCommandHandler` that overrides `shouldAddToEditorMenu` or `shouldAddToViewportMenu`, or a file or folder handler that overrides one of its menu hooks. A handler can answer for itself by overriding `isMenuCommand()`. Palette-only commands get no row.
 
-A row is named after the command, as the palette shows it after the plugin name. Obsidian builds the tab's search index when the tab is added, so a command registered after that is shown in the section but not found by the settings search.
+A row is named after the command, as the palette shows it after the plugin name. The order does not matter: Obsidian keeps the rows it read when the tab was added, so the library refreshes the tab, search included, whenever a context-menu command is registered or removed later. Up to `13.1.0`, a command registered after the tab was added got no row.
 
 ## Which submenu answer wins
 

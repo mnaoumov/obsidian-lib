@@ -4,6 +4,8 @@
  * Reads and writes the user's command switches, stored in the plugin's `data.json` beside its own settings.
  */
 
+import type { DisposableEx } from '@mnaoumov/typescript-lib/disposable';
+
 import type {
   CommandHandlerComponent,
   MenuCommandInfo
@@ -102,6 +104,16 @@ export class CommandSwitchesController implements CommandSwitches {
    */
   public isCommandShownInMenus(commandId: string): boolean {
     return !(this.record.hiddenCommandIds ?? []).includes(commandId);
+  }
+
+  /**
+   * Calls back each time the list {@link getMenuCommands} answers with changed.
+   *
+   * @param callback - Called after the list changed, once per command.
+   * @returns A {@link DisposableEx} that stops the calls.
+   */
+  public onMenuCommandsChanged(callback: () => void): DisposableEx {
+    return this.commandHandlerComponent.onMenuCommandsChanged(callback);
   }
 
   /**
