@@ -12,7 +12,9 @@
  * - rows added and removed across `refresh()`, the case that genuinely needs a full re-render;
  * - `settingGroupEx` headings plus a row whose `Setting` is adopted into a {@link SettingEx}, so the custom
  *   components this library adds and {@link PluginSettingsTabBase.bind} keep working inside a declarative row;
- * - the legacy fallback, so a tab that has not migrated keeps rendering imperatively.
+ * - the legacy fallback, so a tab that has not migrated keeps rendering imperatively;
+ * - a bound control's validation message, shown as the row error core's `Setting.setErrorMessage` shows, which only
+ *   core's own stylesheet can confirm.
  */
 
 /// <reference types="obsidian-integration-testing/vitest/typings" />
@@ -56,6 +58,16 @@ interface GroupResult {
 interface LegacyFallbackResult {
   readonly hasLegacyContent: boolean;
   readonly settingItemsLength: number;
+}
+
+interface RowErrorResult {
+  readonly boundErrorColor: string;
+  readonly boundErrorFlexBasis: string;
+  readonly boundErrorText: null | string;
+  readonly coreErrorColor: string;
+  readonly coreErrorFlexBasis: string;
+  readonly isBoundRowInvalid: boolean;
+  readonly isTooltipShown: boolean;
 }
 
 describe('PluginSettingsTabBase declarative rendering', () => {
@@ -459,5 +471,124 @@ describe('PluginSettingsTabBase declarative rendering', () => {
 
     expect(result.hasLegacyContent).toBe(true);
     expect(result.settingItemsLength).toBe(0);
+  });
+
+  it('should show the validation message of a bound control as the row error, styled by core like setErrorMessage', async () => {
+    const result = await evalInObsidian({
+      async callback({ app, lib }): Promise<RowErrorResult> {
+        const {
+          castTo,
+          noopAsync,
+          PluginSettingsTabBase,
+          waitUntil
+        } = lib;
+
+        const WAIT_TIMEOUT_IN_MILLISECONDS = 12_000;
+        const VALIDATION_MESSAGE = 'Name is required';
+
+        interface AsyncEventSourceStub {
+          readonly offref: () => void;
+        }
+
+        interface EventReferenceStub {
+          readonly asyncEventSource: AsyncEventSourceStub;
+        }
+
+        interface ProbeSettings {
+          readonly name: string;
+        }
+
+        const plugin = Object.values(app.plugins.plugins)[0];
+        if (!plugin) {
+          throw new Error('no plugin available to host the settings tab');
+        }
+
+        const pluginSettingsComponent = castTo<PluginSettingsComponentBase<ProbeSettings>>({
+          defaultSettings: { name: 'default' },
+          on: castTo<PluginSettingsComponentBase<ProbeSettings>['on']>((): EventReferenceStub => ({ asyncEventSource: { offref: () => undefined } })),
+          saveToFile: () => noopAsync(),
+          setProperty: castTo<PluginSettingsComponentBase<ProbeSettings>['setProperty']>(() => Promise.resolve('')),
+          settingsState: {
+            effectiveValues: { name: '' },
+            inputValues: { name: '' },
+            validationMessages: { name: VALIDATION_MESSAGE }
+          }
+        });
+
+        class RowErrorTab extends PluginSettingsTabBase<ProbeSettings> {
+          public override getSettingDefinitionItems(): SettingDefinitionItem[] {
+            return [
+              this.settingEx({
+                name: 'Bound',
+                render: (setting) => {
+                  setting.addText((text) => {
+                    this.bind({ propertyName: 'name', valueComponent: text });
+                  });
+                }
+              }),
+              this.settingEx({
+                name: 'Core',
+                render: (setting) => {
+                  setting.addText((text) => {
+                    text.setValue('x');
+                  });
+                  setting.setErrorMessage(VALIDATION_MESSAGE);
+                }
+              })
+            ];
+          }
+        }
+
+        const tab = new RowErrorTab({ plugin, pluginSettingsComponent });
+        app.setting.open();
+        app.setting.addSettingTab(tab);
+        app.setting.openTab(tab);
+
+        try {
+          // `bind` applies the stored message after a 100 ms debounce and an animation frame.
+          await waitUntil({
+            message: 'the bound row shows its validation message as a row error',
+            predicate: () => findRowEl('Bound')?.querySelector('.setting-item-error')?.textContent === VALIDATION_MESSAGE,
+            timeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
+          });
+
+          const boundRowEl = findRowEl('Bound');
+          const boundErrorEl = boundRowEl?.querySelector<HTMLElement>('.setting-item-error') ?? null;
+          const coreErrorEl = findRowEl('Core')?.querySelector<HTMLElement>('.setting-item-error') ?? null;
+          if (!boundErrorEl || !coreErrorEl) {
+            throw new Error('a row error element was not rendered');
+          }
+
+          const boundStyle = boundErrorEl.win.getComputedStyle(boundErrorEl);
+          const coreStyle = coreErrorEl.win.getComputedStyle(coreErrorEl);
+          const tooltipEl = boundRowEl?.querySelector<HTMLElement>('.tooltip-validator') ?? null;
+
+          return {
+            boundErrorColor: boundStyle.color,
+            boundErrorFlexBasis: boundStyle.flexBasis,
+            boundErrorText: boundErrorEl.textContent,
+            coreErrorColor: coreStyle.color,
+            coreErrorFlexBasis: coreStyle.flexBasis,
+            isBoundRowInvalid: boundRowEl?.hasClass('is-invalid') ?? false,
+            isTooltipShown: tooltipEl?.isShown() ?? false
+          };
+        } finally {
+          app.setting.close();
+          app.setting.removeSettingTab(tab);
+        }
+
+        function findRowEl(name: string): HTMLElement | null {
+          return [...tab.containerEl.querySelectorAll<HTMLElement>('.setting-item')]
+            .find((element) => element.querySelector('.setting-item-name')?.textContent === name) ?? null;
+        }
+      }
+    });
+
+    expect(result.boundErrorText).toBe('Name is required');
+    expect(result.isBoundRowInvalid).toBe(true);
+    expect(result.isTooltipShown).toBe(false);
+    // Core's own `.setting-item-error` rules style the element exactly as they style `setErrorMessage`'s.
+    expect(result.boundErrorColor).toBe(result.coreErrorColor);
+    expect(result.boundErrorFlexBasis).toBe(result.coreErrorFlexBasis);
   });
 });

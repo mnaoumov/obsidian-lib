@@ -10,6 +10,7 @@ import type { MockInstance } from 'vitest';
 
 import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
+import { waitForAllAsyncOperations } from '@mnaoumov/typescript-test-toolkit/async-operation-tracking';
 import { mockImplementation } from '@mnaoumov/typescript-test-toolkit/mock-implementation';
 import {
   ButtonComponent as ButtonComponentOriginal,
@@ -261,18 +262,43 @@ describe('prompt', () => {
     expect(reportValiditySpy).not.toHaveBeenCalled();
   });
 
-  it('should report validity once the value is edited', async () => {
+  it('should show the validation message under the input once the value is edited, without a popup', async () => {
+    let messageOnOpen = null as null | string;
+    let messageEl = null as Element | null;
     const resultPromise = prompt({
       app,
       valueValidator: (value) => value === '' ? 'Value cannot be empty' : undefined
     });
     queueMicrotask(() => {
       const textComp = ensureNonNullable(textInstances[0]);
+      messageEl = textComp.inputEl.nextElementSibling;
+      messageOnOpen = messageEl?.textContent ?? null;
       castTo<TextComponent>(textComp).simulateEvent__('input');
     });
     const result = await resultPromise;
+    await waitForAllAsyncOperations();
     expect(result).toBeNull();
-    expect(reportValiditySpy).toHaveBeenCalled();
+    expect(messageOnOpen).toBe('');
+    expect(ensureNonNullable(messageEl).textContent).toBe('Value cannot be empty');
+    expect(reportValiditySpy).not.toHaveBeenCalled();
+  });
+
+  it('should clear the validation message once the value is valid', async () => {
+    let messageEl = null as Element | null;
+    const resultPromise = prompt({
+      app,
+      valueValidator: (value) => value === '' ? 'Value cannot be empty' : undefined
+    });
+    queueMicrotask(() => {
+      const textComp = castTo<TextComponent>(ensureNonNullable(textInstances[0]));
+      messageEl = textComp.inputEl.nextElementSibling;
+      textComp.simulateEvent__('input');
+      textComp.setValue('valid');
+      textComp.simulateEvent__('input');
+    });
+    await resultPromise;
+    await waitForAllAsyncOperations();
+    expect(ensureNonNullable(messageEl).textContent).toBe('');
   });
 
   it('should not report validity when the input is focused before it is edited', async () => {
@@ -289,19 +315,23 @@ describe('prompt', () => {
     expect(reportValiditySpy).not.toHaveBeenCalled();
   });
 
-  it('should report validity when the input is focused after it is edited', async () => {
+  it('should keep the validation message when the input is focused after it is edited', async () => {
+    let messageEl = null as Element | null;
     const resultPromise = prompt({
       app,
       valueValidator: (value) => value === '' ? 'Value cannot be empty' : undefined
     });
     queueMicrotask(() => {
       const textComp = ensureNonNullable(textInstances[0]);
+      messageEl = textComp.inputEl.nextElementSibling;
       castTo<TextComponent>(textComp).simulateEvent__('input');
       castTo<TextComponent>(textComp).simulateEvent__('focus');
     });
     const result = await resultPromise;
+    await waitForAllAsyncOperations();
     expect(result).toBeNull();
-    expect(reportValiditySpy).toHaveBeenCalledTimes(2);
+    expect(ensureNonNullable(messageEl).textContent).toBe('Value cannot be empty');
+    expect(reportValiditySpy).not.toHaveBeenCalled();
   });
 
   it('should mark the input as untouched on open', async () => {
@@ -506,6 +536,22 @@ describe('prompt', () => {
     const result = await resultPromise;
     expect(result).toBeNull();
     expect(reportValiditySpy).toHaveBeenCalled();
+  });
+
+  it('should show the validation message under the input when OK is refused', async () => {
+    let messageEl = null as Element | null;
+    const resultPromise = prompt({
+      app,
+      valueValidator: (value) => value === '' ? 'Value cannot be empty' : undefined
+    });
+    queueMicrotask(() => {
+      const textComp = ensureNonNullable(textInstances[0]);
+      messageEl = textComp.inputEl.nextElementSibling;
+      textComp.inputEl.setCustomValidity('Value cannot be empty');
+      castTo<ButtonComponent>(ensureNonNullable(buttonInstances[0])).simulateClick__();
+    });
+    await resultPromise;
+    expect(ensureNonNullable(messageEl).textContent).toBe('Value cannot be empty');
   });
 
   describe('commandBuilder', () => {
