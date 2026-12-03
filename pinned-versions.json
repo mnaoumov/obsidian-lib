@@ -44,17 +44,17 @@
     },
     "@stryker-mutator/core": {
       "section": "overrides",
-      "why": "A nested override, { \"minimatch\": \"^11.0.5\" }, clearing GHSA-g3hv-75wg-m249 for @stryker-mutator/core alone, which declares minimatch ~10.2.4 and calls only minimatch() and new Minimatch().match(), which minimatch 11 keeps. Scoped rather than global because typedoc 0.28.20 calls Minimatch#set with matchOne, which minimatch 11 removed (T6738 tracks typedoc's own copy upstream, TypeStrong/typedoc#3151).",
+      "why": "A nested override, { \"minimatch\": \"^11.0.8\" }, clearing GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (minimatch <11.0.8) for @stryker-mutator/core alone, which declares minimatch ~10.2.4 and calls only minimatch() and new Minimatch().match(), which minimatch 11 keeps. Scoped rather than global because other packages in the tree need minimatch 3 or 5, which the advisories do not cover.",
       "check": "node -e \"process.stdout.write(JSON.parse(require('node:fs').readFileSync('node_modules/@stryker-mutator/core/package.json','utf8')).dependencies['minimatch'])\"",
       "expect": "~10.2.4",
-      "manualCheck": "Remove the override when @stryker-mutator/core admits minimatch >=11.0.1, then reinstall and rerun npm audit and npm run test:mutation on one module."
+      "manualCheck": "Remove the override when @stryker-mutator/core admits minimatch >=11.0.8, then reinstall and rerun npm audit and npm run test:mutation on one module."
     },
     "@ts-morph/common": {
       "section": "overrides",
-      "why": "A nested override, { \"minimatch\": \"^11.0.5\" }, clearing GHSA-g3hv-75wg-m249 for @ts-morph/common 0.29 alone, which declares minimatch ^10.0.1 and calls only minimatch() / new Minimatch().match(), which minimatch 11 keeps (P21 note minimatch-11-scoped-override.md). Scoped rather than global because typedoc 0.28.20 calls Minimatch#set with matchOne, which minimatch 11 removed (T6738 tracks typedoc's own copy upstream, TypeStrong/typedoc#3151).",
+      "why": "A nested override, { \"minimatch\": \"^11.0.8\" }, clearing GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (minimatch <11.0.8) for @ts-morph/common 0.29 alone, which declares minimatch ^10.0.1 and calls only minimatch() / new Minimatch().match(), which minimatch 11 keeps (P21 note minimatch-11-scoped-override.md). Scoped rather than global because other packages in the tree need minimatch 3 or 5, which the advisories do not cover.",
       "check": "node -e \"process.stdout.write(JSON.parse(require('node:fs').readFileSync('node_modules/@ts-morph/common/package.json','utf8')).dependencies['minimatch'])\"",
       "expect": "^10.0.1",
-      "manualCheck": "Remove the override when @ts-morph/common admits minimatch >=11.0.1, then reinstall and rerun npm audit and npm run build."
+      "manualCheck": "Remove the override when @ts-morph/common admits minimatch >=11.0.8, then reinstall and rerun npm audit and npm run build."
     },
     "deepmerge-ts": {
       "section": "overrides",
@@ -64,7 +64,7 @@
     },
     "eslint-plugin-tsdoc": {
       "section": "overrides",
-      "why": "A nested override, { \"minimatch\": \"^11.0.5\" }, clearing GHSA-g3hv-75wg-m249 (minimatch >=7.0.0 <11.0.1) for the copy under eslint-plugin-tsdoc alone. eslint-plugin-tsdoc 0.5.4 pins @typescript-eslint/utils ~8.56.0, whose typescript-estree keeps minimatch 10 and calls only minimatch(filePath, pattern, { dot: true }), which minimatch 11 keeps. Scoped rather than global because typedoc 0.28.20 calls Minimatch#set with matchOne, which minimatch 11 removed (T6738 tracks typedoc's own copy upstream, TypeStrong/typedoc#3151).",
+      "why": "A nested override, { \"minimatch\": \"^11.0.8\" }, clearing GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (minimatch <11.0.8) for the copy under eslint-plugin-tsdoc alone. eslint-plugin-tsdoc 0.5.4 pins @typescript-eslint/utils ~8.56.0, whose typescript-estree keeps minimatch 10 and calls only minimatch(filePath, pattern, { dot: true }), which minimatch 11 keeps. Scoped rather than global because other packages in the tree need minimatch 3 or 5, which the advisories do not cover.",
       "check": "node -e \"process.stdout.write(JSON.parse(require('node:fs').readFileSync('node_modules/eslint-plugin-tsdoc/package.json','utf8')).dependencies['@typescript-eslint/utils'])\"",
       "expect": "~8.56.0",
       "manualCheck": "Remove the override when eslint-plugin-tsdoc moves to a typescript-eslint that takes minimatch 11, then reinstall and rerun npm audit and npm run lint."
@@ -100,6 +100,13 @@
       "check": "npm view @mnaoumov/typescript-lib@latest dependencies.type-fest",
       "expect": "^5.10.0",
       "manualCheck": "When typescript-lib moves to type-fest 6, move this dependency to ^6 and run the gate, including tsc over the public declarations."
+    },
+    "typedoc": {
+      "section": "overrides",
+      "why": "A nested override, { \"minimatch\": \"^11.0.8\" }, clearing GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (minimatch <11.0.8) for typedoc, which declares minimatch ^10.2.5. typedoc 0.28 itself does not run on minimatch 11 (it calls Minimatch#set with matchOne, which 11 removed), but nothing here runs it: it is installed only as the peer of typedoc-plugin-mdn-links, whose data/web-api.json the docs site reads by path. A repository that runs typedoc must not copy this override.",
+      "check": "node -e \"process.stdout.write(JSON.parse(require('node:fs').readFileSync('node_modules/typedoc/package.json','utf8')).dependencies['minimatch'])\"",
+      "expect": "^10.2.5",
+      "manualCheck": "Remove the override once typedoc takes minimatch 11 (TypeStrong/typedoc#3150), then reinstall and rerun npm audit and npm run docs:build."
     },
     "typescript": {
       "section": "devDependencies",
