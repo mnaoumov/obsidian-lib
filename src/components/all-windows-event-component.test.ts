@@ -72,6 +72,7 @@ function createMockApp(params: CreateMockAppParams): App {
       on: onWindowOpen,
       onLayoutReady,
       // `obsidian.d.ts` declares `rootSplit` non-null, which is not true before the layout loads.
+      // Drop the cast once a release carries https://github.com/obsidianmd/obsidian-api/pull/190.
       rootSplit: mainWindow === null ? castTo<WorkspaceRoot>(null) : { win: mainWindow }
     }
   });
