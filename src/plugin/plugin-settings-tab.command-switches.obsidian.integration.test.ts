@@ -26,6 +26,7 @@ interface CommandSwitchRowsResult {
   readonly rowCountAfterRegister: number;
   readonly rowCountInitially: number;
   readonly rowCountWhenRegisteredWhileOpen: number;
+  readonly rowNamesAfterRegister: readonly string[];
 }
 
 describe('PluginSettingsTabBase command switch rows', () => {
@@ -147,6 +148,7 @@ describe('PluginSettingsTabBase command switch rows', () => {
           app.setting.open();
           app.setting.openTab(tab);
           const rowCountAfterRegister = countRows();
+          const rowNamesAfterRegister = getRowNames();
 
           // The tab is open now, so its rendered rows follow without reopening it.
           const openRegistration = await commandHandlerComponent.registerCommandHandlers(() => [createHandler(3)]);
@@ -161,7 +163,8 @@ describe('PluginSettingsTabBase command switch rows', () => {
             rowCountAfterDispose: countRows(),
             rowCountAfterRegister,
             rowCountInitially,
-            rowCountWhenRegisteredWhileOpen
+            rowCountWhenRegisteredWhileOpen,
+            rowNamesAfterRegister
           };
         } finally {
           app.setting.close();
@@ -180,9 +183,7 @@ describe('PluginSettingsTabBase command switch rows', () => {
         }
 
         function countRows(): number {
-          return [...tab.containerEl.querySelectorAll('.setting-item-name')]
-            .filter((element) => element.textContent.includes(COMMAND_NAME_PREFIX))
-            .length;
+          return getRowNames().length;
         }
 
         function createHandler(index: number): LateMenuCommandHandler {
@@ -191,6 +192,12 @@ describe('PluginSettingsTabBase command switch rows', () => {
             id: `late-switch-command-${String(index)}`,
             name: `${COMMAND_NAME_PREFIX} ${String(index)}`
           });
+        }
+
+        function getRowNames(): string[] {
+          return [...tab.containerEl.querySelectorAll('.setting-item-name')]
+            .map((element) => element.textContent)
+            .filter((name) => name.includes(COMMAND_NAME_PREFIX));
         }
 
         async function waitForRowCount(rowCount: number): Promise<void> {
@@ -205,6 +212,8 @@ describe('PluginSettingsTabBase command switch rows', () => {
 
     expect(result.rowCountInitially).toBe(0);
     expect(result.rowCountAfterRegister).toBe(2);
+    // Obsidian's `addCommand` prefixes the command's name with the plugin name in place; the row must not repeat it.
+    expect(result.rowNamesAfterRegister).toEqual(['Late switch command 1', 'Late switch command 2']);
     expect(result.rowCountWhenRegisteredWhileOpen).toBe(3);
     expect(result.rowCountAfterDispose).toBe(0);
   });
