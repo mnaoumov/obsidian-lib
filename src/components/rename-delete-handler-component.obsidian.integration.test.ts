@@ -10,6 +10,8 @@
 
 /// <reference types="obsidian-integration-testing/vitest/typings" />
 
+import type { TAbstractFile } from 'obsidian';
+
 import { evalInObsidian } from 'obsidian-integration-testing';
 import {
   describe,
@@ -36,6 +38,33 @@ interface AttachmentRescueResult {
   readonly hasSourceFolder: boolean;
   readonly isOriginalAttachmentGone: boolean;
   readonly survivingNoteResolvedLinkPaths: readonly string[];
+}
+
+/**
+ * Input of a case-only folder rename test.
+ */
+interface CaseOnlyRenameInput {
+  readonly isMarkdownLink: boolean;
+  readonly [key: string]: unknown;
+}
+
+/**
+ * Result of a case-only folder rename test.
+ */
+interface CaseOnlyRenameResult {
+  readonly folderNames: readonly string[];
+  readonly isOldCaseInFileMap: boolean;
+  readonly noteContent: string;
+  readonly temporaryPaths: readonly string[];
+}
+
+/**
+ * The part of the attachment-path resolver parameters the own-attachment-folder test reads.
+ */
+interface CustomAttachmentPathParams {
+  readonly attachmentFileBaseName: string;
+  readonly attachmentFileExtension: string;
+  readonly notePathOrFile: string | TAbstractFile;
 }
 
 /**
@@ -204,6 +233,204 @@ describe('rename-delete-handler', () => {
 
       expect(result.hasDestinationAttachment).toBe(true);
       expect(result.hasSrcAttachment).toBe(false);
+    });
+  });
+
+  describe('case-only rename', () => {
+    it.each([
+      { isMarkdown: true, linkKind: 'markdown' },
+      { isMarkdown: false, linkKind: 'wikilink' }
+    ])('should rewrite $linkKind links straight to the new case of a renamed folder', async ({ isMarkdown }) => {
+      const result = await evalInObsidian<CaseOnlyRenameInput, CaseOnlyRenameResult>({
+        async callback({ app, isMarkdownLink, lib: { AbortSignalComponent, flushQueue, PluginNoticeComponent, RenameDeleteHandlerComponent, waitUntil } }) {
+          const PLUGIN_ID = 'rdh-case-rename-test';
+          const ROOT = 'rdh-case-rename';
+          const OLD_FOLDER = `${ROOT}/!!files/2023 Alpha`;
+          const NEW_FOLDER = `${ROOT}/!!files/2023 ALPHA`;
+          const NOTE = `${ROOT}/note.md`;
+          const ATTACHMENT_NAMES = ['one.png', 'two.png', 'three.png', 'four.png'];
+          const WAIT_TIMEOUT_IN_MILLISECONDS = 12_000;
+
+          if (app.vault.getAbstractFileByPathInsensitive(ROOT)) {
+            throw new Error('The case-only rename fixture already exists.');
+          }
+          const originalNewLinkFormat = app.vault.getConfig('newLinkFormat');
+          const originalUseMarkdownLinks = app.vault.getConfig('useMarkdownLinks');
+          app.vault.setConfig('newLinkFormat', 'relative');
+          app.vault.setConfig('useMarkdownLinks', isMarkdownLink);
+
+          const handlerComponent = new RenameDeleteHandlerComponent({
+            abortSignalComponent: new AbortSignalComponent(PLUGIN_ID),
+            app,
+            pluginNoticeComponent: new PluginNoticeComponent({ app, pluginName: 'RDH Case Rename Test' }),
+            resourceLockComponent: null,
+            settingsBuilder: (): Partial<RenameDeleteHandlerSettings> => ({
+              isNote: (path: string): boolean => path.endsWith('.md'),
+              shouldHandleRenames: true,
+              shouldRenameAttachmentFolder: true
+            })
+          });
+          handlerComponent.load();
+          const temporaryPaths: string[] = [];
+          const eventRef = app.vault.on('rename', (file) => {
+            if (file.name.startsWith('__temp__')) {
+              temporaryPaths.push(file.path);
+            }
+          });
+
+          try {
+            await app.vault.createFolder(OLD_FOLDER);
+            for (const name of ATTACHMENT_NAMES) {
+              await app.vault.createBinary(`${OLD_FOLDER}/${name}`, new ArrayBuffer(8));
+            }
+            const note = await app.vault.create(
+              NOTE,
+              ATTACHMENT_NAMES.map((name) => isMarkdownLink ? `![alt](<!!files/2023 Alpha/${name}>)` : `![[!!files/2023 Alpha/${name}]]`).join('\n')
+            );
+            await waitUntil({
+              message: 'note embeds indexed by the metadata cache',
+              predicate: () => (app.metadataCache.getFileCache(note)?.embeds?.length ?? 0) === ATTACHMENT_NAMES.length,
+              timeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
+            });
+
+            const folder = app.vault.getFolderByPath(OLD_FOLDER);
+            if (!folder) {
+              throw new Error('The fixture folder is missing.');
+            }
+            await app.fileManager.renameFile(folder, NEW_FOLDER);
+            // The second drain covers renames a first-round operation makes itself.
+            await flushQueue();
+            await flushQueue();
+
+            const listedFiles = await app.vault.adapter.list(`${ROOT}/!!files`);
+            return {
+              folderNames: listedFiles.folders,
+              isOldCaseInFileMap: Object.keys(app.vault.fileMap).some((path) => path.startsWith(OLD_FOLDER)),
+              noteContent: await app.vault.read(note),
+              temporaryPaths
+            };
+          } finally {
+            handlerComponent.unload();
+            app.vault.offref(eventRef);
+            app.vault.setConfig('newLinkFormat', originalNewLinkFormat);
+            app.vault.setConfig('useMarkdownLinks', originalUseMarkdownLinks);
+            const root = app.vault.getAbstractFileByPath(ROOT);
+            if (root) {
+              await app.vault.delete(root, true);
+            }
+          }
+        },
+        input: { isMarkdownLink: isMarkdown }
+      });
+
+      expect(result.temporaryPaths).toEqual([]);
+      expect(result.noteContent).not.toContain('__temp__');
+      expect(result.noteContent).not.toContain('Alpha');
+      expect(result.noteContent.match(/2023(?: |%20)ALPHA/g)).toHaveLength(4);
+      expect(result.folderNames).toEqual(['rdh-case-rename/!!files/2023 ALPHA']);
+      expect(result.isOldCaseInFileMap).toBe(false);
+    });
+
+    it('should make the own attachment folder of a note follow the note to its new case', async () => {
+      const result = await evalInObsidian<Record<string, never>, CaseOnlyRenameResult>({
+        async callback({
+          app,
+          lib: {
+            AbortSignalComponent,
+            castTo,
+            CUSTOM_ATTACHMENT_LOCATION_PLUGIN_ID,
+            flushQueue,
+            PluginNoticeComponent,
+            publishPluginApi,
+            RenameDeleteHandlerComponent,
+            waitUntil
+          },
+          obsidianModule: { Component }
+        }) {
+          const PLUGIN_ID = 'rdh-case-note-rename-test';
+          const ROOT = 'rdh-case-note-rename';
+          const OLD_NOTE = `${ROOT}/Alpha.md`;
+          const NEW_NOTE = `${ROOT}/ALPHA.md`;
+          const WAIT_TIMEOUT_IN_MILLISECONDS = 12_000;
+          const originalNewLinkFormat = app.vault.getConfig('newLinkFormat');
+          app.vault.setConfig('newLinkFormat', 'absolute');
+
+          // The only resolver that gives a note a folder of its own is the one another plugin publishes.
+          const apiComponent = new Component();
+          apiComponent.load();
+          publishPluginApi({
+            api: {
+              getAvailablePathForAttachments(params: CustomAttachmentPathParams): Promise<string> {
+                const notePath = typeof params.notePathOrFile === 'string' ? params.notePathOrFile : params.notePathOrFile.path;
+                const noteBaseName = notePath.slice(notePath.lastIndexOf('/') + 1).replace(/\.md$/, '');
+                return Promise.resolve(`${ROOT}/files/${noteBaseName}/${params.attachmentFileBaseName}.${params.attachmentFileExtension}`);
+              },
+              isAttachmentUnitFolder: (): boolean => false
+            },
+            apiVersion: '1.3.0',
+            component: apiComponent,
+            plugin: castTo({ manifest: { id: CUSTOM_ATTACHMENT_LOCATION_PLUGIN_ID } })
+          });
+
+          const handlerComponent = new RenameDeleteHandlerComponent({
+            abortSignalComponent: new AbortSignalComponent(PLUGIN_ID),
+            app,
+            pluginNoticeComponent: new PluginNoticeComponent({ app, pluginName: 'RDH Case Note Rename Test' }),
+            resourceLockComponent: null,
+            settingsBuilder: (): Partial<RenameDeleteHandlerSettings> => ({
+              isNote: (path: string): boolean => path.endsWith('.md'),
+              shouldDeleteConflictingAttachments: true,
+              shouldHandleRenames: true,
+              shouldRenameAttachmentFiles: true,
+              shouldRenameAttachmentFolder: true
+            })
+          });
+          handlerComponent.load();
+          const temporaryPaths: string[] = [];
+          const eventRef = app.vault.on('rename', (file) => {
+            if (file.name.startsWith('__temp__')) {
+              temporaryPaths.push(file.path);
+            }
+          });
+
+          try {
+            await app.vault.createFolder(`${ROOT}/files/Alpha`);
+            await app.vault.createBinary(`${ROOT}/files/Alpha/one.png`, new ArrayBuffer(8));
+            const note = await app.vault.create(OLD_NOTE, `![[${ROOT}/files/Alpha/one.png]]\n`);
+            await waitUntil({
+              message: 'note embed indexed by the metadata cache',
+              predicate: () => (app.metadataCache.getFileCache(note)?.embeds?.length ?? 0) === 1,
+              timeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
+            });
+
+            await app.fileManager.renameFile(note, NEW_NOTE);
+            await flushQueue();
+            await flushQueue();
+
+            const listedFiles = await app.vault.adapter.list(`${ROOT}/files`);
+            return {
+              folderNames: listedFiles.folders,
+              isOldCaseInFileMap: Object.keys(app.vault.fileMap).some((path) => path.startsWith(`${ROOT}/files/Alpha`)),
+              noteContent: await app.vault.read(note),
+              temporaryPaths
+            };
+          } finally {
+            handlerComponent.unload();
+            apiComponent.unload();
+            app.vault.offref(eventRef);
+            app.vault.setConfig('newLinkFormat', originalNewLinkFormat);
+            const root = app.vault.getAbstractFileByPath(ROOT);
+            if (root) {
+              await app.vault.delete(root, true);
+            }
+          }
+        }
+      });
+
+      expect(result.temporaryPaths).toEqual([]);
+      expect(result.folderNames).toEqual(['rdh-case-note-rename/files/ALPHA']);
+      expect(result.isOldCaseInFileMap).toBe(false);
+      expect(result.noteContent).toBe('![[rdh-case-note-rename/files/ALPHA/one.png]]\n');
     });
   });
 
