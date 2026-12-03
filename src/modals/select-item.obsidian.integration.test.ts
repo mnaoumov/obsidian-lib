@@ -44,6 +44,17 @@ describe('selectItem', () => {
 
         const originalSpellcheck = app.vault.getConfig('spellcheck');
 
+        /*
+         * The save of a `setConfig` lands on disk a second later, and the file watcher then queues a config reload.
+         * On a slow device that reload gets through, reads the value saved first, and undoes the `setConfig` made since.
+         * So reloads are held off until the setting has been put back and saved.
+         */
+        const { vault } = app;
+        const originalReloadConfig = vault.reloadConfig.bind(vault);
+        vault.reloadConfig = (): void => {
+          // Held off, see above.
+        };
+
         try {
           // Read against an ENABLED setting, so a default that silently followed it would report `true`.
           app.vault.setConfig('spellcheck', true);
@@ -62,6 +73,8 @@ describe('selectItem', () => {
           };
         } finally {
           app.vault.setConfig('spellcheck', originalSpellcheck);
+          await vault.saveConfig();
+          vault.reloadConfig = originalReloadConfig;
         }
 
         function getInputEl(): HTMLInputElement | null {
