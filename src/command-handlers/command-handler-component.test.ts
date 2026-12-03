@@ -531,6 +531,26 @@ describe('CommandHandlerComponent command switches', () => {
     expect(component.getMenuCommands()).toEqual([]);
   });
 
+  it('should call back when a menu command is registered or removed, until disposed', async () => {
+    const component = createComponent(createMockCommandRegistrar());
+    component.load();
+    const callback = vi.fn();
+    const subscription = component.onMenuCommandsChanged(callback);
+
+    await component.registerCommandHandlers(() => [new TestHandler({ icon: 'i', id: 'palette-only', name: 'Palette only' })]);
+    expect(callback).not.toHaveBeenCalled();
+
+    const registration = await component.registerCommandHandlers(() => [new MenuCommandHandler({ icon: 'i', id: 'menu-a', name: 'Menu A' })]);
+    expect(callback).toHaveBeenCalledTimes(1);
+
+    dispose(registration);
+    expect(callback).toHaveBeenCalledTimes(2);
+
+    dispose(subscription);
+    await component.registerCommandHandlers(() => [new MenuCommandHandler({ icon: 'i', id: 'menu-b', name: 'Menu B' })]);
+    expect(callback).toHaveBeenCalledTimes(2);
+  });
+
   it('should hand every handler the switches attached at the time of asking', async () => {
     const component = createComponent(createMockCommandRegistrar());
     component.load();

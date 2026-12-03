@@ -207,6 +207,7 @@ export class CommandHandlerComponent extends ComponentEx {
   private readonly commandLifetimeOwnerProvider: CommandLifetimeOwnerProvider;
   private commandSwitches: CommandSwitches | null = null;
   private readonly menuCommands: MenuCommandInfo[] = [];
+  private readonly menuCommandsChangedCallbacks = new Set<() => void>();
 
   /**
    * Creates a new command handler component.
@@ -238,6 +239,27 @@ export class CommandHandlerComponent extends ComponentEx {
       }
       ids.add(menuCommand.id);
       return true;
+    });
+  }
+
+  /**
+   * Calls back each time a context-menu command is registered through this component or removed, so whatever lists
+   * {@link getMenuCommands} can be rebuilt. A batch calls back once per command, so a costly rebuild coalesces them.
+   *
+   * @param callback - Called after the list changed.
+   * @returns A {@link DisposableEx} that stops the calls.
+   */
+  public onMenuCommandsChanged(callback: () => void): DisposableEx {
+    // Wrapped, so one callback subscribed twice is called twice and each disposable ends its own subscription.
+    function subscription(): void {
+      callback();
+    }
+
+    this.menuCommandsChangedCallbacks.add(subscription);
+    return new CallbackDisposable({
+      callback: (): void => {
+        this.menuCommandsChangedCallbacks.delete(subscription);
+      }
     });
   }
 
@@ -278,6 +300,7 @@ export class CommandHandlerComponent extends ComponentEx {
       const menuCommand: MenuCommandInfo | null = commandHandler.isMenuCommand() ? { id: commandId, name: command.name } : null;
       if (menuCommand) {
         this.menuCommands.push(menuCommand);
+        this.notifyMenuCommandsChanged();
       }
 
       // Each command gets its own registration context with a per-command menu-event scope, so disposing one
@@ -288,9 +311,12 @@ export class CommandHandlerComponent extends ComponentEx {
         callback: (): void => {
           this.commandRegistrar.removeCommand(commandId);
           menuEventScope.dispose();
-          if (menuCommand) {
-            this.menuCommands.splice(this.menuCommands.indexOf(menuCommand), 1);
+          if (!menuCommand) {
+            return;
           }
+
+          this.menuCommands.splice(this.menuCommands.indexOf(menuCommand), 1);
+          this.notifyMenuCommandsChanged();
         }
       });
       // Tie removal to the lifetime owner's unload, so a command never outlives what it calls into.
@@ -311,16 +337,20 @@ export class CommandHandlerComponent extends ComponentEx {
 
   /**
    * Attaches the user's command switches, which every handler registered through this component reads each time
-   * a menu is built, or detaches them with
-ull. Handlers registered before the call see it too.
+   * a menu is built, or detaches them with `null`. Handlers registered before the call see it too.
    *
-   * PluginSettingsTabComponent calls it on load and unload; nothing else should.
+   * `PluginSettingsTabComponent` calls it on load and unload; nothing else should.
    *
-   * @param commandSwitches - The switches, or
-ull to detach them.
+   * @param commandSwitches - The switches, or `null` to detach them.
    */
   public setCommandSwitches(commandSwitches: CommandSwitches | null): void {
     this.commandSwitches = commandSwitches;
+  }
+
+  private notifyMenuCommandsChanged(): void {
+    for (const callback of this.menuCommandsChangedCallbacks) {
+      callback();
+    }
   }
 
   /**

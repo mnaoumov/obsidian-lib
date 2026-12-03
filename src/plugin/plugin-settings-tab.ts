@@ -5,6 +5,7 @@
  * It provides a utility method to bind value components to plugin settings and handle changes.
  */
 
+import type { DisposableEx } from '@mnaoumov/typescript-lib/disposable';
 import type { StringKeys } from '@mnaoumov/typescript-lib/type';
 import type {
   Debouncer,
@@ -500,6 +501,8 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
   private commandSwitchesController: CommandSwitchesController | null = null;
   private readonly component: PluginSettingsTabEventsComponent<PluginSettings>;
   private currentRenderComponent: ComponentEx | null = null;
+  private menuCommandsSubscription: DisposableEx | null = null;
+  private readonly refreshMenuCommandsDebounced: Debouncer<[], void>;
   private readonly saveSettingsDebounced: Debouncer<[], void>;
 
   private get pluginSettings(): ReadonlyPluginSettings<PluginSettings> {
@@ -519,6 +522,10 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
       convertAsyncToSync(() => this.pluginSettingsComponent.saveToFile(SAVE_TO_FILE_CONTEXT)),
       this.saveSettingsDebounceTimeoutInMilliseconds
     );
+    // No delay: the timer only turns a batch of commands registered or removed together into one refresh.
+    this.refreshMenuCommandsDebounced = debounce(() => {
+      this.refresh();
+    }, 0);
     this.component = new PluginSettingsTabEventsComponent<PluginSettings>({
       onLoadSettings: (loadedState, isInitialLoad): Promisable<void> => this.onLoadSettings(loadedState, isInitialLoad),
       onSaveSettings: (newState, oldState, context): Promisable<void> => this.onSaveSettings({ context, newState, oldState }),
@@ -548,6 +555,9 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
    * Attaches the user's command switches: the tab gains a `Commands and menus` section, stored in the plugin's
    * `data.json`, and the returned view is what the command handlers read at menu time.
    *
+   * Obsidian keeps the definitions it read when the tab was added, so the tab is refreshed whenever a context-menu
+   * command is registered or removed afterwards.
+   *
    * `PluginSettingsTabComponent` calls it on load when its `shouldRegisterCommandSwitches` option is on; nothing
    * else should.
    *
@@ -555,10 +565,14 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
    * @returns The switches.
    */
   public attachCommandSwitches(params: PluginSettingsTabBaseAttachCommandSwitchesParams): CommandSwitches {
+    this.detachCommandSwitches();
     this.commandSwitchesController = new CommandSwitchesController({
       commandHandlerComponent: params.commandHandlerComponent,
       defaultShouldAddCommandsToSubmenu: params.defaultShouldAddCommandsToSubmenu,
       pluginSettingsComponent: castTo<PluginSettingsComponentBase<object>>(this.pluginSettingsComponent)
+    });
+    this.menuCommandsSubscription = this.commandSwitchesController.onMenuCommandsChanged(() => {
+      this.refreshMenuCommandsDebounced();
     });
     return this.commandSwitchesController;
   }
@@ -792,6 +806,9 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
    */
   public detachCommandSwitches(): void {
     this.commandSwitchesController = null;
+    this.menuCommandsSubscription?.dispose();
+    this.menuCommandsSubscription = null;
+    this.refreshMenuCommandsDebounced.cancel();
   }
 
   /**

@@ -1647,11 +1647,45 @@ describe('PluginSettingsTabBase command switches', () => {
     });
     const tab = new DeclarativeSettingsTab({ plugin: createMockPlugin(app), pluginSettingsComponent });
     tab.attachCommandSwitches({
-      commandHandlerComponent: castTo<CommandHandlerComponent>({ getMenuCommands: () => [{ id: 'a', name: 'A' }] }),
+      commandHandlerComponent: castTo<CommandHandlerComponent>({ getMenuCommands: () => [{ id: 'a', name: 'A' }], onMenuCommandsChanged: () => ({ dispose: noop }) }),
       defaultShouldAddCommandsToSubmenu: true
     });
     return { record: () => record, tab };
   }
+
+  it('should refresh once per batch of menu command changes, and not after detach', () => {
+    vi.useFakeTimers();
+    try {
+      let notify: () => void = noop;
+      const dispose = vi.fn();
+      const tab = createDeclarativeTab();
+      const refresh = vi.spyOn(tab, 'refresh').mockImplementation(noop);
+      tab.attachCommandSwitches({
+        commandHandlerComponent: castTo<CommandHandlerComponent>({
+          getMenuCommands: () => [],
+          onMenuCommandsChanged: (callback: () => void) => {
+            notify = callback;
+            return { dispose };
+          }
+        }),
+        defaultShouldAddCommandsToSubmenu: true
+      });
+
+      notify();
+      notify();
+      expect(refresh).not.toHaveBeenCalled();
+      vi.runAllTimers();
+      expect(refresh).toHaveBeenCalledOnce();
+
+      notify();
+      tab.detachCommandSwitches();
+      vi.runAllTimers();
+      expect(refresh).toHaveBeenCalledOnce();
+      expect(dispose).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   function renderRow(item: SettingDefinitionItem | undefined): SettingApi {
     const setting = createMockSetting();
@@ -1716,7 +1750,7 @@ describe('PluginSettingsTabBase command switches', () => {
     const rowCountWithout = tab.containerEl.childElementCount;
 
     tab.attachCommandSwitches({
-      commandHandlerComponent: castTo<CommandHandlerComponent>({ getMenuCommands: () => [{ id: 'a', name: 'A' }] }),
+      commandHandlerComponent: castTo<CommandHandlerComponent>({ getMenuCommands: () => [{ id: 'a', name: 'A' }], onMenuCommandsChanged: () => ({ dispose: noop }) }),
       defaultShouldAddCommandsToSubmenu: false
     });
     tab.display();
