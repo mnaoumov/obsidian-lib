@@ -53,6 +53,8 @@ interface PromptSpellcheckResult {
 }
 
 interface PromptValidityResult {
+  readonly messageAfterInput: string;
+  readonly messageOnOpen: string;
   readonly reportCountAfterInput: number;
   readonly reportCountAfterOk: number;
   readonly reportCountOnOpen: number;
@@ -60,7 +62,7 @@ interface PromptValidityResult {
 }
 
 describe('prompt', () => {
-  it('should report validity only once the value is edited or submitted', async () => {
+  it('should show a persistent message once the value is edited, and report validity only on submit', async () => {
     const result = await evalInObsidian({
       async callback({ app, lib: { prompt, waitUntil } }): Promise<PromptValidityResult> {
         const WAIT_TIMEOUT_IN_MILLISECONDS = 12_000;
@@ -85,15 +87,17 @@ describe('prompt', () => {
           });
 
           const reportCountOnOpen = reportCount;
+          const messageOnOpen = getMessageText();
 
           getInputEl()?.dispatchEvent(new Event('input', { bubbles: true }));
           await waitUntil({
-            message: 'validity is reported after the input event',
-            predicate: () => reportCount > reportCountOnOpen,
+            message: 'the validation message shows under the input after the input event',
+            predicate: () => getMessageText() !== '',
             timeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
           });
 
           const reportCountAfterInput = reportCount;
+          const messageAfterInput = getMessageText();
 
           // `handleOk` is synchronous, so the report lands before `click()` returns.
           getOkButton()?.click();
@@ -103,6 +107,8 @@ describe('prompt', () => {
           const value = await resultPromise;
 
           return {
+            messageAfterInput,
+            messageOnOpen,
             reportCountAfterInput,
             reportCountAfterOk,
             reportCountOnOpen,
@@ -131,6 +137,10 @@ describe('prompt', () => {
           return document.querySelector<HTMLInputElement>('.prompt-modal .modal-content input');
         }
 
+        function getMessageText(): string {
+          return document.querySelector('.prompt-modal .prompt-validation-message')?.textContent ?? '';
+        }
+
         function getOkButton(): HTMLButtonElement | null {
           return getButtons()[0] ?? null;
         }
@@ -138,7 +148,9 @@ describe('prompt', () => {
     });
 
     expect(result.reportCountOnOpen).toBe(0);
-    expect(result.reportCountAfterInput).toBeGreaterThan(0);
+    expect(result.messageOnOpen).toBe('');
+    expect(result.messageAfterInput).toBe('Value cannot be empty');
+    expect(result.reportCountAfterInput).toBe(0);
     expect(result.reportCountAfterOk).toBeGreaterThan(result.reportCountAfterInput);
     expect(result.value).toBeNull();
   });

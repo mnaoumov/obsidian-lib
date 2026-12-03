@@ -78,6 +78,10 @@ import {
 import { ensureWrapped } from '../setting-components/setting-component-wrapper.ts';
 import { getTextBasedComponentValue } from '../setting-components/text-based-component.ts';
 import { getValidatorComponent } from '../setting-components/validator-component.ts';
+import {
+  isInSettingRow,
+  setSettingRowErrorMessage
+} from '../setting-error-message.ts';
 import { adoptSettingEx } from '../setting-ex.ts';
 import { isValidationMessageHolder } from '../validation.ts';
 import { ChangelogNoticeController } from './changelog-notice-controller.ts';
@@ -764,8 +768,12 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
 
       validatorEl.setCustomValidity(validationMessage);
       if (optionsExtension.shouldShowValidationMessage) {
-        tooltipContentEl.textContent = validationMessage;
-        tooltipEl?.toggle(!!validationMessage);
+        // Inside a setting row the message goes where core's `Setting.setErrorMessage` puts it, under the control; the
+        // floating tooltip is left for a control outside any row.
+        const isShownInRow = isInSettingRow(validatorEl);
+        setSettingRowErrorMessage(validatorEl, validationMessage);
+        tooltipContentEl.textContent = isShownInRow ? '' : validationMessage;
+        tooltipEl?.toggle(!isShownInRow && !!validationMessage);
       } else if (validationMessage) {
         setTooltip(validatorEl, validationMessage);
       }

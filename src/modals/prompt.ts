@@ -35,6 +35,7 @@ import { CssClass } from '../css-class.ts';
 import { applySpellcheckMode } from '../html-element.ts';
 import { t } from '../i18n/i18n.ts';
 import { SpellcheckMode } from '../obsidian-settings.ts';
+import { addPluginCssClasses } from '../plugin/plugin-context.ts';
 import {
   ModalBase,
   showModal
@@ -151,6 +152,7 @@ class PromptModal extends ModalBase<null | string> {
   private readonly placeholder: string;
   private readonly spellcheckMode: SpellcheckMode;
   private readonly title: DocumentFragment | string;
+  private validationMessageEl: HTMLElement | null = null;
   private value: string;
   private readonly valueValidator: (value: string) => Promisable<MaybeReturn<null | string>>;
 
@@ -191,12 +193,16 @@ class PromptModal extends ModalBase<null | string> {
       });
     }
 
-    const validate = async (shouldReport: boolean): Promise<void> => {
+    // A persistent line under the input, like core's `.form-field-error`: the browser's `reportValidity` bubble fades
+    // after a few seconds, so it is kept for a refused OK only.
+    const validationMessageEl = this.contentEl.createDiv();
+    addPluginCssClasses(validationMessageEl, CssClass.PromptValidationMessage);
+    this.validationMessageEl = validationMessageEl;
+
+    const validate = async (shouldShowMessage: boolean): Promise<void> => {
       const errorMessage = await this.valueValidator(inputEl.value) as null | string | undefined;
       inputEl.setCustomValidity(errorMessage ?? '');
-      if (shouldReport) {
-        inputEl.reportValidity();
-      }
+      validationMessageEl.setText(shouldShowMessage ? inputEl.validationMessage : '');
     };
 
     const handleInput = async (): Promise<void> => {
@@ -249,6 +255,7 @@ class PromptModal extends ModalBase<null | string> {
     $event.preventDefault();
     if (!textComponent.inputEl.checkValidity()) {
       this.markTouched(textComponent.inputEl);
+      this.validationMessageEl?.setText(textComponent.inputEl.validationMessage);
       textComponent.inputEl.reportValidity();
       return;
     }

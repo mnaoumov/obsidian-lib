@@ -347,6 +347,11 @@ export enum CssClass {
   PromptModal = 'prompt-modal',
 
   /**
+   * A CSS class for the persistent validation message under a prompt modal's input.
+   */
+  PromptValidationMessage = 'prompt-validation-message',
+
+  /**
    * A CSS class for the button of the settings management row that lists the recovery copies of `data.json`.
    */
   RecoveryCopiesButton = 'recovery-copies-button',
