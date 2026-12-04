@@ -70,7 +70,18 @@ vi.mock('obsidian', async (importOriginal) => {
   };
 });
 
-const REGISTRY = [
+interface RegistryEntry {
+  readonly author: string;
+  readonly description: string;
+  readonly id: string;
+  readonly name: string;
+  readonly repo: string;
+}
+
+const DIRECTORY_REGISTRY_URL = 'https://community.obsidian.md/assets/community-plugins.json';
+const LEGACY_REGISTRY_URL = 'https://raw.githubusercontent.com/obsidianmd/obsidian-releases/HEAD/community-plugins.json';
+
+const REGISTRY: RegistryEntry[] = [
   {
     author: 'Author A',
     description: 'Description A',
@@ -86,6 +97,15 @@ const REGISTRY = [
     repo: 'owner-b/plugin-b'
   }
 ];
+
+// The community directory's own entry for a plugin the legacy registry also lists, told apart by its repo and name.
+const DIRECTORY_PLUGIN_A: RegistryEntry = {
+  author: 'Author A',
+  description: 'Description A',
+  id: 'plugin-a',
+  name: 'Plugin A (directory)',
+  repo: 'directory-owner/plugin-a'
+};
 
 const LATEST_VERSION = '1.2.3';
 
@@ -168,6 +188,19 @@ function createApp(options: CreateAppOptions = {}): AppMock {
   };
 }
 
+function getRequestedUrls(): string[] {
+  return mockRequestUrl.mock.calls.map(([argument]) => (typeof argument === 'string' ? argument : (argument as RequestUrlParam).url));
+}
+
+// Serves each registry from its own value, an `Error` making that registry's fetch fail.
+function mockRegistries(registries: Readonly<Record<'directory' | 'legacy', Error | RegistryEntry[]>>): void {
+  mockRequestUrl.mockImplementation((argument: RequestUrlParam | string) => {
+    const url = typeof argument === 'string' ? argument : argument.url;
+    const registry = url === DIRECTORY_REGISTRY_URL ? registries.directory : registries.legacy;
+    return registry instanceof Error ? Promise.reject(registry) : Promise.resolve({ json: registry });
+  });
+}
+
 function mockRegistryAndReleases(): void {
   mockRequestUrl.mockImplementation((argument: RequestUrlParam | string) => {
     const url = typeof argument === 'string' ? argument : argument.url;
@@ -203,10 +236,35 @@ describe('getCommunityPluginRepo', () => {
   });
 
   it('should not cache a failed fetch and retry on the next call', async () => {
-    mockRequestUrl.mockRejectedValueOnce(new Error('network down'));
-    await expect(getCommunityPluginRepo('plugin-a')).rejects.toThrow('network down');
+    mockRequestUrl
+      .mockRejectedValueOnce(new Error('directory down'))
+      .mockRejectedValueOnce(new Error('legacy down'));
+    await expect(getCommunityPluginRepo('plugin-a')).rejects.toThrow('directory down');
     expect(await getCommunityPluginRepo('plugin-a')).toBe('owner-a/plugin-a');
-    expect(mockRequestUrl).toHaveBeenCalledTimes(2);
+    expect(mockRequestUrl).toHaveBeenCalledTimes(3);
+  });
+
+  it('should ask the community directory first and not fetch the legacy registry when it lists the plugin', async () => {
+    mockRegistries({ directory: [DIRECTORY_PLUGIN_A], legacy: REGISTRY });
+    expect(await getCommunityPluginRepo('plugin-a')).toBe('directory-owner/plugin-a');
+    expect(getRequestedUrls()).toStrictEqual([DIRECTORY_REGISTRY_URL]);
+  });
+
+  // `folder-notes` dropped out of one registry on 2026-11-30 while the other still listed it.
+  it('should fall back to the legacy registry when the directory does not list the plugin', async () => {
+    mockRegistries({ directory: [], legacy: REGISTRY });
+    expect(await getCommunityPluginRepo('plugin-b')).toBe('owner-b/plugin-b');
+    expect(getRequestedUrls()).toStrictEqual([DIRECTORY_REGISTRY_URL, LEGACY_REGISTRY_URL]);
+  });
+
+  it('should fall back to the legacy registry when the directory cannot be read', async () => {
+    mockRegistries({ directory: new Error('directory down'), legacy: REGISTRY });
+    expect(await getCommunityPluginRepo('plugin-b')).toBe('owner-b/plugin-b');
+  });
+
+  it('should return null rather than throw when only one registry could be read and neither lists the plugin', async () => {
+    mockRegistries({ directory: REGISTRY, legacy: new Error('legacy down') });
+    expect(await getCommunityPluginRepo('missing-plugin')).toBeNull();
   });
 });
 
@@ -237,6 +295,20 @@ describe('installCommunityPlugin', () => {
     const { app } = createApp();
     await expect(installCommunityPlugin({ app, pluginId: 'missing-plugin' }))
       .rejects.toThrow('Plugin \'missing-plugin\' was not found in the Obsidian community plugins registry.');
+  });
+
+  it('should install from the fallback repo when no registry lists the plugin', async () => {
+    mockRegistryAndReleases();
+    const { app, installPlugin } = createApp();
+    await installCommunityPlugin({ app, fallbackRepo: 'owner-x/missing-plugin', pluginId: 'missing-plugin' });
+    expect(installPlugin).toHaveBeenCalledWith('owner-x/missing-plugin', LATEST_VERSION, MANIFEST);
+  });
+
+  it('should prefer the registry repo over the fallback repo', async () => {
+    mockRegistryAndReleases();
+    const { app, installPlugin } = createApp();
+    await installCommunityPlugin({ app, fallbackRepo: 'owner-x/plugin-a', pluginId: 'plugin-a' });
+    expect(installPlugin).toHaveBeenCalledWith('owner-a/plugin-a', LATEST_VERSION, MANIFEST);
   });
 });
 
@@ -563,5 +635,26 @@ describe('searchCommunityPlugins', () => {
       { id: 'plugin-a', name: 'Plugin A' },
       { id: 'plugin-b', name: 'Plugin B' }
     ]);
+  });
+
+  it('should search both registries, the directory entry winning for an id both list', async () => {
+    mockRegistries({
+      directory: [DIRECTORY_PLUGIN_A],
+      legacy: REGISTRY
+    });
+    expect(await searchCommunityPlugins('')).toStrictEqual([
+      { id: 'plugin-a', name: 'Plugin A (directory)' },
+      { id: 'plugin-b', name: 'Plugin B' }
+    ]);
+  });
+
+  it('should search the registry that could be read when the other cannot', async () => {
+    mockRegistries({ directory: new Error('directory down'), legacy: REGISTRY });
+    expect(await searchCommunityPlugins('plugin-b')).toStrictEqual([{ id: 'plugin-b', name: 'Plugin B' }]);
+  });
+
+  it('should throw when no registry can be read', async () => {
+    mockRegistries({ directory: new Error('directory down'), legacy: new Error('legacy down') });
+    await expect(searchCommunityPlugins('plugin-a')).rejects.toThrow('directory down');
   });
 });

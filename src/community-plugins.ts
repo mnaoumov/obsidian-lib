@@ -5,7 +5,9 @@
  * store-install path.
  *
  * Obsidian's `community-plugins.json` is the authoritative source that maps a plugin `id` to its
- * `owner/name` GitHub repository — the plugin manifest itself carries no repository. This module uses
+ * `owner/name` GitHub repository — the plugin manifest itself carries no repository. Two copies exist: the
+ * community directory's, read first, and the legacy one in `obsidian-releases`, read when the directory does
+ * not list a plugin or cannot be read. This module uses
  * it to search the registry, to locate a plugin's GitHub releases (e.g. to download its shipped
  * demo-vault archive), and to install/update/uninstall/enable/disable an arbitrary community plugin — selected
  * by either its `id` or its display `name` — via Obsidian's own store path (`app.plugins.installPlugin`
@@ -63,9 +65,9 @@ export type EnableCommunityPluginParams = CommunityPluginOperationContext & Comm
 
 /**
  * Parameters for {@link installCommunityPlugin}. Selects the plugin by either `pluginId` or
- * `pluginName`.
+ * `pluginName`, with an optional `fallbackRepo`.
  */
-export type InstallCommunityPluginParams = CommunityPluginOperationContext & CommunityPluginRef;
+export type InstallCommunityPluginParams = CommunityPluginFallbackRepo & CommunityPluginOperationContext & CommunityPluginRef;
 
 /**
  * Parameters for {@link installConfigureEnableCommunityPlugin}. Selects the plugin by either `pluginId`
@@ -147,6 +149,17 @@ interface CommunityPluginEntry {
 }
 
 /**
+ * The repository to install from when no registry lists the plugin.
+ */
+interface CommunityPluginFallbackRepo {
+  /**
+   * The `owner/name` GitHub repository to install the plugin from when no community registry lists it, for
+   * a plugin whose home is known and which may drop out of a registry for a while. Omit to throw instead.
+   */
+  readonly fallbackRepo?: string;
+}
+
+/**
  * The Obsidian app instance a community-plugin operation runs against.
  */
 interface CommunityPluginOperationContext {
@@ -154,6 +167,21 @@ interface CommunityPluginOperationContext {
    * The Obsidian app instance.
    */
   readonly app: App;
+}
+
+/**
+ * One registry {@link getCommunityPluginEntries} reads, in the order they are asked.
+ */
+interface CommunityPluginRegistrySource {
+  /**
+   * The key the source's fetch is cached under on the shared plugin state.
+   */
+  readonly stateKey: string;
+
+  /**
+   * The URL of the source's `community-plugins.json`.
+   */
+  readonly url: string;
 }
 
 /**
@@ -206,8 +234,20 @@ interface GitHubRelease {
   readonly tag_name: string;
 }
 
-const COMMUNITY_PLUGINS_STATE_KEY = 'communityPluginEntriesPromise';
-const COMMUNITY_PLUGINS_URL = 'https://raw.githubusercontent.com/obsidianmd/obsidian-releases/HEAD/community-plugins.json';
+// The community directory first: it is what Obsidian now lists plugins from, and a plugin can stay listed there
+// while it is missing from the legacy file (`folder-notes` dropped out of it on 2026-11-30 while the directory
+// still showed it). The directory serves the legacy file's shape, so one parser reads both. The legacy file is
+// the fallback, for a directory that is down or an id it does not list.
+const COMMUNITY_PLUGIN_REGISTRY_SOURCES: readonly CommunityPluginRegistrySource[] = [
+  {
+    stateKey: 'communityDirectoryPluginEntriesPromise',
+    url: 'https://community.obsidian.md/assets/community-plugins.json'
+  },
+  {
+    stateKey: 'communityPluginEntriesPromise',
+    url: 'https://raw.githubusercontent.com/obsidianmd/obsidian-releases/HEAD/community-plugins.json'
+  }
+];
 const DATA_JSON_INDENT = 2;
 
 /**
@@ -357,19 +397,20 @@ export async function enableCommunityPlugin(params: EnableCommunityPluginParams)
 }
 
 /**
- * Resolves the `owner/name` GitHub repository of a community plugin from Obsidian's public
- * `community-plugins.json` registry.
+ * Resolves the `owner/name` GitHub repository of a community plugin from Obsidian's public registries: the
+ * community directory's `community-plugins.json` first, then the legacy one in `obsidian-releases`, which is
+ * fetched only when the directory does not list the plugin or cannot be read.
  *
- * The registry is fetched once and cached on the shared plugin state for subsequent calls; a failed
+ * Each registry is fetched once and cached on the shared plugin state for subsequent calls; a failed
  * fetch is not cached, so a later call retries.
  *
  * @param pluginId - The plugin id to look up.
- * @returns A {@link Promise} resolving to the plugin's `owner/name` repository, or `null` if the
- * plugin is not listed in the registry.
+ * @returns A {@link Promise} resolving to the plugin's `owner/name` repository, or `null` if no registry
+ * lists the plugin.
+ * @throws If no registry can be read.
  */
 export async function getCommunityPluginRepo(pluginId: string): Promise<null | string> {
-  const entries = await getCommunityPluginEntries();
-  const entry = entries.find((candidate) => candidate.id === pluginId);
+  const entry = await findCommunityPluginEntry((candidate) => candidate.id === pluginId);
   return entry?.repo ?? null;
 }
 
@@ -389,12 +430,14 @@ export async function getLatestReleaseVersion(repo: string): Promise<string> {
 /**
  * Installs a community plugin from the official store if it is not already installed. Idempotent — a
  * no-op when the plugin is already installed. Resolves the plugin's repository from Obsidian's
- * community registry, reads the latest release version and its manifest, and installs it through
- * Obsidian's own `installPlugin` path.
+ * community registries ({@link getCommunityPluginRepo}), falling back to `fallbackRepo` when none lists it,
+ * reads the latest release version and its manifest, and installs it through Obsidian's own `installPlugin`
+ * path.
  *
  * @param params - The {@link InstallCommunityPluginParams}.
  * @returns A {@link Promise} that resolves once the plugin is installed.
- * @throws If the plugin is not listed in Obsidian's community plugins registry.
+ * @throws If the plugin is not listed in Obsidian's community plugins registries and no `fallbackRepo` is
+ * given.
  */
 export async function installCommunityPlugin(params: InstallCommunityPluginParams): Promise<void> {
   const { app } = params;
@@ -403,7 +446,7 @@ export async function installCommunityPlugin(params: InstallCommunityPluginParam
     return;
   }
 
-  const repo = await getCommunityPluginRepo(pluginId);
+  const repo = await getCommunityPluginRepo(pluginId) ?? params.fallbackRepo;
   if (!repo) {
     throw new Error(`Plugin '${pluginId}' was not found in the Obsidian community plugins registry.`);
   }
@@ -569,14 +612,70 @@ function checkHasEditAndSave(settingsComponent: unknown): settingsComponent is E
     && typeof settingsComponent.editAndSave === 'function';
 }
 
-async function fetchCommunityPluginEntries(): Promise<CommunityPluginEntry[]> {
-  const response = await requestUrl(COMMUNITY_PLUGINS_URL);
+async function fetchCommunityPluginEntries(url: string): Promise<CommunityPluginEntry[]> {
+  const response = await requestUrl(url);
   return response.json as CommunityPluginEntry[];
 }
 
+// The first entry `isMatch` accepts, asking each registry in turn and fetching a later one only when the
+// earlier ones do not list the plugin. A source that fails is skipped; only when every source fails is the first
+// failure thrown, so a miss is never reported for a registry that could not be read at all.
+async function findCommunityPluginEntry(isMatch: (entry: CommunityPluginEntry) => boolean): Promise<CommunityPluginEntry | null> {
+  const errors: unknown[] = [];
+  for (const source of COMMUNITY_PLUGIN_REGISTRY_SOURCES) {
+    let entries: CommunityPluginEntry[];
+    try {
+      entries = await getRegistrySourceEntries(source);
+    } catch (error) {
+      errors.push(error);
+      continue;
+    }
+    const entry = entries.find((candidate) => isMatch(candidate));
+    if (entry) {
+      return entry;
+    }
+  }
+
+  if (errors.length === COMMUNITY_PLUGIN_REGISTRY_SOURCES.length) {
+    throw errors[0];
+  }
+  return null;
+}
+
+// Every listed plugin across the registries, the first source's entry winning for an id both list. A source that
+// fails is skipped; only when every source fails is the first failure thrown.
 async function getCommunityPluginEntries(): Promise<CommunityPluginEntry[]> {
-  const cache = getObsidianLibState<null | Promise<CommunityPluginEntry[]>>(COMMUNITY_PLUGINS_STATE_KEY, null);
-  cache.value ??= fetchCommunityPluginEntries();
+  const entriesById = new Map<string, CommunityPluginEntry>();
+  const errors: unknown[] = [];
+  for (const source of COMMUNITY_PLUGIN_REGISTRY_SOURCES) {
+    let entries: CommunityPluginEntry[];
+    try {
+      entries = await getRegistrySourceEntries(source);
+    } catch (error) {
+      errors.push(error);
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entriesById.has(entry.id)) {
+        entriesById.set(entry.id, entry);
+      }
+    }
+  }
+
+  if (errors.length === COMMUNITY_PLUGIN_REGISTRY_SOURCES.length) {
+    throw errors[0];
+  }
+  return [...entriesById.values()];
+}
+
+async function getPluginManifest(repo: string, version: string): Promise<PluginManifest> {
+  const response = await requestUrl(`https://github.com/${repo}/releases/download/${version}/manifest.json`);
+  return response.json as PluginManifest;
+}
+
+async function getRegistrySourceEntries(source: CommunityPluginRegistrySource): Promise<CommunityPluginEntry[]> {
+  const cache = getObsidianLibState<null | Promise<CommunityPluginEntry[]>>(source.stateKey, null);
+  cache.value ??= fetchCommunityPluginEntries(source.url);
 
   try {
     return await cache.value;
@@ -584,11 +683,6 @@ async function getCommunityPluginEntries(): Promise<CommunityPluginEntry[]> {
     cache.value = null;
     throw error;
   }
-}
-
-async function getPluginManifest(repo: string, version: string): Promise<PluginManifest> {
-  const response = await requestUrl(`https://github.com/${repo}/releases/download/${version}/manifest.json`);
-  return response.json as PluginManifest;
 }
 
 // Reads a loaded plugin's `pluginSettingsComponent`, or `null` when it has none. Takes `unknown` because
@@ -612,8 +706,7 @@ async function resolveCommunityPluginId(reference: CommunityPluginRef): Promise<
     return reference.pluginId;
   }
 
-  const entries = await getCommunityPluginEntries();
-  const entry = entries.find((candidate) => candidate.name === reference.pluginName);
+  const entry = await findCommunityPluginEntry((candidate) => candidate.name === reference.pluginName);
   if (!entry) {
     throw new Error(`Plugin named '${reference.pluginName}' was not found in the Obsidian community plugins registry.`);
   }
