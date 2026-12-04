@@ -97,7 +97,7 @@ export function getHtmlResourceLinkpath(src: string): string {
  * The tag is parsed into an inert document, so character references such as `&amp;` decode exactly as the reading
  * view sees them, and nothing loads.
  *
- * @param tagHtml - The HTML of the opening tag, for example `<img src="./a.png">`.
+ * @param tagHtml - The HTML of the opening tag, such as an `<img>` with a `src` attribute.
  * @returns The `src` value, or `null` when the tag has no `src` or is not one of the four resource tags (an
  *   `<iframe>` included, which Obsidian never resolves).
  */
