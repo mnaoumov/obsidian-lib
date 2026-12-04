@@ -6,7 +6,10 @@ import type {
   Vault
 } from 'obsidian';
 
-import { noopAsync } from '@mnaoumov/typescript-lib/function';
+import {
+  noop,
+  noopAsync
+} from '@mnaoumov/typescript-lib/function';
 import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import { EMPTY } from '@mnaoumov/typescript-lib/string';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
@@ -278,6 +281,17 @@ function getSandboxNoticeText(): string {
   return typeof message === 'string' ? message : message.textContent;
 }
 
+// Serves both registries without the given plugin, the rest of the default responses kept.
+function mockRegistryWithout(pluginId: string): void {
+  const defaultImplementation = mockRequestUrl.getMockImplementation();
+  mockRequestUrl.mockImplementation((argument: RequestUrlParam | string) => {
+    const url = typeof argument === 'string' ? argument : argument.url;
+    return url.includes('community-plugins.json')
+      ? Promise.resolve({ json: REGISTRY.filter((entry) => entry.id !== pluginId) })
+      : defaultImplementation?.(argument) as Promise<unknown>;
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockRequestUrl.mockImplementation((argument: RequestUrlParam | string) => {
@@ -452,6 +466,34 @@ describe('bootstrapDemoVault folder notes', () => {
     await bootstrapDemoVault({ app });
     expect(installPlugin).not.toHaveBeenCalledWith(FOLDER_NOTES_REPO, expect.anything(), expect.anything());
     expect(disablePluginAndSave).not.toHaveBeenCalledWith(FOLDER_NOTES_PLUGIN_ID);
+  });
+
+  // On 2026-11-30 `folder-notes` dropped out of the legacy registry, and the throw stopped the bootstrap before the
+  // sandbox notice, so every demo vault opened with neither.
+  it('should install Folder Notes from its known repo when no registry lists it', async () => {
+    mockRegistryWithout(FOLDER_NOTES_PLUGIN_ID);
+    const { app, enablePluginAndSave, installPlugin } = createApp();
+    await bootstrapDemoVault({ app });
+    expect(installPlugin).toHaveBeenCalledWith(FOLDER_NOTES_REPO, FOLDER_NOTES_VERSION, FOLDER_NOTES_MANIFEST);
+    expect(enablePluginAndSave).toHaveBeenCalledWith(FOLDER_NOTES_PLUGIN_ID);
+    expect(getSandboxNoticeText()).toContain(`This is a demo vault for ${DEMOED_PLUGIN_NAME}.`);
+  });
+
+  it('should skip Folder Notes and still show the sandbox notice when its download fails', async () => {
+    const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(noop);
+    const downloadError = new Error('release download failed');
+    const defaultImplementation = mockRequestUrl.getMockImplementation();
+    mockRequestUrl.mockImplementation((argument: RequestUrlParam | string) => {
+      const url = typeof argument === 'string' ? argument : argument.url;
+      return url.includes(`${FOLDER_NOTES_REPO}/releases`) ? Promise.reject(downloadError) : defaultImplementation?.(argument) as Promise<unknown>;
+    });
+    const { app, enablePluginAndSave } = createApp();
+    await bootstrapDemoVault({ app });
+    expect(enablePluginAndSave).toHaveBeenCalledWith(CODE_SCRIPT_TOOLKIT_PLUGIN_ID);
+    expect(enablePluginAndSave).not.toHaveBeenCalledWith(FOLDER_NOTES_PLUGIN_ID);
+    expect(consoleWarn).toHaveBeenCalledWith(expect.stringContaining('Folder Notes'), downloadError);
+    expect(getSandboxNoticeText()).toContain(`This is a demo vault for ${DEMOED_PLUGIN_NAME}.`);
+    consoleWarn.mockRestore();
   });
 
   it('should reload Folder Notes when it is already enabled but the settings changed', async () => {

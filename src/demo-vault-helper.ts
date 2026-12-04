@@ -33,7 +33,8 @@
  * demo vault that has outgrown a flat note list groups its notes into folders, and a group folder only
  * says what it is for if it has a note of its own — `README.md`, because that is also the file GitHub
  * renders under the file list when the same vault is browsed as a repository, so one file serves both
- * readers.
+ * readers. That step fails soft: a `Folder Notes` that cannot be installed is logged and skipped, so the
+ * sandbox notice still appears.
  *
  * Finally it raises the sandbox notice explaining that the opened vault is a throwaway copy, so a user
  * who writes their own notes in it is never surprised by them being absent from the next copy. Settings
@@ -136,6 +137,7 @@ const CODE_SCRIPT_TOOLKIT_TRUSTED_STARTUP_SCRIPTS_KEY = 'codescript-toolkit-trus
 const CODE_SCRIPT_TOOLKIT_TRUSTED_INVOCABLE_SCRIPTS_FOLDER_KEY = 'codescript-toolkit-trusted-invocable-scripts-folder';
 
 const FOLDER_NOTES_PLUGIN_ID = 'folder-notes';
+const FOLDER_NOTES_REPO = 'LostPaul/obsidian-folder-notes';
 // `README` rather than `Folder Notes`' own `{{folder_name}}` default: the same file has to be the folder's
 // note in Obsidian AND the page GitHub renders when the vault is browsed as a repository, and GitHub
 // only does that for `README.md`. `insideFolder` keeps it with the notes it describes rather than beside
@@ -191,13 +193,7 @@ export async function bootstrapDemoVault(params: BootstrapDemoVaultParams): Prom
 
   // After `CodeScript Toolkit`, so the vault's startup script has already opened the start note by the time
   // the file explorer gains its folder-note behavior.
-  await installCommunityPlugin({ app, pluginId: FOLDER_NOTES_PLUGIN_ID });
-  const folderNotesResult = await configureCommunityPlugin({
-    app,
-    pluginId: FOLDER_NOTES_PLUGIN_ID,
-    settings: FOLDER_NOTES_SETTINGS
-  });
-  await enableOrReloadPlugin(app, FOLDER_NOTES_PLUGIN_ID, folderNotesResult === ConfigureCommunityPluginResult.Success);
+  await setUpFolderNotes(app);
 
   showSandboxNotice(app, demoedPluginId);
 }
@@ -298,6 +294,25 @@ async function getDemoedPluginId(app: App): Promise<string> {
     throw new Error(INVALID_DEMO_VAULT_ERROR_MESSAGE);
   }
   return demoedPluginId;
+}
+
+// Installs, configures and enables `Folder Notes`, failing soft. `Folder Notes` only changes how the file explorer
+// presents folders, while the sandbox notice raised after it is what tells the user the vault is throwaway, so a
+// failure here is logged and skipped rather than allowed to stop the bootstrap: on 2026-11-30 `folder-notes` dropped
+// out of the legacy registry, the install threw, and every demo vault opened with no sandbox notice. The known
+// repository is the last place the install looks, after both registries.
+async function setUpFolderNotes(app: App): Promise<void> {
+  try {
+    await installCommunityPlugin({ app, fallbackRepo: FOLDER_NOTES_REPO, pluginId: FOLDER_NOTES_PLUGIN_ID });
+    const folderNotesResult = await configureCommunityPlugin({
+      app,
+      pluginId: FOLDER_NOTES_PLUGIN_ID,
+      settings: FOLDER_NOTES_SETTINGS
+    });
+    await enableOrReloadPlugin(app, FOLDER_NOTES_PLUGIN_ID, folderNotesResult === ConfigureCommunityPluginResult.Success);
+  } catch (error) {
+    console.warn('Demo vault helper: skipped Folder Notes, which could not be set up.', error);
+  }
 }
 
 // Tells the user this vault is a sandbox, using Obsidian's own sandbox-vault treatment: an infinite
