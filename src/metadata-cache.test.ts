@@ -572,7 +572,7 @@ describe('ensureMetadataCacheReady', () => {
     });
     await noopAsync();
     expect(isResolved).toBe(false);
-    expect(app.metadataCache.on).toHaveBeenCalledWith('finished', expect.any(Function));
+    expect(app.metadataCache.on).toHaveBeenCalledWith('finished', expect.any(Function), undefined);
 
     app.metadataCache.initialized = true;
     finishedCallback?.();
