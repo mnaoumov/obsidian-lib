@@ -325,10 +325,14 @@ describe('showCodeBlockBuilder', () => {
     text.inputEl.value = 'abc';
     text.onChanged();
     expect(text.inputEl.validationMessage).not.toBe('');
+    const settingEl = text.inputEl.closest('.setting-item');
+    expect(settingEl?.hasClass('is-invalid')).toBe(true);
+    expect(settingEl?.querySelector('.setting-item-error')?.textContent).toBe(text.inputEl.validationMessage);
     expect(getOutput(modal)).toBe('```demo\ncount: 42\n```');
     text.inputEl.value = '43';
     text.onChanged();
     expect(text.inputEl.validationMessage).toBe('');
+    expect(settingEl?.hasClass('is-invalid')).toBe(false);
     expect(getOutput(modal)).toBe('```demo\ncount: 43\n```');
     modal.close();
   });
