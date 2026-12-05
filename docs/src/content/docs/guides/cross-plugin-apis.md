@@ -579,6 +579,57 @@ Three deliberate choices, each with an obvious-looking alternative:
 
 Reach for `PluginSuggestionComponent` instead whenever the other plugin merely **adds** something. The two are siblings, and the question that separates them is whether your plugin still does what it says on the tin.
 
+## Why a plugin dependency, and its costs
+
+A plugin that needs another plugin at runtime is not the usual shape of shared code. The usual shape is an npm package bundled into each plugin. This section states the objections to the plugin-dependency model, and answers each one where it has an answer and admits the cost where it does not. Read it before you split a plugin into a provider and its dependents.
+
+### The objections
+
+1. **Installing is the user's job.** Obsidian has no dependency field and no way for one plugin to install another: the directory review does not allow it. So the user meets "Plugin A does nothing until Plugin B is installed" and has to act. The gate above reduces that act to one button: `Install and enable` installs B from the community directory, enables it, and A finishes loading with no restart. An enabled B that is too old gets an `Update` button instead. That is still a step a bundled library never asks of anyone, so the cost stays.
+2. **Orphans.** When every plugin that needed B is uninstalled, B stays installed and enabled, doing nothing useful. Nothing in Obsidian notices. The `obsidian-lib:plugin-loaded` broadcast carries `dependencyPluginIds`, so B can tell which installed plugins need it, but today it offers nothing when the last one goes. Until it does, a B with no use of its own is a leftover the user has to recognize.
+3. **Where a fix lands.** A bug in B's logic is fixed by updating B, not by updating A. That is the cost when users update A and not B. It is also the gain: one release of B fixes every dependent at once, and none of them has to re-release or re-test.
+4. **One copy per vault.** Each vault has one installed copy of B, so all its dependents share one version. A breaking change in B would break every dependent not yet updated. The answer is the contract version: B publishes several API versions side by side (see [Providing an API](#providing-an-api)), each dependent asks for the range it was built against, and a retired version gives a clear `VersionMismatch` failure instead of a wrong answer. That works only if B keeps old versions published for as long as dependents need them. That is a discipline on B's author, and no check enforces it.
+5. **Review.** A directory reviewer reads A alone, and A's behavior depends on code in another plugin. A contract with schemas narrows what A can receive, but the reviewer still has to trust B's own review.
+
+### The alternatives, side by side
+
+| Question | Plugin dependency (this guide) | npm library bundled into each plugin | Hybrid: bundle, register, reuse a compatible copy | Library-managed "virtual plugin" |
+| --- | --- | --- | --- | --- |
+| What the user installs | A and B | A only | A only | A only |
+| Copies of the code at runtime | One | One per plugin | One per plugin, one of them active | One per plugin, one of them active |
+| A fix to shared logic reaches users | When B updates | When every dependent re-releases | When the plugin carrying the newest copy updates | When the plugin carrying the newest copy updates |
+| Breaking changes | Several API versions published side by side | Each plugin pins its own version | Each plugin registers the version it bundles; reuse only within a range | Same as the hybrid |
+| Where shared settings and their UI live | B's own settings tab and `data.json` | In each plugin, duplicated | No obvious home | A settings tab and data file the library owns |
+| Shared global patches (one prototype, one event) | One patch, in B | Every copy patches; versions fight | One active copy patches; the handover on unload is the hard part | Same as the hybrid |
+| Orphan after the last dependent goes | Possible (see above) | None | None | The library's data file stays |
+| Bundle size in each plugin | Contract and adapter only | Whole library | Whole library | Whole library |
+| Directory review | Reviewer reads A, trusts B | Reviewer reads all of it in A | Reviewer reads all of it in A, but runs another plugin's copy | Same as the hybrid |
+
+The npm-bundled model is the default for good reasons, and this library is itself one. It stops scaling when the shared code is a **global patch** or a **setting with one owner**: a rename handler, a backlink index, a metadata cache. There every bundled copy installs its own patch, the copies are at different versions, and each fix in the shared part means re-releasing and re-testing every plugin that bundles it. That is the case for a provider plugin, and only that case.
+
+### Where a provider's settings live
+
+The settings answer decides more than the code does:
+
+1. **Plugin dependency.** The provider owns one settings tab and one `data.json`. A user changes a shared setting in one place, and every dependent reads the same value through the API.
+2. **npm bundled.** Each plugin has its own copy of every setting. Two plugins can disagree, and the user has to set the same thing twice.
+3. **Hybrid.** The active copy changes with load order and versions, so the settings need a home that is not tied to any one copy, and the model does not give one.
+4. **Virtual plugin.** The library owns a settings tab and a data file of its own, created by whichever dependent loads first. That gives the hybrid a home. The cost is surprise: a user of A changes a setting in a tab that C's library copy put there, and A's behavior changes with it. Each such tab has to say which plugins read it.
+
+### A provider that is useful alone
+
+Not every provider exists only for its dependents. `Advanced Rename and Delete Handler` is useful installed on its own, so an orphaned copy is not a leftover at all. Before you split out a provider, ask whether a user who never installs a dependent would still want it. If not, the orphan objection above applies in full.
+
+## Choosing the layer
+
+A shared API between plugins is worth building only in a narrow band:
+
+1. **Everyone should have it.** Then it belongs in Obsidian's own API. File a feature request in the [forum's Feature requests category](https://forum.obsidian.md/c/feature-requests/8), and use a shared library only as a bridge until Obsidian ships it.
+2. **Only one plugin needs it.** Then it is that plugin's own code.
+3. **Several unrelated plugins extend the same surface.** This is the band. Without a shared layer, each plugin monkey-patches the surface itself, and the result depends on which plugin loaded first. A shared layer gives the surface one patch and a contribution point, so plugins add to it without patching it.
+
+Obsidian offers the official API on one side and raw monkey-patching on the other, with no community layer in between. `obsidian-lib` aims to be that middle layer: plugin base classes, components, settings, menus, and this registry. Its limits are plain: it has one maintainer and few consumers, and each surface it covers is code that Obsidian may change. Where a surface is common enough, the right end state is an Obsidian API and a forum request for it, not a bigger library. Editors already have such an API in `CodeMirror` extensions, which is why plugins that extend the editor rarely collide.
+
 ## Refusing to run beside another plugin
 
 The mirror image of a dependency. Two plugins that took over the same behavior — an old release of another plugin that still owns a handler you now own, or two plugins registering the same command — collide, and there is usually no way to win that collision from inside: a handler is elected by registry order, but the patches doing the work sit outside that election, so whichever plugin loaded first keeps a hand on the wheel. Refusing deterministically beats competing unpredictably.
