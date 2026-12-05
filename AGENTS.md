@@ -90,6 +90,10 @@ A format that answers its own link subpaths (`[[data.csv#row=2]]`, `![[lib.py#gr
 
 `docs/src/content/docs/guides/fresh-data-reads.md` is the recipe linked from outside this repository for reading a note's current text and metadata and rewriting it without racing the editor (`readSafe`, `getCacheSafe`, `process`, and when `parseMetadata` is the right call instead). A change to what those helpers save, recompute or retry ships with that page updated in the same commit.
 
+## Metadata cache readiness
+
+`ensureMetadataCacheReady` waits for `metadataCache.initialized` (the `finished` event) before `onCleanCache`, and loops until `isMetadataCacheReady`. Read from Obsidian `1.15.1`: `onCleanCache` checks only `isCacheClean()` (no task in progress, link-resolver queue empty and idle), never `initialized`, so before `initialize()` has queued the stale files it calls back at once with an empty cache. Do not drop the `initialized` wait: the "not initialized" case of `metadata-cache-ready.obsidian.integration.test.ts` goes red without it. `MetadataCacheReadyComponent` / `CallbackMetadataCacheReadyComponent` run after layout ready and then this wait, and they are where a plugin starts its own whole-vault index, so it does not compete with Obsidian's indexing.
+
 ## Case-only renames
 
 `RenameDeleteHandlerComponent` rewrites the links of a case-only rename in one step, with no detour through a temporary name. On a case-insensitive adapter a link in the old case still resolves to the renamed file, so it is an ordinary backlink. Up to 13.1.0 each file went to `__temp__<name>` and back; the rename back was a queued operation of its own, so in a folder of many files links stayed on the temporary names until every file had taken its first step. A note's own attachment folder is renamed as a whole (`renameOwnAttachmentFolderCase`), its last segment only, because old and new folder paths resolve to the same folder. The `case-only rename` block of `rename-delete-handler-component.obsidian.integration.test.ts` goes red on a temporary name.

@@ -36,7 +36,7 @@ console.log(headings.length);
 
 `app.metadataCache.getFileCache(file)` straight after `app.vault.modify` can return the metadata of the text before the write.
 
-`ensureMetadataCacheReady(app)` waits for `onCleanCache`, which is all most code needs after a batch of writes. It is not enough for a file you created a moment ago: the indexing work is not queued yet, so the cache reports clean at once. For one file, call `getCacheSafe`.
+`ensureMetadataCacheReady(app)` waits until the cache is initialized and then for `onCleanCache`, which is all most code needs after a batch of writes. Obsidian's `onCleanCache` alone reports a clean cache before startup indexing has even queued its work, which is why the helper also waits for initialization. It is not enough for a file you created a moment ago: the indexing work is not queued yet, so the cache reports clean at once. For one file, call `getCacheSafe`.
 
 ## Rewrite a note without losing an edit
 

@@ -4,6 +4,7 @@ import type { StandardSchemaV1 } from '@standard-schema/spec';
 import type {
   App,
   CachedMetadata,
+  EventRef,
   FrontmatterLinkCache,
   Plugin,
   Reference,
@@ -13,6 +14,7 @@ import type {
 } from 'obsidian';
 
 import { dispose } from '@mnaoumov/typescript-lib/disposable';
+import { noopAsync } from '@mnaoumov/typescript-lib/function';
 import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import {
   assertNonNullable,
@@ -64,6 +66,7 @@ import {
   getReferences,
   hasBacklinkCachePlugin,
   isCachedMetadataEx,
+  isMetadataCacheReady,
   parseMetadata,
   registerFileCacheForNonExistingFile,
   registerFiles,
@@ -207,7 +210,12 @@ function createMockApp(): App {
       fileCache: castTo(Object.create(null)),
       getBacklinksForFile: vi.fn(),
       getFileCache: vi.fn(),
+      initialized: true,
+      isCacheClean: vi.fn(() => true),
       metadataCache: castTo(Object.create(null)),
+      off: vi.fn(),
+      offref: vi.fn(),
+      on: vi.fn(),
       onCleanCache: vi.fn((callback: () => void) => {
         callback();
       }),
@@ -520,17 +528,74 @@ describe('getReferences external selection', () => {
 });
 
 describe('ensureMetadataCacheReady', () => {
-  it('should resolve when onCleanCache calls the callback', async () => {
+  it('should resolve at once when the cache is initialized and clean', async () => {
+    await ensureMetadataCacheReady(app);
+    expect(app.metadataCache.onCleanCache).not.toHaveBeenCalled();
+    expect(app.metadataCache.on).not.toHaveBeenCalled();
+  });
+
+  it('should wait for onCleanCache while the cache has work queued', async () => {
+    let isClean = false;
+    vi.mocked(app.metadataCache.isCacheClean).mockImplementation(() => isClean);
+    app.metadataCache.onCleanCache = vi.fn((callback: () => void) => {
+      window.setTimeout(() => {
+        isClean = true;
+        callback();
+      }, 0);
+    });
     await ensureMetadataCacheReady(app);
     expect(app.metadataCache.onCleanCache).toHaveBeenCalledOnce();
   });
 
-  it('should wait for async resolution of onCleanCache', async () => {
+  it('should wait again when a clean-cache callback queued new work', async () => {
+    const cleanStates = [false, false, true];
+    vi.mocked(app.metadataCache.isCacheClean).mockImplementation(() => cleanStates.shift() ?? true);
     app.metadataCache.onCleanCache = vi.fn((callback: () => void) => {
-      window.setTimeout(callback, 0);
+      callback();
     });
     await ensureMetadataCacheReady(app);
-    expect(app.metadataCache.onCleanCache).toHaveBeenCalledOnce();
+    expect(app.metadataCache.onCleanCache).toHaveBeenCalledTimes(2);
+  });
+
+  it('should wait for the finished event before trusting a clean cache that is not initialized', async () => {
+    let finishedCallback: (() => void) | undefined;
+    const eventRef = strictProxy<EventRef>({});
+    app.metadataCache.initialized = false;
+    vi.mocked(app.metadataCache.on).mockImplementation((_name: string, callback: () => void) => {
+      finishedCallback = callback;
+      return eventRef;
+    });
+
+    let isResolved = false;
+    const promise = ensureMetadataCacheReady(app).then(() => {
+      isResolved = true;
+    });
+    await noopAsync();
+    expect(isResolved).toBe(false);
+    expect(app.metadataCache.on).toHaveBeenCalledWith('finished', expect.any(Function));
+
+    app.metadataCache.initialized = true;
+    finishedCallback?.();
+    await promise;
+
+    expect(isResolved).toBe(true);
+    expect(app.metadataCache.offref).toHaveBeenCalledWith(eventRef);
+  });
+});
+
+describe('isMetadataCacheReady', () => {
+  it('should be true when the cache is initialized and clean', () => {
+    expect(isMetadataCacheReady(app)).toBe(true);
+  });
+
+  it('should be false when the cache is not initialized', () => {
+    app.metadataCache.initialized = false;
+    expect(isMetadataCacheReady(app)).toBe(false);
+  });
+
+  it('should be false when the cache has work queued', () => {
+    vi.mocked(app.metadataCache.isCacheClean).mockReturnValue(false);
+    expect(isMetadataCacheReady(app)).toBe(false);
   });
 });
 

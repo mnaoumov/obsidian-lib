@@ -406,15 +406,36 @@ const ADVANCED_METADATA_CACHE_BACKLINKS_API_CONTRACT: ApiContract<AdvancedMetada
 export const BACKLINK_CACHE_PLUGIN_ID = 'backlink-cache';
 
 /**
- * Ensures that the metadata cache is ready for all files.
+ * Ensures that the metadata cache is ready for all files: initialized, and with no indexing or link resolution queued.
+ *
+ * Call it before a plugin builds its own index over the vault, so the two do not compete for the main thread and the
+ * disk while Obsidian is still indexing.
+ *
+ * Obsidian's own `onCleanCache` is not enough on its own. Read from Obsidian `1.15.1`, it calls back at once whenever
+ * nothing is in progress, and it does not look at `initialized`: before `MetadataCache.initialize()` has queued the
+ * files whose cache is stale, nothing is in progress, so it reports a clean cache that is still empty. So this waits for
+ * the `finished` event `initialize()` triggers first, then for `onCleanCache`, and checks again after each callback,
+ * because another callback may have queued new work.
  *
  * @param app - The Obsidian app instance.
  * @returns A {@link Promise} that resolves when the metadata cache is ready.
  */
 export async function ensureMetadataCacheReady(app: App): Promise<void> {
-  await new Promise((resolve) => {
-    app.metadataCache.onCleanCache(resolve);
-  });
+  const { metadataCache } = app;
+  if (!metadataCache.initialized) {
+    await new Promise<void>((resolve) => {
+      const eventRef = metadataCache.on('finished', () => {
+        metadataCache.offref(eventRef);
+        resolve();
+      });
+    });
+  }
+
+  while (!isMetadataCacheReady(app)) {
+    await new Promise<void>((resolve) => {
+      metadataCache.onCleanCache(resolve);
+    });
+  }
 }
 
 /**
@@ -722,6 +743,20 @@ export function hasBacklinkCachePlugin(app: App): boolean {
  */
 export function isCachedMetadataEx(cache: CachedMetadata): cache is CachedMetadataEx {
   return 'features' in cache;
+}
+
+/**
+ * Checks whether the metadata cache is ready: initialized, and with no indexing or link resolution queued.
+ *
+ * A long indexing loop can check it between chunks and `await` {@link ensureMetadataCacheReady} when it is `false`, so
+ * the loop pauses while Obsidian indexes again, for example after a sync or a mass rename.
+ *
+ * @param app - The Obsidian app instance.
+ * @returns Whether the metadata cache is ready.
+ */
+export function isMetadataCacheReady(app: App): boolean {
+  const { metadataCache } = app;
+  return metadataCache.initialized && metadataCache.isCacheClean();
 }
 
 /**
