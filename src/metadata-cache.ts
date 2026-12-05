@@ -40,6 +40,7 @@ import type {
 
 import { retryWithTimeoutNotice } from './async-with-notice.ts';
 import { getIndexedBacklinksForFile } from './backlink-index.ts';
+import { waitForEvent } from './events.ts';
 import {
   getFile,
   getFileOrNull,
@@ -423,12 +424,7 @@ export const BACKLINK_CACHE_PLUGIN_ID = 'backlink-cache';
 export async function ensureMetadataCacheReady(app: App): Promise<void> {
   const { metadataCache } = app;
   if (!metadataCache.initialized) {
-    await new Promise<void>((resolve) => {
-      const eventRef = metadataCache.on('finished', () => {
-        metadataCache.offref(eventRef);
-        resolve();
-      });
-    });
+    await waitForEvent({ events: metadataCache, name: 'finished' });
   }
 
   while (!isMetadataCacheReady(app)) {

@@ -4,7 +4,8 @@
  * Typed helpers for subscribing to an Obsidian {@link Events} source. Both derive the valid event names and their
  * callback argument types from the source's overloaded `on` method (via {@link ExtractEventMap}), so the event
  * name and handler are fully autocompleted. {@link subscribeEvent} returns the raw {@link EventRef} (parity with
- * {@link Events.on}); {@link subscribeDisposableEvent} returns a {@link DisposableEx} that unregisters it.
+ * {@link Events.on}); {@link subscribeDisposableEvent} returns a {@link DisposableEx} that unregisters it;
+ * {@link waitForEvent} resolves on the next occurrence and unregisters itself.
  */
 
 import type { DisposableEx } from '@mnaoumov/typescript-lib/disposable';
@@ -56,6 +57,39 @@ export interface SubscribeEventParams<Source extends Events, EventName extends E
    */
   readonly thisArgument?: unknown;
 }
+
+/**
+ * Parameters for {@link waitForEvent}.
+ *
+ * @typeParam Source - The {@link Events} source type.
+ * @typeParam EventName - The event name, constrained to the source's known events.
+ */
+export interface WaitForEventParams<Source extends Events, EventName extends EventNameOf<Source>> {
+  /**
+   * Stops the wait: the handler is unregistered and the promise rejects with the signal's reason. Pass
+   * `AbortSignal.timeout(ms)` for a bounded wait.
+   */
+  readonly abortSignal?: AbortSignal;
+
+  /**
+   * The event source to wait on.
+   */
+  readonly events: Source;
+
+  /**
+   * The event name to wait for.
+   */
+  readonly name: EventName;
+}
+
+/**
+ * The argument tuple of a given event on a {@link Events} source, inferred from {@link ExtractEventMap}.
+ *
+ * @typeParam Source - The {@link Events} source type.
+ * @typeParam EventName - The event name.
+ */
+type EventArgumentsOf<Source extends Events, EventName extends EventNameOf<Source>> = ExtractEventMap<Source>[EventName] extends infer Arguments extends unknown[] ? Arguments
+  : never;
 
 /**
  * The callback type for a given event on a {@link Events} source, with its argument tuple inferred from
@@ -128,4 +162,51 @@ export function subscribeEvent<Source extends Events, EventName extends EventNam
   // A generic `name` cannot select one of `on`'s specific overloads, so the call resolves against the base
   // `on(name: string, callback, ctx?)` signature — the callback is cast to that signature's parameter type.
   return params.events.on(params.name, castTo<GenericFunction<unknown[]>>(params.callback), params.thisArgument);
+}
+
+/**
+ * Waits for the next occurrence of an event on an {@link Events} source, then unregisters the handler.
+ *
+ * Resolves with the event's arguments as a tuple, typed from the source's `on` overloads. Rejects with the
+ * signal's reason when {@link WaitForEventParams.abortSignal} aborts, before or during the wait, and unregisters the
+ * handler then too, so an event that never fires leaves nothing registered.
+ *
+ * An event that already happened is not seen: a helper subscribing now cannot know it. Check the state the event
+ * announces first (for example `metadataCache.initialized` before waiting for `finished`), and wait only when it
+ * does not hold yet.
+ *
+ * @typeParam Source - The {@link Events} source type.
+ * @typeParam EventName - The event name.
+ * @param params - The wait parameters.
+ * @returns A {@link Promise} that resolves with the event's arguments.
+ */
+export async function waitForEvent<Source extends Events, EventName extends EventNameOf<Source>>(
+  params: WaitForEventParams<Source, EventName>
+): Promise<EventArgumentsOf<Source, EventName>> {
+  const { abortSignal, events, name } = params;
+  abortSignal?.throwIfAborted();
+
+  return await new Promise<EventArgumentsOf<Source, EventName>>((resolve, reject) => {
+    const eventRef = subscribeEvent({
+      callback: castTo<EventCallbackOf<Source, EventName>>((...$arguments: unknown[]) => {
+        cleanup();
+        resolve(castTo<EventArgumentsOf<Source, EventName>>($arguments));
+      }),
+      events,
+      name
+    });
+
+    abortSignal?.addEventListener('abort', onAbort, { once: true });
+
+    function cleanup(): void {
+      events.offref(eventRef);
+      abortSignal?.removeEventListener('abort', onAbort);
+    }
+
+    function onAbort(): void {
+      cleanup();
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- The signal's reason is passed on as given, as `throwIfAborted` does above.
+      reject(abortSignal?.reason);
+    }
+  });
 }
