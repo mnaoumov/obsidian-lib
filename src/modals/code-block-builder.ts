@@ -56,7 +56,6 @@ import type {
 import { CssClass } from '../css-class.ts';
 import { t } from '../i18n/i18n.ts';
 import { MultipleDropdownComponent } from '../setting-components/multiple-dropdown-component.ts';
-import { setSettingRowErrorMessage } from '../setting-error-message.ts';
 import {
   ModalBase,
   showModal
@@ -709,23 +708,21 @@ class CodeBlockBuilderModal extends ModalBase<null | string> {
         .setPlaceholder(field.placeholder ?? '')
         .setValue(field.defaultValue)
         .onChange((value) => {
-          // TODO: Call `setting.setErrorMessage` once an `obsidian-test-mocks` release gives its `Setting` that method; the
-          // DOM helper builds the same row error meanwhile.
           if (field.validationPattern && !doesMatchPattern(field.validationPattern, value)) {
             const message = t(($) => $.obsidianLib.codeBlockBuilder.invalidValue);
             text.inputEl.setCustomValidity(message);
-            setSettingRowErrorMessage(text.inputEl, message);
+            setting.setErrorMessage(message);
             return;
           }
 
           text.inputEl.setCustomValidity('');
-          setSettingRowErrorMessage(text.inputEl, null);
+          setting.setErrorMessage(null);
           this.setValue(field.key, value);
         });
       this.addResetButton(setting, field, () => {
         text.setValue(field.defaultValue);
         text.inputEl.setCustomValidity('');
-        setSettingRowErrorMessage(text.inputEl, null);
+        setting.setErrorMessage(null);
       });
     });
   }
