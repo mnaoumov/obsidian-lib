@@ -57,6 +57,10 @@ function createAdapter(files: Map<string, string>): DataAdapter {
   });
 }
 
+// Each case drives fake IndexedDB through several devices. Alone the whole file takes about a second, but under coverage
+// with five bulk items on two processors a case of tens of milliseconds outran the 5 s default (2026-12-04).
+const LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECONDS = 60_000;
+
 const locals: LocalDataStore[] = [];
 
 async function openDevice(files: Map<string, string>, options: Partial<SharedDataStoreOpenParams> = {}): Promise<SharedDataStore> {
@@ -69,7 +73,7 @@ async function openLocal(): Promise<LocalDataStore> {
   return local;
 }
 
-describe('SharedDataStore', () => {
+describe('SharedDataStore', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECONDS }, () => {
   it('makes no adapter calls while disabled and publishes offline history when enabled', async () => {
     const files = new Map<string, string>();
     const local = await openLocal();

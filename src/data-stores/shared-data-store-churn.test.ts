@@ -21,8 +21,11 @@ const BATCHES_PER_HOUR = 720;
 const COMPACT_AFTER_WRITES = 120;
 const HOUR_IN_MILLISECONDS = 3_600_000;
 const DAY_IN_MILLISECONDS = 86_400_000;
-// 720 batches through fake IndexedDB take a few seconds alone and far longer under coverage on a loaded machine.
-const HOUR_TEST_TIMEOUT_IN_MILLISECONDS = 120_000;
+// 720 batches through fake IndexedDB take about 2.5 s alone, and outran 120 s under coverage with five bulk items on two
+// processors (2026-12-04). The simulated hour stays whole, because the guide quotes its file events.
+const HOUR_TEST_TIMEOUT_IN_MILLISECONDS = 300_000;
+// The other cases take tens of milliseconds alone; one outran the 5 s default under the same load.
+const LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECONDS = 60_000;
 
 /* eslint-disable typescript-dev-toolkit/readonly-interface-members -- The counting adapter increments these as it writes. */
 interface FileEvents {
@@ -127,7 +130,7 @@ async function openStore(files: Map<string, string>, events: FileEvents): Promis
   return await SharedDataStore.open({ adapter: createCountingAdapter(files, events), kind: 'last-write-wins', local, pluginId: 'test', storeId: 'shared' });
 }
 
-describe('SharedDataStore file churn', () => {
+describe('SharedDataStore file churn', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECONDS }, () => {
   // One small batch every 5 s for an hour, compacting every 120 writes. Before the growing segment and the
   // acknowledgement check, one device made 732 creates, 726 modifies and 730 deletes; a second device synchronizing
   // after every batch made 720 more modifies, of its acknowledgement.
