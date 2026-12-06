@@ -586,7 +586,7 @@ A plugin that needs another plugin at runtime is not the usual shape of shared c
 ### The objections
 
 1. **Installing is the user's job.** Obsidian has no dependency field and no way for one plugin to install another: the directory review does not allow it. So the user meets "Plugin A does nothing until Plugin B is installed" and has to act. The gate above reduces that act to one button: `Install and enable` installs B from the community directory, enables it, and A finishes loading with no restart. An enabled B that is too old gets an `Update` button instead. That is still a step a bundled library never asks of anyone, so the cost stays.
-2. **Orphans.** When every plugin that needed B is uninstalled, B stays installed and enabled, doing nothing useful. Nothing in Obsidian notices. The `obsidian-lib:plugin-loaded` broadcast carries `dependencyPluginIds`, so B can tell which installed plugins need it, but today it offers nothing when the last one goes. Until it does, a B with no use of its own is a leftover the user has to recognize.
+2. **Orphans.** When every plugin that needed B is disabled or uninstalled, B stays installed and enabled. Nothing in Obsidian notices, so a B built on `PluginBase` does. It learns its dependents from the `dependencyPluginIds` of their `obsidian-lib:plugin-loaded` broadcasts. On every `app.plugins` `changed` it checks whether any of them is still enabled and loaded, and when none is, it shows one notice offering `Disable`, `Uninstall` or `Keep`. `Keep` is stored in B's `data.json`, so that vault is not asked again. The cost left is one more notice for the user to answer. A B that is useful on its own turns the offer off, as [A provider that is useful alone](#a-provider-that-is-useful-alone) says.
 3. **Where a fix lands.** A bug in B's logic is fixed by updating B, not by updating A. That is the cost when users update A and not B. It is also the gain: one release of B fixes every dependent at once, and none of them has to re-release or re-test.
 4. **One copy per vault.** Each vault has one installed copy of B, so all its dependents share one version. A breaking change in B would break every dependent not yet updated. The answer is the contract version: B publishes several API versions side by side (see [Providing an API](#providing-an-api)), each dependent asks for the range it was built against, and a retired version gives a clear `VersionMismatch` failure instead of a wrong answer. That works only if B keeps old versions published for as long as dependents need them. That is a discipline on B's author, and no check enforces it.
 5. **Review.** A directory reviewer reads A alone, and A's behavior depends on code in another plugin. A contract with schemas narrows what A can receive, but the reviewer still has to trust B's own review.
@@ -601,7 +601,7 @@ A plugin that needs another plugin at runtime is not the usual shape of shared c
 | Breaking changes | Several API versions published side by side | Each plugin pins its own version | Each plugin registers the version it bundles; reuse only within a range | Same as the hybrid |
 | Where shared settings and their UI live | B's own settings tab and `data.json` | In each plugin, duplicated | No obvious home | A settings tab and data file the library owns |
 | Shared global patches (one prototype, one event) | One patch, in B | Every copy patches; versions fight | One active copy patches; the handover on unload is the hard part | Same as the hybrid |
-| Orphan after the last dependent goes | Possible (see above) | None | None | The library's data file stays |
+| Orphan after the last dependent goes | Offered for removal (see above) | None | None | The library's data file stays |
 | Bundle size in each plugin | Contract and adapter only | Whole library | Whole library | Whole library |
 | Directory review | Reviewer reads A, trusts B | Reviewer reads all of it in A | Reviewer reads all of it in A, but runs another plugin's copy | Same as the hybrid |
 
@@ -618,7 +618,19 @@ The settings answer decides more than the code does:
 
 ### A provider that is useful alone
 
-Not every provider exists only for its dependents. `Advanced Rename and Delete Handler` is useful installed on its own, so an orphaned copy is not a leftover at all. Before you split out a provider, ask whether a user who never installs a dependent would still want it. If not, the orphan objection above applies in full.
+Not every provider exists only for its dependents. `Advanced Rename and Delete Handler` is useful installed on its own, so an orphaned copy is not a leftover at all, and offering to remove it would be wrong. Such a provider overrides `isUsefulWithoutDependents()` to return `true`, and then it shows no offer:
+
+```ts
+import { PluginBase } from '@mnaoumov/obsidian-lib/plugin/plugin';
+
+class MyProviderPlugin extends PluginBase {
+  protected override isUsefulWithoutDependents(): boolean {
+    return true;
+  }
+}
+```
+
+Before you split out a provider, ask whether a user who never installs a dependent would still want it. If not, keep the default, and the offer takes care of the orphan.
 
 ## Choosing the layer
 
