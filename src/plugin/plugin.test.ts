@@ -86,11 +86,13 @@ vi.mock('../i18n/i18n.ts', () => ({
           warningNotice: 'conflict warning'
         },
         pluginDependency: {
+          belowMinPluginVersionNotice: 'below min plugin version',
           blockedNotice: 'blocked',
           dependencyLostNotice: 'lost',
           noReadableApiNotice: 'no readable api',
           openDependencySettings: 'open dependency settings',
           settingsHeading: 'required plugin missing',
+          unknownVersion: 'unknown',
           versionMismatchNotice: 'version mismatch'
         }
       }

@@ -629,9 +629,37 @@ export class PluginGateComponent extends ComponentEx {
     }));
   }
 
+  /**
+   * Builds the "update it" sentence, naming what this plugin needs and which version is installed, so the user
+   * can tell whether an update will help.
+   *
+   * A release below {@link PluginDependencyBase.minPluginVersion} names that minimum. Otherwise the published API
+   * is outside {@link PluginDependency.apiVersionRange}, and the sentence names the range. A third-party dependency
+   * has no contract version, so for it being too old always means being below its minimum.
+   *
+   * @param dependency - The declared dependency, known to be too old.
+   * @returns The message.
+   */
   private createVersionMismatchMessage(dependency: DeclaredPluginDependency): DocumentFragment {
+    const installedVersion = getInstalledPluginVersion({
+      app: this.app,
+      pluginId: dependency.pluginId
+    });
+    const installedVersionText = installedVersion ? asCodeBlock(installedVersion) : t(($) => $.obsidianLib.pluginDependency.unknownVersion);
+
+    if (isThirdPartyPluginDependency(dependency) || this.isBelowMinPluginVersion(dependency)) {
+      return createFragmentWithCodeBlocks(t(($) => $.obsidianLib.pluginDependency.belowMinPluginVersionNotice, {
+        dependencyPluginName: asCodeBlock(dependency.pluginName),
+        installedVersion: installedVersionText,
+        minPluginVersion: asCodeBlock(String(dependency.minPluginVersion)),
+        pluginName: asCodeBlock(this.plugin.manifest.name)
+      }));
+    }
+
     return createFragmentWithCodeBlocks(t(($) => $.obsidianLib.pluginDependency.versionMismatchNotice, {
+      apiVersionRange: asCodeBlock(dependency.apiVersionRange),
       dependencyPluginName: asCodeBlock(dependency.pluginName),
+      installedVersion: installedVersionText,
       pluginName: asCodeBlock(this.plugin.manifest.name)
     }));
   }
