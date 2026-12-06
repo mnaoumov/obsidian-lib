@@ -474,7 +474,7 @@ describe('with a third-party dependency', () => {
     await triggerLayoutReady();
 
     expect(loadFeatureSurface).not.toHaveBeenCalled();
-    expectNoticeText(showNotice, `${HOST_PLUGIN_NAME} needs a newer version of Third Party. Update it to resume.`);
+    expectNoticeText(showNotice, `${HOST_PLUGIN_NAME} needs Third Party 2.0.0 or newer, and the installed version is 1.0.0. Update it to resume.`);
   });
 });
 
@@ -617,15 +617,29 @@ describe('the blocked settings tab', () => {
     expectNoticeText(showNotice, `${DEPENDENCY.pluginName} is updated.`);
   });
 
-  it('should ask for an update when the published API contract is outside the declared range', async () => {
-    manifests[DEPENDENCY.pluginId] = strictProxy<PluginManifest>({ id: DEPENDENCY.pluginId });
-    enabledPlugins.add(DEPENDENCY.pluginId);
+  it('should ask for an update naming the API range and the installed version when the published API contract is outside the range', async () => {
+    installPlugin(DEPENDENCY.pluginId, '0.9.0');
     apiRefUnavailabilityReason = PluginApiUnavailabilityReason.VersionMismatch;
     const { showNotice } = await createLoadedComponent({ isSatisfied: false });
 
     await triggerLayoutReady();
 
-    expectNoticeText(showNotice, `${HOST_PLUGIN_NAME} needs a newer version of ${DEPENDENCY.pluginName}. Update it to resume.`);
+    const message = `${HOST_PLUGIN_NAME} needs a version of ${DEPENDENCY.pluginName} whose API version matches ^1, and the installed version is 0.9.0. Update it to resume.`;
+    expectNoticeText(showNotice, message);
+    expect(displayBlockedSettingTab().textContent).toContain(message);
+  });
+
+  it('should say the installed version is unknown when the manifest carries none', async () => {
+    installPlugin(DEPENDENCY.pluginId, '');
+    apiRefUnavailabilityReason = PluginApiUnavailabilityReason.VersionMismatch;
+    const { showNotice } = await createLoadedComponent({ isSatisfied: false });
+
+    await triggerLayoutReady();
+
+    expectNoticeText(
+      showNotice,
+      `${HOST_PLUGIN_NAME} needs a version of ${DEPENDENCY.pluginName} whose API version matches ^1, and the installed version is unknown. Update it to resume.`
+    );
   });
 
   it.each([
@@ -720,9 +734,9 @@ describe('with a minimum plugin version', () => {
 
     await triggerLayoutReady();
 
-    expectNoticeText(showNotice, `${HOST_PLUGIN_NAME} needs a newer version of ${DEPENDENCY.pluginName}. Update it to resume.`);
+    expectNoticeText(showNotice, `${HOST_PLUGIN_NAME} needs ${DEPENDENCY.pluginName} 2.2.0 or newer, and the installed version is 2.1.9. Update it to resume.`);
     const containerEl = displayBlockedSettingTab();
-    expect(containerEl.textContent).toContain(`${HOST_PLUGIN_NAME} needs a newer version of ${DEPENDENCY.pluginName}.`);
+    expect(containerEl.textContent).toContain(`${HOST_PLUGIN_NAME} needs ${DEPENDENCY.pluginName} 2.2.0 or newer, and the installed version is 2.1.9.`);
     expect(buttonTexts(containerEl)).toEqual([`Update ${DEPENDENCY.pluginName}`, `Open ${DEPENDENCY.pluginName} settings`]);
   });
 
@@ -785,7 +799,7 @@ describe('with a minimum plugin version', () => {
     await waitOutLossGracePeriod();
 
     expect(unloadFeatureSurface).toHaveBeenCalledTimes(1);
-    expectNoticeText(showNotice, `${HOST_PLUGIN_NAME} needs a newer version of ${DEPENDENCY.pluginName}. Update it to resume.`);
+    expectNoticeText(showNotice, `${HOST_PLUGIN_NAME} needs ${DEPENDENCY.pluginName} 2.2.0 or newer, and the installed version is 2.1.0. Update it to resume.`);
   });
 });
 

@@ -129,15 +129,17 @@ export const en = {
     },
     pluginDependency: {
       alreadyUpToDate: '{{dependencyPluginName}} is already at its latest release. {{pluginName}} needs a version that has not been released yet.',
+      belowMinPluginVersionNotice: '{{pluginName}} needs {{dependencyPluginName}} {{minPluginVersion}} or newer, and the installed version is {{installedVersion}}. Update it to resume.',
       blockedNotice: '{{pluginName}} does nothing until {{dependencyPluginName}} is installed and enabled.',
       dependencyLostNotice: '{{dependencyPluginName}} is no longer available, so {{pluginName}} has stopped working. Bring it back to resume.',
       noReadableApiNotice: '{{dependencyPluginName}} is enabled but publishes no API {{pluginName}} can read, so {{pluginName}} does nothing. Update {{dependencyPluginName}} to resume.',
       openDependencySettings: 'Open {{dependencyPluginName}} settings',
       settingsHeading: 'Required plugin missing',
+      unknownVersion: 'unknown',
       update: 'Update {{dependencyPluginName}}',
       updated: '{{dependencyPluginName}} is updated.',
       updateFailed: 'Failed to update {{dependencyPluginName}}. Check the console for more information.',
-      versionMismatchNotice: '{{pluginName}} needs a newer version of {{dependencyPluginName}}. Update it to resume.'
+      versionMismatchNotice: '{{pluginName}} needs a version of {{dependencyPluginName}} whose API version matches {{apiVersionRange}}, and the installed version is {{installedVersion}}. Update it to resume.'
     },
     pluginRequirement: {
       enable: 'Enable {{requiredPluginName}}',
