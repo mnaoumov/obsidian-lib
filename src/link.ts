@@ -131,6 +131,11 @@ const OPTIONALLY_ESCAPED_WIKILINK_DIVIDER_REGEXP = /\\?\|/g;
 const UNESCAPED_WIKILINK_DIVIDER_REGEXP = /(?:^|[^\\])\|/;
 
 /**
+ * Tests for what a wikilink alias cannot hold: `]]` closes the link early, and a line break ends it.
+ */
+const WIKILINK_ALIAS_UNSAFE_REG_EXP = /\]\]|[\r\n]/;
+
+/**
  * The link identity key provider each snapshot was built with. Kept beside the snapshot rather than in it, so a
  * snapshot stays a plain map and the one function that keyed it is also the one that looks it up — passing a
  * provider to only one of {@link buildBacklinksSnapshot} and {@link editBacklinksSnapshot} used to leave every
@@ -443,6 +448,16 @@ export interface ConvertLinkParams {
    * @default `false`
    */
   readonly shouldUseLeadingSlashForAbsolutePaths?: boolean;
+
+  /**
+   * The frontmatter property whose value becomes the default alias of a link to a Markdown note.
+   *
+   * Applies only while the file-name alias is updated: an alias equal to the old base name becomes the property's value,
+   * and an alias-less wikilink gets it as described for {@link GenerateMarkdownLinkParams.titleProperty}.
+   *
+   * @default `''`
+   */
+  readonly titleProperty?: string;
 }
 
 /**
@@ -953,6 +968,21 @@ export interface GenerateMarkdownLinkParams {
    * A target path or file.
    */
   readonly targetPathOrFile: PathOrFile;
+
+  /**
+   * The frontmatter property whose value becomes the default alias of a link to a Markdown note.
+   *
+   * When the note's property holds a non-empty string, that string is the alias a Markdown-style link gets when no
+   * {@link alias} is given, and a wikilink gets it too whenever it differs from the link text. Any other value, or no
+   * metadata cache entry yet, falls back to the folder name of a folder note, else the base name. A wikilink gets a
+   * default alias only from a non-empty `titleProperty`, and never for an embed or a link with a subpath.
+   *
+   * `''` uses no property, which keeps the links generated before this option existed.
+   *
+   * @example `'title'`: `[[note|The note title]]`, `[The note title](note.md)`
+   * @default `''`
+   */
+  readonly titleProperty?: string;
 }
 
 /**
@@ -1319,6 +1349,16 @@ export interface UpdateLinkParams {
    * @default `false`
    */
   readonly shouldUseLeadingSlashForAbsolutePaths?: boolean;
+
+  /**
+   * The frontmatter property whose value becomes the default alias of a link to a Markdown note.
+   *
+   * Applies only while the file-name alias is updated: an alias equal to the old base name becomes the property's value,
+   * and an alias-less wikilink gets it as described for {@link GenerateMarkdownLinkParams.titleProperty}.
+   *
+   * @default `''`
+   */
+  readonly titleProperty?: string;
 }
 
 /**
@@ -1500,6 +1540,16 @@ export interface UpdateReferencesInContentParams {
    * @default `false`
    */
   readonly shouldUseLeadingSlashForAbsolutePaths?: boolean;
+
+  /**
+   * The frontmatter property whose value becomes the default alias of a link to a Markdown note.
+   *
+   * Applies only while the file-name alias is updated: an alias equal to the old base name becomes the property's value,
+   * and an alias-less wikilink gets it as described for {@link GenerateMarkdownLinkParams.titleProperty}.
+   *
+   * @default `''`
+   */
+  readonly titleProperty?: string;
 }
 
 /**
@@ -1677,6 +1727,16 @@ export interface UpdateReferencesInFileParams extends ProcessOptions {
    * @default `false`
    */
   readonly shouldUseLeadingSlashForAbsolutePaths?: boolean;
+
+  /**
+   * The frontmatter property whose value becomes the default alias of a link to a Markdown note.
+   *
+   * Applies only while the file-name alias is updated: an alias equal to the old base name becomes the property's value,
+   * and an alias-less wikilink gets it as described for {@link GenerateMarkdownLinkParams.titleProperty}.
+   *
+   * @default `''`
+   */
+  readonly titleProperty?: string;
 }
 
 /**
@@ -1752,6 +1812,41 @@ interface GenerateWikiLinkParams {
    * A text of the link.
    */
   readonly linkText: string;
+}
+
+/**
+ * Params for {@link getDefaultWikilinkAlias}.
+ */
+interface GetDefaultWikilinkAliasParams {
+  /**
+   * The Obsidian app instance.
+   */
+  readonly app: App;
+
+  /**
+   * Whether the link is an embed.
+   */
+  readonly isEmbed: boolean;
+
+  /**
+   * The link text the wikilink shows when it has no alias.
+   */
+  readonly linkText: string;
+
+  /**
+   * The link's subpath, `''` for none.
+   */
+  readonly subpath: string;
+
+  /**
+   * The link's target.
+   */
+  readonly targetFile: TFile;
+
+  /**
+   * The frontmatter property whose value is the target's display name; `''` or `undefined` for none.
+   */
+  readonly titleProperty: string | undefined;
 }
 
 /**
@@ -1840,6 +1935,16 @@ interface GetFileChangesParams {
 }
 
 /**
+ * Params for {@link getLinkDisplayName}.
+ */
+interface GetLinkDisplayNameParams extends GetFolderNoteFolderParams {
+  /**
+   * The frontmatter property whose value is the display name; `''` or `undefined` for none.
+   */
+  readonly titleProperty: string | undefined;
+}
+
+/**
  * Params for {@link getReferenceDefinitionFileChanges}.
  */
 interface GetReferenceDefinitionFileChangesParams {
@@ -1917,6 +2022,11 @@ interface RefreshFileNameAliasParams {
    * The target's path before the rename.
    */
   readonly oldTargetPath: string;
+
+  /**
+   * The frontmatter property whose value is the target's display name; `''` or `undefined` for none.
+   */
+  readonly titleProperty: string | undefined;
 }
 
 /**
@@ -2035,7 +2145,8 @@ export function convertLink(params: ConvertLinkParams): string {
       shouldUpdateFileNameAlias: params.shouldUpdateFileNameAlias,
       shouldUseAngleBrackets: params.shouldUseAngleBrackets,
       shouldUseLeadingDotForRelativePaths: params.shouldUseLeadingDotForRelativePaths,
-      shouldUseLeadingSlashForAbsolutePaths: params.shouldUseLeadingSlashForAbsolutePaths
+      shouldUseLeadingSlashForAbsolutePaths: params.shouldUseLeadingSlashForAbsolutePaths,
+      titleProperty: params.titleProperty
     }))
     : getReferenceLinkText(params.reference);
 }
@@ -2581,7 +2692,8 @@ export function updateLink(params: UpdateLinkParams): string {
     shouldUpdateFileNameAlias = true,
     shouldUseAngleBrackets,
     shouldUseLeadingDotForRelativePaths,
-    shouldUseLeadingSlashForAbsolutePaths
+    shouldUseLeadingSlashForAbsolutePaths,
+    titleProperty
   } = params;
   const originalLinkText = getReferenceLinkText(reference);
   if (!newTargetPathOrFile) {
@@ -2629,13 +2741,17 @@ export function updateLink(params: UpdateLinkParams): string {
   // Gating on the flag also refreshes wikilinks that carry an explicit alias.
   // Those previously short-circuited the refresh and kept the stale old base name.
   // The display name of a folder note is its folder's name, so `charlie.md` becoming `charlie/!.md` keeps `charlie`.
+  // Gated like the refresh: a caller that keeps aliases as they are gets no title alias added either.
+  let linkTitleProperty: string | undefined;
   if (shouldUpdateFileNameAlias) {
+    linkTitleProperty = titleProperty;
     alias = refreshFileNameAlias({
       alias,
       app,
       canAddAlias: isWikilink && !subpath && !hasEmbedSyntax(originalLinkText),
       newTargetFile,
-      oldTargetPath
+      oldTargetPath,
+      titleProperty
     }) ?? undefined;
   }
 
@@ -2654,7 +2770,8 @@ export function updateLink(params: UpdateLinkParams): string {
     shouldUseLeadingSlashForAbsolutePaths,
     sourcePathOrFile: newSourcePathOrFile,
     subpath,
-    targetPathOrFile: newTargetFile
+    targetPathOrFile: newTargetFile,
+    titleProperty: linkTitleProperty
   }));
   return newLink;
 }
@@ -2685,7 +2802,8 @@ export async function updateReferencesInContent(params: UpdateReferencesInConten
     shouldUpdateFileNameAlias,
     shouldUseAngleBrackets,
     shouldUseLeadingDotForRelativePaths,
-    shouldUseLeadingSlashForAbsolutePaths
+    shouldUseLeadingSlashForAbsolutePaths,
+    titleProperty
   } = params;
 
   return await editReferencesInContent(normalizeOptionalProperties<EditReferencesInContentParams>({
@@ -2709,7 +2827,8 @@ export async function updateReferencesInContent(params: UpdateReferencesInConten
           shouldUpdateFileNameAlias,
           shouldUseAngleBrackets,
           shouldUseLeadingDotForRelativePaths,
-          shouldUseLeadingSlashForAbsolutePaths
+          shouldUseLeadingSlashForAbsolutePaths,
+          titleProperty
         }))
         : undefined;
     },
@@ -2742,7 +2861,8 @@ export async function updateReferencesInFile(params: UpdateReferencesInFileParam
     shouldUpdateFileNameAlias,
     shouldUseAngleBrackets,
     shouldUseLeadingDotForRelativePaths,
-    shouldUseLeadingSlashForAbsolutePaths
+    shouldUseLeadingSlashForAbsolutePaths,
+    titleProperty
   } = params;
 
   if (isCanvasFile(newSourcePathOrFile) && !app.internalPlugins.getEnabledPluginById(InternalPluginName.Canvas)) {
@@ -2770,7 +2890,8 @@ export async function updateReferencesInFile(params: UpdateReferencesInFileParam
           shouldUpdateFileNameAlias,
           shouldUseAngleBrackets,
           shouldUseLeadingDotForRelativePaths,
-          shouldUseLeadingSlashForAbsolutePaths
+          shouldUseLeadingSlashForAbsolutePaths,
+          titleProperty
         }))
         : undefined;
     },
@@ -2854,7 +2975,14 @@ function generateMarkdownLinkImpl(params: GenerateMarkdownLinkParams): string {
 
   return linkConfig.isWikilink
     ? generateWikiLink({
-      alias: params.alias,
+      alias: params.alias ?? getDefaultWikilinkAlias({
+        app,
+        isEmbed: linkConfig.isEmbed,
+        linkText,
+        subpath,
+        targetFile,
+        titleProperty: params.titleProperty
+      }) ?? undefined,
       isEmbed: linkConfig.isEmbed,
       linkText
     })
@@ -2872,7 +3000,7 @@ function generateMarkdownStyleLink(params: GenerateMarkdownStyleLinkParams): str
   let shouldEscapeAlias = markdownLinkParams.shouldEscapeAlias ?? false;
   if (!alias && (isMarkdownFile(targetFile) || !markdownLinkParams.isEmptyEmbedAliasAllowed)) {
     alias = !markdownLinkParams.shouldIncludeAttachmentExtensionToEmbedAlias || isMarkdownFile(targetFile)
-      ? getLinkDisplayName({ app: markdownLinkParams.app, file: targetFile })
+      ? getLinkDisplayName({ app: markdownLinkParams.app, file: targetFile, titleProperty: markdownLinkParams.titleProperty })
       : targetFile.name;
     shouldEscapeAlias = true;
   }
@@ -2899,6 +3027,25 @@ function generateWikiLink(params: GenerateWikiLinkParams): string {
         url: linkText
       })
   });
+}
+
+/**
+ * The alias a wikilink gets when the caller gives none: the target's display name, when a title property is in use and
+ * that name differs from the link text the wikilink would otherwise show.
+ *
+ * @param params - The link and its target.
+ * @returns The alias, or `null` for a bare wikilink.
+ */
+function getDefaultWikilinkAlias(params: GetDefaultWikilinkAliasParams): null | string {
+  const { app, isEmbed, linkText, subpath, targetFile, titleProperty } = params;
+  // An embed shows the note, not its link text, and a subpath link shows the heading or block it points to.
+  if (!titleProperty || isEmbed || subpath || !isMarkdownFile(targetFile)) {
+    return null;
+  }
+
+  const displayName = getLinkDisplayName({ app, file: targetFile, titleProperty });
+  // A wikilink alias cannot carry `]]` or a line break, and has no escape for them, so such a title is left out.
+  return displayName === linkText || WIKILINK_ALIAS_UNSAFE_REG_EXP.test(displayName) ? null : displayName;
 }
 
 async function getFileChanges(params: GetFileChangesParams): Promise<FileChange[]> {
@@ -3034,14 +3181,20 @@ function getLinkConfig(params: GenerateMarkdownLinkParams): LinkConfig {
 }
 
 /**
- * The name a link caption shows for a file: the folder's name for a Markdown folder note, the base name otherwise.
+ * The name a link caption shows for a file: the title property's value for a Markdown note that has one, else the
+ * folder's name for a Markdown folder note, else the base name.
  *
- * @param params - The file, and optionally the folder-note setup to judge it by.
+ * @param params - The file, the title property, and optionally the folder-note setup to judge it by.
  * @returns The display name.
  */
-function getLinkDisplayName(params: GetFolderNoteFolderParams): string {
+function getLinkDisplayName(params: GetLinkDisplayNameParams): string {
   const { file } = params;
   if (isMarkdownFile(file)) {
+    const title = getTitlePropertyValue(params);
+    if (title !== null) {
+      return title;
+    }
+
     const folder = getFolderNoteFolder(params);
     if (folder) {
       return folder.name;
@@ -3087,6 +3240,28 @@ async function getReferenceDefinitionFileChanges(params: GetReferenceDefinitionF
   return changes;
 }
 
+/**
+ * Reads a note's title property.
+ *
+ * @param params - The note and the property.
+ * @returns The trimmed value when it is a non-empty string, `null` otherwise.
+ */
+function getTitlePropertyValue(params: GetLinkDisplayNameParams): null | string {
+  const { app, file, titleProperty } = params;
+  if (!titleProperty) {
+    return null;
+  }
+
+  // A note created a moment ago may have no cache entry yet: the name stands in then, rather than a wait.
+  const value: unknown = app.metadataCache.getFileCache(file)?.frontmatter?.[titleProperty];
+  if (typeof value !== 'string') {
+    return null;
+  }
+
+  const title = value.trim();
+  return title || null;
+}
+
 function getUndefinedPayload(): undefined {
   // A single-target rewrite has nothing to remember per link: the target is implied.
 }
@@ -3129,11 +3304,12 @@ function normalizeFileUrlLink(reference: Reference, shouldUseAngleBrackets: bool
  * @returns The alias to use.
  */
 function refreshFileNameAlias(params: RefreshFileNameAliasParams): null | string {
-  const { alias, app, canAddAlias, newTargetFile, oldTargetPath } = params;
+  const { alias, app, canAddAlias, newTargetFile, oldTargetPath, titleProperty } = params;
   const oldBaseName = basename(oldTargetPath, extname(oldTargetPath));
   const folderNoteConfig = resolveFolderNoteConfig({ app });
-  const displayName = getLinkDisplayName({ app, config: folderNoteConfig, file: newTargetFile });
-  const isFolderNote = displayName !== newTargetFile.basename;
+  const nameDisplayName = getLinkDisplayName({ app, config: folderNoteConfig, file: newTargetFile, titleProperty: '' });
+  const displayName = getLinkDisplayName({ app, config: folderNoteConfig, file: newTargetFile, titleProperty });
+  const isFolderNote = nameDisplayName !== newTargetFile.basename;
   // A folder rename leaves the note `charlie/!.md` named as it was, so its old display name was the old folder's name.
   const oldFolderNoteDisplayName = isFolderNote && folderNoteConfig.location === FolderNoteLocation.InsideFolder
       && oldBaseName === newTargetFile.basename
@@ -3146,15 +3322,16 @@ function refreshFileNameAlias(params: RefreshFileNameAliasParams): null | string
     }
 
     if (name === basename(oldTargetPath)) {
-      return isFolderNote ? `${displayName}.${newTargetFile.extension}` : newTargetFile.name;
+      // A caption written with its extension is a file name, so it takes the new file's name rather than a title.
+      return isFolderNote ? `${nameDisplayName}.${newTargetFile.extension}` : newTargetFile.name;
     }
 
     return name;
   }
 
   if (alias === undefined) {
-    // An alias-less wikilink to `charlie/!` would display `!`, so it takes the folder's name as its alias.
-    return isFolderNote && canAddAlias ? displayName : null;
+    // An alias-less wikilink to `charlie/!` would display `!`, so it takes the folder's name as its alias, or its title.
+    return displayName !== newTargetFile.basename && canAddAlias ? displayName : null;
   }
 
   // An embed alias may end in a size (`photo|532`, `photo.png|532x400`): refresh the name before it and keep the size.
