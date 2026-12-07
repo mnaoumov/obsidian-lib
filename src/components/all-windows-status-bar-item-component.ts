@@ -12,6 +12,11 @@
  * {@link WINDOW_STATUS_BAR_CSS_CLASS}. The marker is a wire constant shared by every copy of this library: any copy
  * reuses a marked bar, and whichever copy removes the last item from it removes the bar too.
  *
+ * Items from every copy are placed by an explicit order (see `contribution-order.ts`), never by the order plugins
+ * loaded: each item carries its key in {@link STATUS_BAR_ITEM_ORDER_ATTRIBUTE} and
+ * {@link STATUS_BAR_ITEM_CONTRIBUTOR_ATTRIBUTE}, wire constants like the bar's marker, and goes in among the items that
+ * carry one. Items without a key, Obsidian's own and those of `Plugin.addStatusBarItem`, stay where they are.
+ *
  * Mobile has no popouts, and `app.css` hides `.status-bar` under `.is-mobile`, so on mobile the component creates
  * nothing and never calls the render callback.
  *
@@ -26,6 +31,16 @@ import type {
 
 import { Platform } from 'obsidian';
 
+import type {
+  ContributionOrderKey,
+  ContributionOrderOptions
+} from '../contribution-order.ts';
+
+import {
+  getSortedInsertionIndex,
+  readContributionOrderKey,
+  resolveContributionOrderKey
+} from '../contribution-order.ts';
 import { AllWindowsEventComponent } from './all-windows-event-component.ts';
 import { ComponentEx } from './component-ex.ts';
 
@@ -35,6 +50,18 @@ import { ComponentEx } from './component-ex.ts';
  */
 export const WINDOW_STATUS_BAR_CSS_CLASS = 'obsidian-lib-window-status-bar';
 
+/**
+ * The attribute that holds a status-bar item's order. Other copies of the library read it, so its value must never
+ * change.
+ */
+export const STATUS_BAR_ITEM_ORDER_ATTRIBUTE = 'data-obsidian-lib-order';
+
+/**
+ * The attribute that holds the id of the plugin a status-bar item belongs to, which breaks ties between equal orders.
+ * Other copies of the library read it, so its value must never change.
+ */
+export const STATUS_BAR_ITEM_CONTRIBUTOR_ATTRIBUTE = 'data-obsidian-lib-contributor';
+
 const APP_CONTAINER_CSS_CLASS = 'app-container';
 const STATUS_BAR_CSS_CLASS = 'status-bar';
 const STATUS_BAR_ITEM_CSS_CLASS = 'status-bar-item';
@@ -42,7 +69,7 @@ const STATUS_BAR_ITEM_CSS_CLASS = 'status-bar-item';
 /**
  * Parameters for the {@link AllWindowsStatusBarItemComponent} constructor.
  */
-export interface AllWindowsStatusBarItemComponentConstructorParams {
+export interface AllWindowsStatusBarItemComponentConstructorParams extends ContributionOrderOptions {
   /**
    * The Obsidian app instance.
    */
@@ -52,6 +79,12 @@ export interface AllWindowsStatusBarItemComponentConstructorParams {
    * Extra CSS classes for each item.
    */
   readonly cls?: readonly string[];
+
+  /**
+   * The contributor id that breaks ties between items of equal {@link order}. Defaults to {@link pluginId}, then to the
+   * id of the plugin this copy of the library was initialized for.
+   */
+  readonly contributorId?: string;
 
   /**
    * The plugin id. When given, each item gets the `plugin-<id>` class that `Plugin.addStatusBarItem` adds, so
@@ -114,6 +147,11 @@ export class AllWindowsStatusBarItemComponent extends ComponentEx {
   protected readonly itemClasses: readonly string[];
 
   /**
+   * The place of this component's items among the status-bar items of other plugins.
+   */
+  protected readonly orderKey: ContributionOrderKey;
+
+  /**
    * Renders the item of one window.
    */
   protected readonly renderItem: (params: AllWindowsStatusBarItemRenderParams) => void;
@@ -135,6 +173,7 @@ export class AllWindowsStatusBarItemComponent extends ComponentEx {
     this.app = params.app;
     this.renderItem = params.render;
     this.shouldCreateMissingStatusBar = params.shouldCreateMissingStatusBar ?? true;
+    this.orderKey = resolveContributionOrderKey({ ...params, contributorId: params.contributorId ?? params.pluginId });
     this.itemClasses = [
       STATUS_BAR_ITEM_CSS_CLASS,
       ...(params.pluginId === undefined ? [] : [getPluginStatusBarItemCssClass(params.pluginId)]),
@@ -190,7 +229,21 @@ export class AllWindowsStatusBarItemComponent extends ComponentEx {
       return null;
     }
 
-    const el = statusBarEl.createDiv({ cls: [...this.itemClasses] });
+    const el = statusBarEl.createDiv({
+      attr: {
+        [STATUS_BAR_ITEM_CONTRIBUTOR_ATTRIBUTE]: this.orderKey.contributorId,
+        [STATUS_BAR_ITEM_ORDER_ATTRIBUTE]: String(this.orderKey.order)
+      },
+      cls: [...this.itemClasses]
+    });
+    const siblings = [...statusBarEl.children].filter((child) => child !== el);
+    const index = getSortedInsertionIndex(siblings, this.orderKey, readStatusBarItemOrderKey);
+    const nextSibling = siblings[index];
+    if (nextSibling) {
+      nextSibling.before(el);
+    } else {
+      statusBarEl.append(el);
+    }
     this.itemElsByWindow.set(win, el);
     this.renderItem({ el, win });
 
@@ -244,4 +297,10 @@ export function getPluginStatusBarItemCssClass(pluginId: string): string {
 export function registerAllWindowsStatusBarItem(params: RegisterAllWindowsStatusBarItemParams): AllWindowsStatusBarItemComponent {
   const { component, ...constructorParams } = params;
   return component.addChild(new AllWindowsStatusBarItemComponent(constructorParams));
+}
+
+function readStatusBarItemOrderKey(el: Element): ContributionOrderKey | null {
+  const order = el.getAttribute(STATUS_BAR_ITEM_ORDER_ATTRIBUTE);
+  const contributorId = el.getAttribute(STATUS_BAR_ITEM_CONTRIBUTOR_ATTRIBUTE);
+  return order === null || contributorId === null || order.trim() === '' ? null : readContributionOrderKey({ contributorId, order: Number(order) });
 }

@@ -9,6 +9,7 @@ import type {
   Plugin as PluginOriginal
 } from 'obsidian';
 
+import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import {
   describe,
@@ -47,5 +48,25 @@ describe('PluginEditorSuggestRegistrar', () => {
 
     expect(suggests).toEqual([editorSuggest, other]);
     expect(suggests[0]).toBe(editorSuggest);
+  });
+
+  it('should place a prioritized suggest by the order it states', () => {
+    const suggests: EditorSuggestOriginal<unknown>[] = [];
+    const app = { workspace: { editorSuggest: { suggests } } };
+    const plugin = strictProxy<PluginOriginal>({
+      app,
+      registerEditorSuggest: vi.fn((suggest: EditorSuggestOriginal<unknown>) => {
+        suggests.push(suggest);
+      })
+    });
+    const registrar = new PluginEditorSuggestRegistrar(plugin);
+    const late = castTo<EditorSuggestOriginal<unknown>>({});
+    const early = castTo<EditorSuggestOriginal<unknown>>({});
+
+    registrar.registerEditorSuggest(late, { contributorId: 'a', order: 1, shouldPrioritize: true });
+    registrar.registerEditorSuggest(early, { contributorId: 'b', order: 0, shouldPrioritize: true });
+
+    expect(suggests).toEqual([early, late]);
+    expect(suggests[0]).toBe(early);
   });
 });

@@ -26,6 +26,7 @@ import {
   flushChangelogNotices,
   queueChangelogNotice
 } from './changelog-notice-batch.ts';
+import { getObsidianLibState } from './obsidian-lib-state.ts';
 
 interface EntryFixture {
   readonly entry: ChangelogNoticeBatchEntry;
@@ -79,6 +80,31 @@ describe('changelog notice batch', () => {
     expect(text).toContain('Plugin b updated to 3.1.0.');
     expect(text).toContain('Plugin a updated to 2.1.0.');
     expect(text).not.toContain('2.0.0');
+  });
+
+  it.each([
+    ['in one load order', ['b', 'c', 'a']],
+    ['in the other load order', ['a', 'c', 'b']]
+  ])('should list the plugins by name, then id, %s', (_title, loadOrder) => {
+    for (const pluginId of loadOrder) {
+      const { entry } = createEntry(pluginId);
+      queueChangelogNotice(pluginId === 'c' ? { ...entry, pluginName: 'Plugin a' } : entry);
+    }
+    vi.advanceTimersByTime(CHANGELOG_NOTICE_BATCH_DELAY_IN_MILLISECONDS);
+
+    expect(getShownFragment().textContent).toBe(['Plugin a', 'Plugin a', 'Plugin b'].map((name) => `${name} updated to 2.0.0.What's newDon't show again`).join(''));
+  });
+
+  it('should list in order a queue an older copy left unsorted', () => {
+    getObsidianLibState('changelogNoticeBatchV1', {}).value = {
+      entries: [createEntry('b').entry, createEntry('a').entry],
+      timeoutId: null
+    };
+
+    flushChangelogNotices();
+
+    const text = getShownFragment().textContent;
+    expect(text.indexOf('Plugin a')).toBeLessThan(text.indexOf('Plugin b'));
   });
 
   it('should show nothing when the queue is empty or the entry was taken out', () => {

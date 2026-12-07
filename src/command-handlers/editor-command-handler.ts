@@ -335,6 +335,7 @@ export abstract class EditorCommandHandler extends CommandHandler {
    */
   private addMenuItem(menu: Menu, editor: Editor, context: MarkdownFileInfo): void {
     const section = this.editorMenuSection ?? this.pluginName;
+    this.placeMenuSection(menu, section);
     if (this.shouldAddCommandToSubmenu()) {
       menu.setSectionSubmenu(section, {
         icon: this.editorMenuSubmenuIcon ?? '',

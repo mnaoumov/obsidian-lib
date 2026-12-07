@@ -282,6 +282,47 @@ describe('AllWindowsStatusBarItemComponent', () => {
     expect(getStatusBarItemTexts(activeWindow)).toEqual(['native']);
   });
 
+  it.each([
+    ['in one load order', ['beta', 'alpha', 'gamma']],
+    ['in the other load order', ['gamma', 'beta', 'alpha']]
+  ])('should place the items by order, then contributor id, in every window, %s', (_title, loadOrder) => {
+    const popout = createPopoutWindow();
+    const { app } = createMockApp([popout]);
+    const orders: Record<string, number> = { alpha: 0, beta: 0, gamma: -1 };
+    mainStatusBarEl.createDiv({ cls: 'status-bar-item', text: 'native' });
+    for (const pluginId of loadOrder) {
+      new AllWindowsStatusBarItemComponent({
+        app,
+        order: orders[pluginId] ?? 0,
+        pluginId,
+        render: ({ el }): void => {
+          el.setText(pluginId);
+        }
+      }).load();
+    }
+    vi.runAllTimers();
+
+    expect(getStatusBarItemTexts(activeWindow)).toEqual(['native', 'gamma', 'alpha', 'beta']);
+    expect(getStatusBarItemTexts(popout)).toEqual(['gamma', 'alpha', 'beta']);
+  });
+
+  it('should leave items without a valid order where they are', () => {
+    const { app } = createMockApp();
+    mainStatusBarEl.createDiv({ attr: { 'data-obsidian-lib-contributor': 'x', 'data-obsidian-lib-order': ' ' }, cls: 'status-bar-item', text: 'blank' });
+    mainStatusBarEl.createDiv({ attr: { 'data-obsidian-lib-contributor': 'zeta' }, cls: 'status-bar-item', text: 'no-order' });
+    mainStatusBarEl.createDiv({ attr: { 'data-obsidian-lib-contributor': 'zeta', 'data-obsidian-lib-order': '5' }, cls: 'status-bar-item', text: 'late' });
+    mainStatusBarEl.createDiv({ attr: { 'data-obsidian-lib-contributor': 'x', 'data-obsidian-lib-order': 'NaN' }, cls: 'status-bar-item', text: 'nan' });
+    new AllWindowsStatusBarItemComponent({
+      app,
+      contributorId: 'mine',
+      render: ({ el }): void => {
+        el.setText('mine');
+      }
+    }).load();
+
+    expect(getStatusBarItemTexts(activeWindow)).toEqual(['blank', 'no-order', 'mine', 'late', 'nan']);
+  });
+
   it('should do nothing on mobile', () => {
     vi.spyOn(Platform, 'isMobile', 'get').mockReturnValue(true);
     const popout = createPopoutWindow();

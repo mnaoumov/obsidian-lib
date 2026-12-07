@@ -10,6 +10,7 @@ import type {
 } from 'obsidian';
 import type { Mock } from 'vitest';
 
+import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import {
   beforeEach,
@@ -23,6 +24,10 @@ import {
   CommandEditorSuggest,
   prioritizeEditorSuggest
 } from './editor-suggest.ts';
+
+interface NamedSuggest {
+  readonly name: string;
+}
 
 class DefaultSuggest extends CommandEditorSuggest<string> {
   public getSuggestions(): string[] {
@@ -132,6 +137,50 @@ describe('prioritizeEditorSuggest', () => {
     prioritizeEditorSuggest({ app, editorSuggest: second });
     expect(suggests).toEqual([second, first]);
     expect(suggests[0]).toBe(second);
+  });
+
+  it.each([
+    ['in one load order', ['beta', 'alpha', 'gamma']],
+    ['in the other load order', ['gamma', 'beta', 'alpha']]
+  ])('should put prioritized suggests ahead of the rest by order, then contributor id, %s', (_title, loadOrder) => {
+    const orders: Record<string, number> = { alpha: 0, beta: 0, gamma: -1 };
+    const nativeSuggest = castTo<EditorSuggestOriginal<unknown>>({ name: 'native' });
+    const suggestsById = new Map(loadOrder.map((id) => [id, castTo<EditorSuggestOriginal<unknown>>({ name: id })]));
+    const suggests = [nativeSuggest];
+    const app = strictProxy<AppOriginal>({ workspace: { editorSuggest: { suggests } } });
+    for (const id of loadOrder) {
+      const editorSuggest = suggestsById.get(id);
+      if (!editorSuggest) {
+        continue;
+      }
+      suggests.push(editorSuggest);
+      prioritizeEditorSuggest({ app, contributorId: id, editorSuggest, order: orders[id] ?? 0 });
+    }
+
+    expect(suggests.map((suggest) => castTo<NamedSuggest>(suggest).name)).toEqual(['gamma', 'alpha', 'beta', 'native']);
+  });
+
+  it('should go ahead of a suggest an older copy prioritized, as before', () => {
+    const older = castTo<EditorSuggestOriginal<unknown>>({ name: 'older' });
+    const mine = castTo<EditorSuggestOriginal<unknown>>({ name: 'mine' });
+    const suggests = [older, mine];
+    const app = strictProxy<AppOriginal>({ workspace: { editorSuggest: { suggests } } });
+
+    prioritizeEditorSuggest({ app, contributorId: 'mine', editorSuggest: mine });
+
+    expect(suggests).toEqual([mine, older]);
+  });
+
+  it('should keep its place when every registered suggest is prioritized', () => {
+    const first = castTo<EditorSuggestOriginal<unknown>>({ name: 'first' });
+    const second = castTo<EditorSuggestOriginal<unknown>>({ name: 'second' });
+    const suggests = [first, second];
+    const app = strictProxy<AppOriginal>({ workspace: { editorSuggest: { suggests } } });
+
+    prioritizeEditorSuggest({ app, contributorId: 'b', editorSuggest: second });
+    prioritizeEditorSuggest({ app, contributorId: 'a', editorSuggest: first });
+
+    expect(suggests).toEqual([first, second]);
   });
 
   it('should throw for a suggest that is not registered', () => {
