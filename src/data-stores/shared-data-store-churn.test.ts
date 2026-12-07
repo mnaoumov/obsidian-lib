@@ -1,6 +1,9 @@
 import type { DataAdapter } from 'obsidian';
 
-import { noopAsync } from '@mnaoumov/typescript-lib/function';
+import {
+  noop,
+  noopAsync
+} from '@mnaoumov/typescript-lib/function';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import { IDBFactory } from 'fake-indexeddb';
 import {
@@ -213,5 +216,112 @@ describe('SharedDataStore file churn', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN
     await expect(source.copyHistoryTo(target)).rejects.toThrow('Conflicting immutable');
     files.set(destination, '```json\nnot json\n```\n');
     await expect(source.copyHistoryTo(target)).rejects.toThrow('Conflicting immutable');
+  });
+});
+
+describe('DataStoreTransport history copy from a root a sync tool is deleting', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECONDS }, () => {
+  interface FailingAdapterParams {
+    readonly files: Map<string, string>;
+    // Runs before a folder's listing fails.
+    readonly listFailures?: ReadonlyMap<string, () => void>;
+    // Runs before a file's second read fails: the first is the snapshot or segment check, the second is the copy.
+    readonly readFailures?: ReadonlyMap<string, () => void>;
+    // Folders reported missing even though the counting adapter still records them.
+    readonly vanishedFolders?: ReadonlySet<string>;
+  }
+
+  function createFailingAdapter(params: FailingAdapterParams): DataAdapter {
+    const base = createCountingAdapter(params.files, { create: 0, delete: 0, modify: 0 });
+    const reads = new Map<string, number>();
+    return strictProxy<DataAdapter>({
+      exists: async (path) => !params.vanishedFolders?.has(path) && await base.exists(path),
+      list: async (path) => {
+        const failure = params.listFailures?.get(path);
+        if (failure) {
+          failure();
+          throw new Error(`Folder not found: ${path}`);
+        }
+        return await base.list(path);
+      },
+      mkdir: async (path) => {
+        await base.mkdir(path);
+      },
+      read: async (path) => {
+        const count = (reads.get(path) ?? 0) + 1;
+        reads.set(path, count);
+        const failure = params.readFailures?.get(path);
+        if (count === 2 && failure) {
+          failure();
+          throw new Error(`File not found: ${path}`);
+        }
+        return await base.read(path);
+      },
+      remove: async (path) => {
+        await base.remove(path);
+      },
+      write: async (path, value) => {
+        await base.write(path, value);
+      }
+    });
+  }
+
+  function createTransports(adapter: DataAdapter): [DataStoreTransport, DataStoreTransport] {
+    return [
+      new DataStoreTransport({ adapter, pluginId: 'test', storeId: 'test' }),
+      new DataStoreTransport({ adapter, folder: 'Moved', pluginId: 'test', storeId: 'test' })
+    ];
+  }
+
+  function listUnder(files: Map<string, string>, root: string): string[] {
+    return [...files.keys()].filter((path) => path.startsWith(`${root}/`));
+  }
+
+  it('skips a journal segment removed between listing and reading, and copies the rest', async () => {
+    const files = new Map<string, string>();
+    const readFailures = new Map<string, () => void>();
+    const [source, target] = createTransports(createFailingAdapter({ files, readFailures }));
+    const vanished = `${source.root}/devices/a/log-1.md`;
+    await source.writeAppendOnly(vanished, [1]);
+    await source.writeAppendOnly(`${source.root}/devices/a/log-2.md`, [2]);
+    readFailures.set(vanished, () => files.delete(vanished));
+    await source.copyHistoryTo(target);
+    expect(listUnder(files, target.root)).toEqual([`${target.root}/devices/a/log-2.md`]);
+  });
+
+  it('never copies a snapshot manifest whose chunk vanished', async () => {
+    const files = new Map<string, string>();
+    const readFailures = new Map<string, () => void>();
+    const [source, target] = createTransports(createFailingAdapter({ files, readFailures }));
+    const base = `${source.root}/devices/a/snapshot-1-manifest`;
+    await source.writeSnapshot({ base, payload: { value: 1 } });
+    readFailures.set(`${base}-0.md`, () => files.delete(`${base}-0.md`));
+    await source.copyHistoryTo(target);
+    expect(listUnder(files, target.root)).toEqual([]);
+  });
+
+  it('skips a device folder removed between listing its parent and itself', async () => {
+    const files = new Map<string, string>();
+    const listFailures = new Map<string, () => void>();
+    const vanishedFolders = new Set<string>();
+    const [source, target] = createTransports(createFailingAdapter({ files, listFailures, vanishedFolders }));
+    const folder = `${source.root}/devices/b`;
+    await source.writeAppendOnly(`${source.root}/devices/a/log-1.md`, [1]);
+    await source.writeAppendOnly(`${folder}/log-1.md`, [2]);
+    listFailures.set(folder, () => {
+      files.delete(`${folder}/log-1.md`);
+      vanishedFolders.add(folder);
+    });
+    await source.copyHistoryTo(target);
+    expect(listUnder(files, target.root)).toEqual([`${target.root}/devices/a/log-1.md`]);
+  });
+
+  it('still throws a read or list failure of a file or folder that is there', async () => {
+    const files = new Map<string, string>();
+    const path = 'Plugin data/test/test/devices/a/log-1.md';
+    const listing = createTransports(createFailingAdapter({ files, listFailures: new Map([['Plugin data/test/test/devices/a', noop]]) }));
+    await listing[0].writeAppendOnly(path, [1]);
+    await expect(listing[0].copyHistoryTo(listing[1])).rejects.toThrow('Folder not found');
+    const reading = createTransports(createFailingAdapter({ files, readFailures: new Map([[path, noop]]) }));
+    await expect(reading[0].copyHistoryTo(reading[1])).rejects.toThrow('File not found');
   });
 });
