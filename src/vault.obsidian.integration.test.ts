@@ -39,10 +39,13 @@ describe('deleteEmptyFolder', () => {
 
         const originalTrashFile = app.fileManager.trashFile.bind(app.fileManager);
         let trashFileCallCount = 0;
-        app.fileManager.trashFile = async (file): Promise<void> => {
-          trashFileCallCount++;
-          await originalTrashFile(file);
-        };
+        // Obsidian-typings declares several trashFile overloads, which no single arrow function can be assigned to.
+        Object.assign(app.fileManager, {
+          trashFile: async (file: Parameters<typeof originalTrashFile>[0]): ReturnType<typeof originalTrashFile> => {
+            trashFileCallCount++;
+            await originalTrashFile(file);
+          }
+        });
 
         await app.vault.createFolder(rootPath);
         await app.vault.createFolder(emptyFolderPath);

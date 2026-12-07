@@ -224,6 +224,7 @@ export class IncrementalFileIndexComponent<T> extends ComponentEx {
    */
   public override async onloadAsync(): Promise<void> {
     const saved = await this.options.load();
+    // eslint-disable-next-line obsidian-dev-toolkit/no-vault-walk-before-metadata-cache-ready -- The consumer decides when this component loads; the walk reuses saved records by stat and reads files, and metadata changes arrive through events.
     for (const file of this.options.app.vault.getFiles()) {
       if (this.isUnloaded()) {
         return;

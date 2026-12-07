@@ -183,6 +183,7 @@ export class AllWindowsEventComponent extends ComponentEx {
 
     this.addChild(
       new CallbackLayoutReadyComponent(this.app, () => {
+        // eslint-disable-next-line obsidian-dev-toolkit/prefer-for-each-window -- This is forEachWindow's own implementation.
         this.registerEvent(this.app.workspace.on('window-open', (workspaceWindow) => {
           attach(workspaceWindow.win);
         }));
