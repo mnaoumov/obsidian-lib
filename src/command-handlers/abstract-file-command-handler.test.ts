@@ -15,6 +15,7 @@ import {
   noop,
   noopAsync
 } from '@mnaoumov/typescript-lib/function';
+import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import {
   describe,
@@ -37,6 +38,10 @@ import type { CommandHandlerRegistrationContext } from './command-handler.ts';
 import type { CommandSwitches } from './command-switches.ts';
 
 import { AbstractFileCommandHandler } from './abstract-file-command-handler.ts';
+
+interface MenuWithSections {
+  readonly sections: string[];
+}
 
 interface MockContext {
   readonly context: CommandHandlerRegistrationContext;
@@ -288,6 +293,35 @@ describe('AbstractFileCommandHandler', () => {
       filesMenuHandlers[0]?.(menu, [], 'file-explorer-context-menu');
 
       expect(addItem).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('menu section order', () => {
+    class OrderedHandler extends TestAbstractFileHandler {
+      public constructor(section: string, private readonly sectionOrder: number) {
+        super(createParams({ fileMenuSection: section, filesMenuSection: section }));
+        this.shouldAddToMenuFunction.mockReturnValue(true);
+      }
+
+      protected override getMenuSectionOrder(): number {
+        return this.sectionOrder;
+      }
+    }
+
+    it.each([
+      ['in one load order', [['Beta', 0], ['Gamma', -1]] as const],
+      ['in the other load order', [['Gamma', -1], ['Beta', 0]] as const]
+    ])('should place the handler sections by their order, %s', async (_title, handlerSpecs) => {
+      const menu = castTo<MenuOriginal>({ addItem: vi.fn(), sections: ['action', '', 'danger'] });
+      for (const [section, order] of handlerSpecs) {
+        const handler = new OrderedHandler(section, order);
+        const { context, fileMenuHandlers, filesMenuHandlers } = createMockContext();
+        await handler.onRegistered(context);
+        fileMenuHandlers[0]?.(menu, createMockFile(), 'file-explorer-context-menu');
+        filesMenuHandlers[0]?.(menu, [createMockFile()], 'file-explorer-context-menu');
+      }
+
+      expect(castTo<MenuWithSections>(menu).sections).toEqual(['action', '', 'danger', 'Gamma', 'Beta']);
     });
   });
 

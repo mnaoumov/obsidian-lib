@@ -15,7 +15,9 @@
  * Every plugin bundles its own copy of this library, and several of them may want this menu. Two copies patching the
  * same prototype and listening on the same element would open it twice, so there is ONE installation per {@link App},
  * kept in the shared-state bag under a versioned key and owned by one subscriber. When the owner unloads while others
- * remain, the next subscriber installs it again from its own copy. What crosses that boundary is a wire format between
+ * remain, the next subscriber installs it again from its own copy. Handlers run in the order their subscriptions
+ * state (see `contribution-order.ts`), never in the order plugins loaded: a subscription is inserted at its sorted
+ * place, so even an older copy that owns the installation and knows nothing of the order dispatches in it. What crosses that boundary is a wire format between
  * copies of different versions: plain objects and plain functions only, read structurally, and a change to what a field
  * means moves to a new key rather than reinterpreting the old one.
  */
@@ -37,6 +39,16 @@ import {
   TFolder
 } from 'obsidian';
 
+import type {
+  ContributionOrderKey,
+  ContributionOrderOptions
+} from '../contribution-order.ts';
+
+import {
+  getSortedInsertionIndex,
+  readContributionOrderKey,
+  resolveContributionOrderKey
+} from '../contribution-order.ts';
 import { getObsidianLibState } from '../obsidian-lib-state.ts';
 import { ComponentEx } from './component-ex.ts';
 import { patchMethod } from './monkey-around-component.ts';
@@ -87,7 +99,7 @@ export enum FileExplorerRootMenuSpot {
 /**
  * Parameters for {@link FileExplorerRootMenuComponent}.
  */
-export interface FileExplorerRootMenuComponentConstructorParams {
+export interface FileExplorerRootMenuComponentConstructorParams extends ContributionOrderOptions {
   /**
    * The Obsidian app instance.
    */
@@ -158,6 +170,8 @@ interface FileExplorerRootMenuSharedState {
 interface FileExplorerRootMenuSubscription {
   readonly handler: (params: FileExplorerRootMenuHandlerParams) => void;
   readonly install: () => () => void;
+  // Added after `fileExplorerRootMenuV1` first shipped, so a subscription from an older copy lacks it.
+  readonly orderKey?: ContributionOrderKey;
   readonly shouldPresentRootAsFolder: boolean;
 }
 
@@ -189,6 +203,11 @@ export class FileExplorerRootMenuComponent extends ComponentEx {
   protected readonly handler: FileExplorerRootMenuHandler;
 
   /**
+   * The place of this component's handler among the handlers of other plugins.
+   */
+  protected readonly orderKey: ContributionOrderKey;
+
+  /**
    * Whether the root is presented as an ordinary folder while its menu is built.
    */
   protected readonly shouldPresentRootAsFolder: boolean;
@@ -202,6 +221,7 @@ export class FileExplorerRootMenuComponent extends ComponentEx {
     super();
     this.app = params.app;
     this.handler = params.handler;
+    this.orderKey = resolveContributionOrderKey(params);
     this.shouldPresentRootAsFolder = params.shouldPresentRootAsFolder ?? false;
   }
 
@@ -215,9 +235,11 @@ export class FileExplorerRootMenuComponent extends ComponentEx {
     const subscription: FileExplorerRootMenuSubscription = {
       handler: this.handler,
       install: () => installRootMenu(this.app, state),
+      orderKey: this.orderKey,
       shouldPresentRootAsFolder: this.shouldPresentRootAsFolder
     };
-    state.subscriptions.push(subscription);
+    const index = getSortedInsertionIndex(state.subscriptions, this.orderKey, (entry) => readContributionOrderKey(entry.orderKey));
+    state.subscriptions.splice(index, 0, subscription);
     state.installation ??= { owner: subscription, uninstall: subscription.install() };
 
     this.register(() => {

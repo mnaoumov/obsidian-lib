@@ -6,7 +6,8 @@
 
 import type {
   Command,
-  IconName
+  IconName,
+  Menu
 } from 'obsidian';
 
 import { noopAsync } from '@mnaoumov/typescript-lib/function';
@@ -15,6 +16,12 @@ import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 import type { ActiveFileProvider } from '../active-file-provider.ts';
 import type { MenuEventRegistrar } from '../menu-event-registrar.ts';
 import type { CommandSwitches } from './command-switches.ts';
+
+import {
+  DEFAULT_CONTRIBUTION_ORDER,
+  resolveContributionOrderKey
+} from '../contribution-order.ts';
+import { placeMenuSection } from '../menu-section-order.ts';
 
 /**
  * Parameters for creating a command handler.
@@ -182,6 +189,17 @@ export abstract class CommandHandler {
   }
 
   /**
+   * The place of this command's own menu section among the sections other plugins add to the same menu: lower comes
+   * first, and ties go by plugin id, never by the order the plugins loaded. A section Obsidian declares, such as
+   * `action`, keeps Obsidian's place.
+   *
+   * @returns The order. {@link DEFAULT_CONTRIBUTION_ORDER} by default.
+   */
+  protected getMenuSectionOrder(): number {
+    return DEFAULT_CONTRIBUTION_ORDER;
+  }
+
+  /**
    * Whether the user's command switches let this command into the context menus. Always `true` while no
    * switches are attached.
    *
@@ -189,6 +207,16 @@ export abstract class CommandHandler {
    */
   protected isShownInMenus(): boolean {
     return this._commandSwitchesProvider?.()?.isCommandShownInMenus(this.id) ?? true;
+  }
+
+  /**
+   * Places the command's own menu section among the sections of other plugins, by {@link getMenuSectionOrder}.
+   *
+   * @param menu - The menu the item goes into.
+   * @param section - The item's section.
+   */
+  protected placeMenuSection(menu: Menu, section: string): void {
+    placeMenuSection(menu, section, resolveContributionOrderKey({ order: this.getMenuSectionOrder() }));
   }
 }
 

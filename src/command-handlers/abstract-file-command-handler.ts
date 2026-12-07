@@ -461,6 +461,7 @@ export abstract class AbstractFileCommandHandler extends GlobalCommandHandler {
     }
 
     const section = this.fileMenuSection ?? this.pluginName;
+    this.placeMenuSection(menu, section);
     if (this.shouldAddCommandToSubmenu()) {
       menu.setSectionSubmenu(section, {
         icon: this.fileMenuSubmenuIcon ?? '',
@@ -495,6 +496,7 @@ export abstract class AbstractFileCommandHandler extends GlobalCommandHandler {
     }
 
     const section = this.filesMenuSection ?? this.fileMenuSection ?? this.pluginName;
+    this.placeMenuSection(menu, section);
     if (this.shouldAddCommandToSubmenu()) {
       menu.setSectionSubmenu(section, {
         icon: this.filesMenuSubmenuIcon ?? this.fileMenuSubmenuIcon ?? '',

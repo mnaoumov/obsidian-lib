@@ -9,6 +9,8 @@ import {
   Plugin
 } from 'obsidian';
 
+import type { ContributionOrderOptions } from './contribution-order.ts';
+
 import { prioritizeEditorSuggest } from './editor-suggest.ts';
 
 /**
@@ -27,10 +29,10 @@ export interface EditorSuggestRegistrar {
 /**
  * Options for {@link EditorSuggestRegistrar.registerEditorSuggest}.
  */
-export interface RegisterEditorSuggestOptions {
+export interface RegisterEditorSuggestOptions extends ContributionOrderOptions {
   /**
-   * Whether the suggest is asked before the others already registered, Obsidian's own included. Defaults to `false`:
-   * registration order decides.
+   * Whether the suggest is asked before every suggest that is not prioritized, Obsidian's own included. Defaults to
+   * `false`: registration order decides. Among prioritized suggests, `order` and then `contributorId` decide.
    */
   readonly shouldPrioritize?: boolean;
 }
@@ -56,7 +58,7 @@ export class PluginEditorSuggestRegistrar implements EditorSuggestRegistrar {
   public registerEditorSuggest(editorSuggest: EditorSuggest<unknown>, options?: RegisterEditorSuggestOptions): void {
     this.plugin.registerEditorSuggest(editorSuggest);
     if (options?.shouldPrioritize) {
-      prioritizeEditorSuggest({ app: this.plugin.app, editorSuggest });
+      prioritizeEditorSuggest({ ...options, app: this.plugin.app, editorSuggest });
     }
   }
 }

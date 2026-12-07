@@ -38,14 +38,21 @@ import type {
   FileExplorerRootMenuHandlerParams
 } from './file-explorer-root-menu-component.ts';
 
+import { getObsidianLibState } from '../obsidian-lib-state.ts';
 import {
   FileExplorerRootMenuComponent,
   FileExplorerRootMenuSpot
 } from './file-explorer-root-menu-component.ts';
 
 interface LoadParams {
+  readonly contributorId?: string;
   readonly handler: FileExplorerRootMenuHandler;
+  readonly order?: number;
   readonly shouldPresentRootAsFolder?: boolean;
+}
+
+interface SharedStateProbe {
+  readonly subscriptions: unknown[];
 }
 
 interface VaultMenuRecord {
@@ -333,6 +340,44 @@ describe('FileExplorerRootMenuComponent', () => {
 
     third.unload();
     expect(FakeFileExplorerView.prototype.onFileContextMenu).toBe(originalOnFileContextMenu);
+  });
+
+  it.each([
+    ['in one load order', ['beta', 'alpha', 'gamma']],
+    ['in the other load order', ['gamma', 'alpha', 'beta']]
+  ])('should run the handlers by order, then contributor id, %s', (_title, loadOrder) => {
+    const orders: Record<string, number> = { alpha: 0, beta: 0, gamma: -1 };
+    for (const contributorId of loadOrder) {
+      load({
+        contributorId,
+        handler: (params) => {
+          addTitledItem(params.menu, contributorId);
+        },
+        order: orders[contributorId] ?? 0
+      });
+    }
+
+    view.onFileContextMenu(new MouseEvent('contextmenu'), app.vault.getRoot());
+
+    expect(getTitles(view.shownMenus[0])).toEqual(['New note', 'gamma', 'alpha', 'beta']);
+  });
+
+  it('should leave a subscription an older copy made where it is', () => {
+    const calls: string[] = [];
+    function record(name: string): FileExplorerRootMenuHandler {
+      return () => {
+        calls.push(name);
+      };
+    }
+    load({ contributorId: 'beta', handler: record('beta') });
+    const state = castTo<SharedStateProbe>(getObsidianLibState('fileExplorerRootMenuV1', {}).value);
+    state.subscriptions.push({ handler: record('old'), install: () => noop, shouldPresentRootAsFolder: false });
+    load({ contributorId: 'alpha', handler: record('alpha') });
+    load({ contributorId: 'gamma', handler: record('gamma') });
+
+    view.onFileContextMenu(new MouseEvent('contextmenu'), app.vault.getRoot());
+
+    expect(calls).toEqual(['alpha', 'beta', 'gamma', 'old']);
   });
 
   it('should present the root as a folder while any subscriber asks, without its unsafe items', () => {

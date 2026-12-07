@@ -7,6 +7,9 @@
  * `changelogNoticeBatchV1`. Each copy queues its entry and restarts one shared debounce timer; whichever copy's
  * timer fires renders the notice for everyone. The queue is a cross-copy wire format: plain objects and plain
  * functions only, fields only ever added, and a change of meaning moves to a new key.
+ *
+ * The notice lists the plugins by name, then id, never in the order they loaded. The queue is kept in that order too,
+ * so an older copy whose timer fires lists them the same way.
  */
 
 import type { ValueWrapper } from '@mnaoumov/typescript-lib/value-wrapper';
@@ -84,7 +87,8 @@ export function flushChangelogNotices(): Notice | null {
     window.clearTimeout(timeoutId);
   }
   stateWrapper.value = { entries: [], timeoutId: null };
-  if (entries.length === 0) {
+  const sortedEntries = sortEntries(entries);
+  if (sortedEntries.length === 0) {
     return null;
   }
 
@@ -94,7 +98,7 @@ export function flushChangelogNotices(): Notice | null {
   }
   const fragment = createFragment((fragmentEl) => {
     const entriesEl = fragmentEl.createDiv();
-    for (const entry of entries) {
+    for (const entry of sortedEntries) {
       const entryEl = entriesEl.createDiv();
       entryEl.append(createFragmentWithCodeBlocks(t(($) => $.obsidianLib.changelogNotice.updated, {
         pluginName: asCodeBlock(entry.pluginName),
@@ -147,7 +151,7 @@ export function queueChangelogNotice(entry: ChangelogNoticeBatchEntry): () => vo
     window.clearTimeout(timeoutId);
   }
   stateWrapper.value = {
-    entries: [...entries.filter((queuedEntry) => queuedEntry.pluginId !== entry.pluginId), entry],
+    entries: sortEntries([...entries.filter((queuedEntry) => queuedEntry.pluginId !== entry.pluginId), entry]),
     timeoutId: window.setTimeout(() => {
       flushChangelogNotices();
     }, CHANGELOG_NOTICE_BATCH_DELAY_IN_MILLISECONDS)
@@ -162,6 +166,22 @@ export function queueChangelogNotice(entry: ChangelogNoticeBatchEntry): () => vo
   };
 }
 
+function compareEntries(a: ChangelogNoticeBatchEntry, b: ChangelogNoticeBatchEntry): number {
+  return compareStrings(a.pluginName, b.pluginName) || compareStrings(a.pluginId, b.pluginId);
+}
+
+function compareStrings(a: string, b: string): number {
+  if (a === b) {
+    return 0;
+  }
+
+  return a < b ? -1 : 1;
+}
+
 function getBatchStateWrapper(): ValueWrapper<ChangelogNoticeBatchState> {
   return getObsidianLibState<ChangelogNoticeBatchState>(CHANGELOG_NOTICE_BATCH_STATE_KEY, { entries: [], timeoutId: null });
+}
+
+function sortEntries(entries: readonly ChangelogNoticeBatchEntry[]): ChangelogNoticeBatchEntry[] {
+  return [...entries].sort(compareEntries);
 }
