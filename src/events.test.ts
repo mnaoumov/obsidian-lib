@@ -1,16 +1,29 @@
 /**
  * @file
  *
- * Tests for {@link subscribeEvent}, {@link subscribeDisposableEvent}, {@link waitForEvent}, and {@link EventRefDisposable}.
+ * Tests for {@link subscribeEvent}, {@link subscribeOnceEvent}, {@link subscribeDisposableEvent}, {@link toAsyncEventSource},
+ * {@link waitForEvent}, and {@link EventRefDisposable}.
  */
 
+import type { AsyncEventRef } from '@mnaoumov/typescript-lib/async-events';
 import type {
   EventRef as EventReferenceOriginal,
   Events as EventsOriginal
 } from 'obsidian';
 
+import {
+  AsyncEventRefDisposable,
+  AsyncEvents
+} from '@mnaoumov/typescript-lib/async-events';
 import { dispose } from '@mnaoumov/typescript-lib/disposable';
+import {
+  registerAsyncErrorEventHandler,
+  startAsyncErrorIgnoreContext
+} from '@mnaoumov/typescript-lib/error';
+import { noopAsync } from '@mnaoumov/typescript-lib/function';
+import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
+import { Events } from 'obsidian';
 import {
   describe,
   expect,
@@ -22,6 +35,8 @@ import {
   EventRefDisposable as EventReferenceDisposable,
   subscribeDisposableEvent,
   subscribeEvent,
+  subscribeOnceEvent,
+  toAsyncEventSource,
   waitForEvent
 } from './events.ts';
 
@@ -233,5 +248,205 @@ describe('EventRefDisposable', () => {
     dispose(disposable);
 
     expect(offref).toHaveBeenCalledWith(eventRef);
+  });
+});
+
+describe('subscribeOnceEvent', () => {
+  it('should call the callback on the first event only, with its this argument, and unregister itself first', () => {
+    const events = new Events();
+    const context = { label: 'context' };
+    const calls: unknown[][] = [];
+    const callback = vi.fn(function callbackWithThis(this: unknown, ...$arguments: unknown[]) {
+      calls.push([this, ...$arguments]);
+    });
+
+    subscribeOnceEvent({
+      callback,
+      events: castTo<TestEventSource>(events),
+      name: 'my-event',
+      thisArgument: context
+    });
+    events.trigger('my-event', 1);
+    events.trigger('my-event', 2);
+
+    expect(calls).toEqual([[context, 1]]);
+  });
+
+  it('should not call the callback when unregistered through the returned ref before the event', () => {
+    const events = new Events();
+    const callback = vi.fn();
+
+    const eventRef = subscribeOnceEvent({ callback, events: castTo<TestEventSource>(events), name: 'my-event' });
+    events.offref(eventRef);
+    events.trigger('my-event', 1);
+
+    expect(callback).not.toHaveBeenCalled();
+  });
+});
+
+describe('EventsAsyncEventSource', () => {
+  it('should forward every event to an on listener with its this argument, and expose itself on the ref', () => {
+    const events = new Events();
+    const asyncEventSource = toAsyncEventSource(castTo<TestEventSource>(events));
+    const context = { label: 'context' };
+    const calls: unknown[][] = [];
+
+    const asyncEventRef = asyncEventSource.on('my-event', function callbackWithThis(this: unknown, value: number) {
+      calls.push([this, value]);
+    }, context);
+    events.trigger('my-event', 1);
+    events.trigger('my-event', 2);
+
+    expect(calls).toEqual([[context, 1], [context, 2]]);
+    expect(asyncEventRef.asyncEventSource).toBe(asyncEventSource);
+    expect(asyncEventSource.events).toBe(events);
+  });
+
+  it('should call a once listener on the first event only', () => {
+    const events = new Events();
+    const asyncEventSource = toAsyncEventSource(castTo<TestEventSource>(events));
+    const callback = vi.fn();
+
+    asyncEventSource.once('my-event', callback);
+    events.trigger('my-event', 1);
+    events.trigger('my-event', 2);
+
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(callback).toHaveBeenCalledWith(1);
+  });
+
+  it('should ignore offref of a once ref after it fired, and of a ref it did not create', () => {
+    const events = new Events();
+    const offref = vi.spyOn(events, 'offref');
+    const asyncEventSource = toAsyncEventSource(castTo<TestEventSource>(events));
+
+    const asyncEventRef = asyncEventSource.once('my-event', vi.fn());
+    events.trigger('my-event', 1);
+    offref.mockClear();
+    asyncEventSource.offref(asyncEventRef);
+    asyncEventSource.offref(castTo<AsyncEventRef>({}));
+
+    expect(offref).not.toHaveBeenCalled();
+  });
+
+  it('should unregister through offref, off and an AsyncEventRefDisposable', async () => {
+    const events = new Events();
+    const asyncEventSource = toAsyncEventSource(castTo<TestEventSource>(events));
+    const byRef = vi.fn();
+    const byOff = vi.fn();
+    const other = vi.fn();
+    const byDisposable = vi.fn();
+
+    const asyncEventRef = asyncEventSource.on('my-event', byRef);
+    asyncEventSource.on('my-event', byOff);
+    asyncEventSource.once('my-event', byOff);
+    asyncEventSource.on('my-event', other);
+    const disposable = new AsyncEventRefDisposable(asyncEventSource.on('my-event', byDisposable));
+
+    asyncEventSource.offref(asyncEventRef);
+    asyncEventSource.off('my-event', byOff);
+    await disposable.asyncDispose();
+    events.trigger('my-event', 1);
+
+    expect(byRef).not.toHaveBeenCalled();
+    expect(byOff).not.toHaveBeenCalled();
+    expect(byDisposable).not.toHaveBeenCalled();
+    expect(other).toHaveBeenCalledWith(1);
+  });
+
+  it('should report a rejecting async listener and a throwing one as async errors, and keep calling the others', async () => {
+    using _ = startAsyncErrorIgnoreContext();
+    const events = new Events();
+    const asyncEventSource = toAsyncEventSource(castTo<TestEventSource>(events));
+    const asyncErrors: unknown[] = [];
+    const registration = registerAsyncErrorEventHandler((asyncError) => {
+      asyncErrors.push(asyncError);
+    });
+    const rejection = new Error('rejected');
+    const thrown = new Error('thrown');
+    const next = vi.fn();
+
+    try {
+      asyncEventSource.on('my-event', async () => {
+        await noopAsync();
+        throw rejection;
+      });
+      asyncEventSource.on('my-event', () => {
+        throw thrown;
+      });
+      asyncEventSource.on('my-event', next);
+      events.trigger('my-event', 1);
+      await vi.waitFor(() => {
+        expect(asyncErrors).toHaveLength(2);
+      });
+    } finally {
+      registration.dispose();
+    }
+
+    expect(next).toHaveBeenCalledWith(1);
+    // `invokeAsyncSafely` wraps each error with the call site's stack trace, keeping the original as its cause.
+    expect(asyncErrors.map((asyncError) => castTo<Error>(asyncError).cause)).toEqual(expect.arrayContaining([rejection, thrown]));
+  });
+});
+
+describe('waitForEvent on an AsyncEventSource', () => {
+  interface AsyncTestEventMap {
+    readonly pair: [number, string];
+  }
+
+  it('should resolve with the event arguments on the first event, then unregister', async () => {
+    const asyncEvents = new AsyncEvents<AsyncTestEventMap>();
+    const offref = vi.spyOn(asyncEvents, 'offref');
+
+    const promise = waitForEvent({ asyncEventSource: asyncEvents, name: 'pair' });
+    asyncEvents.trigger('pair', 1, 'first');
+    asyncEvents.trigger('pair', 2, 'second');
+
+    const result: [number, string] = await promise;
+    expect(result).toEqual([1, 'first']);
+    expect(offref).toHaveBeenCalled();
+  });
+
+  it('should reject without registering when the signal is already aborted', async () => {
+    const asyncEvents = new AsyncEvents<AsyncTestEventMap>();
+    const once = vi.spyOn(asyncEvents, 'once');
+    const abortController = new AbortController();
+    const reason = new Error('stopped');
+    abortController.abort(reason);
+
+    await expect(waitForEvent({ abortSignal: abortController.signal, asyncEventSource: asyncEvents, name: 'pair' })).rejects.toBe(reason);
+    expect(once).not.toHaveBeenCalled();
+  });
+
+  it('should reject with the reason and offref the once ref when aborted during the wait', async () => {
+    const asyncEvents = new AsyncEvents<AsyncTestEventMap>();
+    const once = vi.spyOn(asyncEvents, 'once');
+    const offref = vi.spyOn(asyncEvents, 'offref');
+    const abortController = new AbortController();
+    const reason = new Error('stopped');
+
+    const promise = waitForEvent({ abortSignal: abortController.signal, asyncEventSource: asyncEvents, name: 'pair' });
+    abortController.abort(reason);
+
+    await expect(promise).rejects.toBe(reason);
+    expect(offref).toHaveBeenCalledWith(once.mock.results[0]?.value);
+  });
+
+  it('should reject with a TimeoutError on an AbortSignal.timeout', async () => {
+    const asyncEvents = new AsyncEvents<AsyncTestEventMap>();
+
+    await expect(waitForEvent({ abortSignal: AbortSignal.timeout(1), asyncEventSource: asyncEvents, name: 'pair' })).rejects.toMatchObject({
+      name: 'TimeoutError'
+    });
+  });
+
+  it('should wait on an Obsidian source adapted by toAsyncEventSource', async () => {
+    const events = new Events();
+    const asyncEventSource = toAsyncEventSource(castTo<TestEventSource>(events));
+
+    const promise = waitForEvent({ asyncEventSource, name: 'my-event' });
+    events.trigger('my-event', 5);
+
+    await expect(promise).resolves.toEqual([5]);
   });
 });
