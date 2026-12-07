@@ -140,40 +140,25 @@ export class DataStoreTransport {
     }
     const allFiles = await this.list();
     const files = allFiles.filter((path) => path.startsWith(`${this.root}/devices/`));
-    const complete = new Set<string>();
+    // Each group is copied in order and stops at the first file that vanished, so a snapshot manifest, which comes
+    // last, is never copied without its chunks. A sync tool deleting a retired root file by file does exactly that.
+    const groups: string[][] = [];
     for (const path of files) {
       if (JOURNAL_SEGMENT_REG_EXP.test(path) && await this.read(path) !== undefined) {
-        complete.add(path);
+        groups.push([path]);
       }
       if (!/\/snapshot-[\w-]+-manifest\.(?:md|json)$/.test(path) || await this.readSnapshot(path) === undefined) {
         continue;
       }
       const extension = path.endsWith('.json') ? '.json' : '.md';
       const base = path.slice(0, -extension.length);
-      for (const chunk of files) {
-        if (chunk.startsWith(`${base}-`) && chunk.endsWith(extension)) {
-          complete.add(chunk);
-        }
-      }
-      complete.add(path);
+      groups.push([...files.filter((chunk) => chunk.startsWith(`${base}-`) && chunk.endsWith(extension)), path]);
     }
-    for (const path of complete) {
-      this.checkPath(path);
-      const text = await this.adapter.read(path);
-      this.checkSize(text);
-      target.checkSize(text);
-      const destination = target.root + path.slice(this.root.length);
-      target.checkPath(destination);
-      if (await target.adapter.exists(destination)) {
-        if (await target.adapter.read(destination) !== text && !await this.copyOverDifferentHistory(target, path, destination, text)) {
-          continue;
+    for (const group of groups) {
+      for (const path of group) {
+        if (!await this.copyHistoryFile(target, path)) {
+          break;
         }
-      } else {
-        await target.ensureParent(destination);
-        await target.adapter.write(destination, text);
-      }
-      if (await target.adapter.read(destination) !== text) {
-        throw new Error('Data-store history copy failed verification');
       }
     }
   }
@@ -201,7 +186,16 @@ export class DataStoreTransport {
     const files: string[] = [];
     while (pending.length > 0) {
       const folder = ensureNonNullable(pending.shift());
-      const children = await this.adapter.list(folder);
+      let children: Awaited<ReturnType<DataAdapter['list']>>;
+      try {
+        children = await this.adapter.list(folder);
+      } catch (error) {
+        // A sync tool may delete a folder between the listing of its parent and its own.
+        if (await this.adapter.exists(folder)) {
+          throw error;
+        }
+        continue;
+      }
       files.push(...children.files.filter((path) => path.startsWith(`${folder}/`)));
       pending.push(...children.folders.filter((path) => path.startsWith(`${folder}/`)));
     }
@@ -422,6 +416,43 @@ export class DataStoreTransport {
     new Notice(message);
     getObsidianLibDebugger('DataStore')(message);
     throw new Error(message);
+  }
+
+  /**
+   * Copies one history file and verifies the destination.
+   *
+   * @param target - Destination transport.
+   * @param path - Source path.
+   * @returns `false` when the source vanished before it was read, which a sync tool deleting a retired root causes.
+   */
+  private async copyHistoryFile(target: DataStoreTransport, path: string): Promise<boolean> {
+    this.checkPath(path);
+    let text: string;
+    try {
+      text = await this.adapter.read(path);
+    } catch (error) {
+      if (await this.adapter.exists(path)) {
+        throw error;
+      }
+      getObsidianLibDebugger('DataStore')(`Skipped a history file that vanished while it was copied: ${path}`);
+      return false;
+    }
+    this.checkSize(text);
+    target.checkSize(text);
+    const destination = target.root + path.slice(this.root.length);
+    target.checkPath(destination);
+    if (await target.adapter.exists(destination)) {
+      if (await target.adapter.read(destination) !== text && !await this.copyOverDifferentHistory(target, path, destination, text)) {
+        return true;
+      }
+    } else {
+      await target.ensureParent(destination);
+      await target.adapter.write(destination, text);
+    }
+    if (await target.adapter.read(destination) !== text) {
+      throw new Error('Data-store history copy failed verification');
+    }
+    return true;
   }
 
   /**
