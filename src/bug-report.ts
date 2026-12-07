@@ -26,6 +26,7 @@
 
 import type { App } from 'obsidian';
 
+import { getPlatformEx } from '@obsidian-typings/obsidian-public-latest/implementations';
 import {
   apiVersion,
   Platform
@@ -271,10 +272,6 @@ interface NavigatorWithDeviceInfo {
   readonly userAgent?: unknown;
 }
 
-interface PlatformWithBuild {
-  readonly build?: unknown;
-}
-
 interface ProcessWithVersions {
   readonly versions?: Readonly<Record<string, unknown>>;
 }
@@ -431,7 +428,8 @@ async function getAppAndOperatingSystem(mobileAppInfo: MobileAppInfo | null): Pr
 
   // Conditional import of the desktop-only lookup, which reads `node:os`; this branch runs only on desktop.
   const { getDesktopOperatingSystem } = await import('./desktop-operating-system.ts');
-  const build = (Platform as PlatformWithBuild).build;
+  // Declared as a string, but an installer that predates it leaves it unset, so it is read as unknown.
+  const build: unknown = getPlatformEx().build;
   return {
     installerVersion: typeof build === 'string' ? build : UNKNOWN,
     operatingSystem: getDesktopOperatingSystem()

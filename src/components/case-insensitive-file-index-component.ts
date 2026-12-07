@@ -46,6 +46,7 @@ export class CaseInsensitiveFileIndexComponent extends ComponentEx {
    * keep it in sync. Removes the index on unload.
    */
   public override onload(): void {
+    // eslint-disable-next-line obsidian-dev-toolkit/no-vault-walk-before-metadata-cache-ready -- The index holds paths only, never the metadata cache, and must answer lookups from the start.
     for (const abstractFile of this.app.vault.getAllLoadedFiles()) {
       this.index.add(abstractFile);
     }

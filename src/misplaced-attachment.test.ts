@@ -36,11 +36,11 @@ vi.mock('./file-system.ts', async (importOriginal) => ({
   isNote: vi.fn()
 }));
 
-// eslint-disable-next-line import-x/first, import-x/imports-first -- vi.mock must precede imports.
+// eslint-disable-next-line import-x/first -- vi.mock must precede imports.
 import { getAttachmentFolderPathForAttachment } from './attachment-path.ts';
-// eslint-disable-next-line import-x/first, import-x/imports-first -- vi.mock must precede imports.
+// eslint-disable-next-line import-x/first -- vi.mock must precede imports.
 import { isNote } from './file-system.ts';
-// eslint-disable-next-line import-x/first, import-x/imports-first -- vi.mock must precede imports.
+// eslint-disable-next-line import-x/first -- vi.mock must precede imports.
 import {
   ExternalAttachmentLinkMode,
   getAttachmentPlacement,
