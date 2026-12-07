@@ -203,17 +203,21 @@ describe('FileDecorationComponent', () => {
           };
         }
 
-        async function scrollTo(top: number, isConnected: boolean, message: string): Promise<void> {
-          containerEl?.scrollTo({ top });
+        async function scrollToEnd(isAtEnd: boolean, message: string): Promise<void> {
           await waitUntil({
             message,
-            predicate: (): boolean => item?.el.isConnected === isConnected,
+            predicate: (): boolean => {
+              // Scrolled again on every poll: the expanded folder's height is laid out in passes, so the bottom read at
+              // the first poll is not yet the bottom of the list.
+              containerEl?.scrollTo({ top: isAtEnd ? containerEl.scrollHeight : 0 });
+              return item?.el.isConnected === isAtEnd;
+            },
             timeoutInMilliseconds: 5000
           });
         }
 
         await folderItem.setCollapsed(false);
-        await scrollTo(0, false, 'the last item of the scroll folder is out of view');
+        await scrollToEnd(false, 'the last item of the scroll folder is out of view');
         const isConnectedBeforeScrolling = item.el.isConnected;
         const wasRenderedBeforeScrolling = item.rendered;
 
@@ -223,11 +227,11 @@ describe('FileDecorationComponent', () => {
         });
         component.load();
         try {
-          await scrollTo(containerEl.scrollHeight, true, 'the last item scrolled into view');
+          await scrollToEnd(true, 'the last item scrolled into view');
           const afterScrollingIn = read();
-          await scrollTo(0, false, 'the last item scrolled out of view again');
+          await scrollToEnd(false, 'the last item scrolled out of view again');
           const isConnectedWhileScrolledOut = item.el.isConnected;
-          await scrollTo(containerEl.scrollHeight, true, 'the last item scrolled into view again');
+          await scrollToEnd(true, 'the last item scrolled into view again');
           return {
             afterScrollingBackIn: read(),
             afterScrollingIn,

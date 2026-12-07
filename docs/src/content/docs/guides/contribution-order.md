@@ -16,6 +16,7 @@ Contributions made by an older copy of the library carry no order. They keep the
 | The File Explorer's vault-root menu (`FileExplorerRootMenuComponent`) | `order` and `contributorId` constructor params | `0`, your plugin id |
 | A command handler's own menu section | Override `getMenuSectionOrder()` | `0`, your plugin id |
 | Status-bar items (`AllWindowsStatusBarItemComponent`, `registerAllWindowsStatusBarItem`) | `order` and `contributorId` params | `0`, then `pluginId`, then your plugin id |
+| File Explorer decorations (`FileDecorationComponent`): the badges, and which one colors the title | `order` and `contributorId` constructor params | `0`, your plugin id |
 | Prioritized editor suggests (`prioritizeEditorSuggest`, `registerEditorSuggest` with `shouldPrioritize`) | `order` and `contributorId` params | `0`, your plugin id |
 | The batched changelog notice | None: plugins are listed by name, then id | |
 
