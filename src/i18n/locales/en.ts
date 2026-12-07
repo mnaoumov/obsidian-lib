@@ -114,6 +114,12 @@ export const en = {
       undone: 'Undone.',
       unhandledError: 'An unhandled error occurred. Please check the console for more information.'
     },
+    orphanPrompt: {
+      disable: 'Disable',
+      keep: 'Keep',
+      notice: 'No enabled plugin needs {{pluginName}} any more. It was there for {{dependentPluginNames}}. Disable or uninstall it, or keep it?',
+      uninstall: 'Uninstall'
+    },
     pathSettings: {
       invalidGlob: 'Invalid glob pattern: {{glob}} ({{reason}})',
       invalidRegularExpression: 'Invalid regular expression: {{regExp}} ({{reason}})',

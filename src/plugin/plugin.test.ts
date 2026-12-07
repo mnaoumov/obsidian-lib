@@ -12,6 +12,7 @@ import {
 } from '@mnaoumov/typescript-lib/error';
 import { noopAsync } from '@mnaoumov/typescript-lib/function';
 import { castTo } from '@mnaoumov/typescript-lib/object-utils';
+import { waitForAllAsyncOperations } from '@mnaoumov/typescript-test-toolkit/async-operation-tracking';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import { Component } from 'obsidian';
 import {
@@ -77,6 +78,12 @@ vi.mock('../i18n/i18n.ts', () => ({
           pluginLoadPaused: 'load paused',
           pluginLoadPauseTimedOut: 'load pause timed out',
           unhandledError: 'error'
+        },
+        orphanPrompt: {
+          disable: 'disable',
+          keep: 'keep',
+          notice: 'orphaned',
+          uninstall: 'uninstall'
         },
         pluginConflict: {
           blockedNotice: 'conflict blocked',
@@ -305,6 +312,40 @@ beforeEach(() => {
 });
 
 describe('PluginBase', () => {
+  describe('orphan prompt', () => {
+    class UsefulAlonePlugin extends TestPlugin {
+      protected override isUsefulWithoutDependents(): boolean {
+        return true;
+      }
+    }
+
+    async function loadAndOrphan(plugin: TestPlugin): Promise<Mock> {
+      await plugin.onload();
+      const showNotice = vi.spyOn(plugin.getNoticeComponent(), 'showNotice');
+      app.workspace.trigger(PLUGIN_LOADED_EVENT_NAME, {
+        apiVersions: [],
+        dependencyPluginIds: [manifest.id],
+        pluginId: 'dependent',
+        pluginName: 'Dependent',
+        pluginVersion: '1.0.0'
+      });
+      // The dependent is not enabled, so the first re-read finds the last dependent gone.
+      app.plugins.trigger('changed');
+      await waitForAllAsyncOperations();
+      return castTo<Mock>(showNotice);
+    }
+
+    it('should offer removal once the last dependent goes, reading the settings component of the plugin', async () => {
+      const showNotice = await loadAndOrphan(new TestPlugin(app, manifest));
+      expect(showNotice).toHaveBeenCalledTimes(1);
+    });
+
+    it('should not offer removal for a plugin useful without dependents', async () => {
+      const showNotice = await loadAndOrphan(new UsefulAlonePlugin(app, manifest));
+      expect(showNotice).not.toHaveBeenCalled();
+    });
+  });
+
   it('should create with all default components', async () => {
     const plugin = new TestPlugin(app, manifest);
     await plugin.onload();

@@ -44,6 +44,7 @@ import { ComponentEx } from '../components/component-ex.ts';
 import { ConsoleDebugComponent } from '../components/console-debug-component.ts';
 import { MenuEventRegistrarComponent } from '../components/menu-event-registrar-component.ts';
 import { NotebookNavigatorMenuEventRegistrarComponent } from '../components/notebook-navigator-menu-event-registrar-component.ts';
+import { OrphanPromptComponent } from '../components/orphan-prompt-component.ts';
 import { PluginContextComponent } from '../components/plugin-context-component.ts';
 import { PluginGateComponent } from '../components/plugin-gate-component.ts';
 import {
@@ -435,6 +436,20 @@ export abstract class PluginBase extends mixinAsyncEvents<PluginEventMap>()(Plug
         })
       );
 
+      // Before the gate, so it is listening when the gate publishes this plugin's APIs: a dependent finishes loading,
+      // and announces its dependencies, only after that. The settings component is read through a provider because a
+      // subclass replaces it from `onloadImpl`, which the gate runs.
+      this.addUniversalChild(
+        new OrphanPromptComponent({
+          app: this.app,
+          isUsefulWithoutDependents: this.isUsefulWithoutDependents(),
+          pluginId: this.manifest.id,
+          pluginName: this.manifest.name,
+          pluginNoticeComponent: this.pluginNoticeComponent,
+          pluginSettingsComponentProvider: (): PluginSettingsComponentBase<object> => this.pluginSettingsComponent
+        })
+      );
+
       // The gate. It loads the feature surface itself once every declared dependency is satisfied and no
       // declared conflict holds — which for a plugin declaring neither is immediately, synchronously,
       // before this line returns — and unloads it again if a dependency is later disabled or uninstalled,
@@ -622,6 +637,20 @@ export abstract class PluginBase extends mixinAsyncEvents<PluginEventMap>()(Plug
    */
   protected getPluginDependencies(): DeclaredPluginDependency[] {
     return [];
+  }
+
+  /**
+   * Says whether this plugin is useful on its own, with no plugin depending on it.
+   *
+   * Override in subclass to return `true` for a provider that users also run for its own sake. The default `false`
+   * makes the plugin offer to disable or uninstall itself once the last plugin that declared it as a mandatory
+   * dependency is disabled or uninstalled; the offer never appears for a plugin nothing depended on in the session,
+   * and a user who chooses Keep is not asked again in that vault.
+   *
+   * @returns Whether the plugin is useful without dependents.
+   */
+  protected isUsefulWithoutDependents(): boolean {
+    return false;
   }
 
   /**
