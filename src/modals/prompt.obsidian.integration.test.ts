@@ -157,35 +157,20 @@ describe('prompt', () => {
 
   it('should follow the vault spellcheck setting', async () => {
     const result = await evalInObsidian({
-      async callback({ app, lib: { prompt, waitUntil } }): Promise<PromptSpellcheckResult> {
+      async callback({ app, lib: { prompt, waitUntil, withVaultConfig } }): Promise<PromptSpellcheckResult> {
         const WAIT_TIMEOUT_IN_MILLISECONDS = 12_000;
 
-        const originalSpellcheck = app.vault.getConfig('spellcheck');
-
         /*
-         * The save of a `setConfig` lands on disk a second later, and the file watcher then queues a config reload.
-         * On a slow device that reload gets through, reads the value saved first, and undoes the `setConfig` made since.
-         * So reloads are held off until the setting has been put back and saved.
+         * `withVaultConfig` holds config reloads off while the setting is changed: its save lands on disk a second later,
+         * and on a slow device the reload the file watcher then queues would undo it.
          */
-        const { vault } = app;
-        const originalReloadConfig = vault.reloadConfig.bind(vault);
-        vault.reloadConfig = (): void => {
-          // Held off, see above.
+        const spellcheckAttributeWhenEnabled = await withVaultConfig({ callback: readSpellcheckAttribute, values: { spellcheck: true } });
+        const spellcheckAttributeWhenDisabled = await withVaultConfig({ callback: readSpellcheckAttribute, values: { spellcheck: false } });
+
+        return {
+          spellcheckAttributeWhenDisabled,
+          spellcheckAttributeWhenEnabled
         };
-
-        try {
-          const spellcheckAttributeWhenEnabled = await readSpellcheckAttribute(true);
-          const spellcheckAttributeWhenDisabled = await readSpellcheckAttribute(false);
-
-          return {
-            spellcheckAttributeWhenDisabled,
-            spellcheckAttributeWhenEnabled
-          };
-        } finally {
-          app.vault.setConfig('spellcheck', originalSpellcheck);
-          await vault.saveConfig();
-          vault.reloadConfig = originalReloadConfig;
-        }
 
         function getCancelButton(): HTMLButtonElement | null {
           return [...document.querySelectorAll<HTMLButtonElement>('.prompt-modal .modal-content button')][1] ?? null;
@@ -195,8 +180,7 @@ describe('prompt', () => {
           return document.querySelector<HTMLInputElement>('.prompt-modal .modal-content input');
         }
 
-        async function readSpellcheckAttribute(isSpellcheckEnabled: boolean): Promise<null | string> {
-          app.vault.setConfig('spellcheck', isSpellcheckEnabled);
+        async function readSpellcheckAttribute(): Promise<null | string> {
           const resultPromise = prompt({ app });
 
           try {
@@ -223,38 +207,26 @@ describe('prompt', () => {
 
   it('should let the spellcheck mode override the vault setting in both directions', async () => {
     const result = await evalInObsidian({
-      async callback({ app, lib: { prompt, SpellcheckMode, waitUntil } }): Promise<PromptSpellcheckModeResult> {
+      async callback({ app, lib: { prompt, SpellcheckMode, waitUntil, withVaultConfig } }): Promise<PromptSpellcheckModeResult> {
         const WAIT_TIMEOUT_IN_MILLISECONDS = 12_000;
 
-        const originalSpellcheck = app.vault.getConfig('spellcheck');
-
         /*
-         * The save of a `setConfig` lands on disk a second later, and the file watcher then queues a config reload.
-         * On a slow device that reload gets through, reads the value saved first, and undoes the `setConfig` made since.
-         * So reloads are held off until the setting has been put back and saved.
+         * `withVaultConfig` holds config reloads off while the setting is changed: its save lands on disk a second later,
+         * and on a slow device the reload the file watcher then queues would undo it.
          */
-        const { vault } = app;
-        const originalReloadConfig = vault.reloadConfig.bind(vault);
-        vault.reloadConfig = (): void => {
-          // Held off, see above.
+        const spellcheckAttributeWhenOff = await withVaultConfig({
+          callback: async () => await readSpellcheckAttribute(SpellcheckMode.Off),
+          values: { spellcheck: true }
+        });
+        const spellcheckAttributeWhenAlwaysOn = await withVaultConfig({
+          callback: async () => await readSpellcheckAttribute(SpellcheckMode.AlwaysOn),
+          values: { spellcheck: false }
+        });
+
+        return {
+          spellcheckAttributeWhenAlwaysOn,
+          spellcheckAttributeWhenOff
         };
-
-        try {
-          app.vault.setConfig('spellcheck', true);
-          const spellcheckAttributeWhenOff = await readSpellcheckAttribute(SpellcheckMode.Off);
-
-          app.vault.setConfig('spellcheck', false);
-          const spellcheckAttributeWhenAlwaysOn = await readSpellcheckAttribute(SpellcheckMode.AlwaysOn);
-
-          return {
-            spellcheckAttributeWhenAlwaysOn,
-            spellcheckAttributeWhenOff
-          };
-        } finally {
-          app.vault.setConfig('spellcheck', originalSpellcheck);
-          await vault.saveConfig();
-          vault.reloadConfig = originalReloadConfig;
-        }
 
         function getCancelButton(): HTMLButtonElement | null {
           return [...document.querySelectorAll<HTMLButtonElement>('.prompt-modal .modal-content button')][1] ?? null;
