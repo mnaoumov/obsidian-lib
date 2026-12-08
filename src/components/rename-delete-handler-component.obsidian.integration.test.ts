@@ -162,7 +162,7 @@ describe('rename-delete-handler', () => {
   describe('attachment move decoupled from update links (issue #154)', () => {
     it('should move the attachment folder when "Move attachments with note" is on but "Update links" is off', async () => {
       const result = await evalInObsidian<Record<string, never>, AttachmentMoveResult>({
-        async callback({ app, lib: { AbortSignalComponent, PluginNoticeComponent, RenameDeleteHandlerComponent, waitUntil } }) {
+        async callback({ app, lib: { AbortSignalComponent, PluginNoticeComponent, RenameDeleteHandlerComponent, useVaultConfig, waitUntil } }) {
           const PLUGIN_ID = 'rdh-decouple-test';
           const SRC_FOLDER = 'rdh-decouple-src';
           const DST_FOLDER = 'rdh-decouple-dst';
@@ -173,8 +173,7 @@ describe('rename-delete-handler', () => {
           const WAIT_TIMEOUT_IN_MILLISECONDS = 12_000;
 
           // Core "In subfolder under current folder" mode puts attachments in an `attachments` subfolder next to the note — the only mode in which the issue is observable.
-          const originalAttachmentFolderPath = app.vault.getConfig('attachmentFolderPath');
-          app.vault.setConfig('attachmentFolderPath', './attachments');
+          const vaultConfigOverride = await useVaultConfig({ values: { attachmentFolderPath: './attachments' } });
 
           const abortSignalComponent = new AbortSignalComponent(PLUGIN_ID);
           const pluginNoticeComponent = new PluginNoticeComponent({ app, pluginName: 'RDH Decouple Test' });
@@ -220,7 +219,7 @@ describe('rename-delete-handler', () => {
             };
           } finally {
             handlerComponent.unload();
-            app.vault.setConfig('attachmentFolderPath', originalAttachmentFolderPath);
+            await vaultConfigOverride.restore();
             for (const folderPath of [SRC_FOLDER, DST_FOLDER]) {
               const folder = app.vault.getAbstractFileByPath(folderPath);
               if (folder) {
@@ -242,7 +241,7 @@ describe('rename-delete-handler', () => {
       { isMarkdown: false, linkKind: 'wikilink' }
     ])('should rewrite $linkKind links straight to the new case of a renamed folder', async ({ isMarkdown }) => {
       const result = await evalInObsidian<CaseOnlyRenameInput, CaseOnlyRenameResult>({
-        async callback({ app, isMarkdownLink, lib: { AbortSignalComponent, flushQueue, PluginNoticeComponent, RenameDeleteHandlerComponent, waitUntil } }) {
+        async callback({ app, isMarkdownLink, lib: { AbortSignalComponent, flushQueue, PluginNoticeComponent, RenameDeleteHandlerComponent, useVaultConfig, waitUntil } }) {
           const PLUGIN_ID = 'rdh-case-rename-test';
           const ROOT = 'rdh-case-rename';
           const OLD_FOLDER = `${ROOT}/!!files/2023 Alpha`;
@@ -254,10 +253,7 @@ describe('rename-delete-handler', () => {
           if (app.vault.getAbstractFileByPathInsensitive(ROOT)) {
             throw new Error('The case-only rename fixture already exists.');
           }
-          const originalNewLinkFormat = app.vault.getConfig('newLinkFormat');
-          const originalUseMarkdownLinks = app.vault.getConfig('useMarkdownLinks');
-          app.vault.setConfig('newLinkFormat', 'relative');
-          app.vault.setConfig('useMarkdownLinks', isMarkdownLink);
+          const vaultConfigOverride = await useVaultConfig({ values: { newLinkFormat: 'relative', useMarkdownLinks: isMarkdownLink } });
 
           const handlerComponent = new RenameDeleteHandlerComponent({
             abortSignalComponent: new AbortSignalComponent(PLUGIN_ID),
@@ -312,8 +308,7 @@ describe('rename-delete-handler', () => {
           } finally {
             handlerComponent.unload();
             app.vault.offref(eventRef);
-            app.vault.setConfig('newLinkFormat', originalNewLinkFormat);
-            app.vault.setConfig('useMarkdownLinks', originalUseMarkdownLinks);
+            await vaultConfigOverride.restore();
             const root = app.vault.getAbstractFileByPath(ROOT);
             if (root) {
               await app.vault.delete(root, true);
@@ -343,6 +338,7 @@ describe('rename-delete-handler', () => {
             PluginNoticeComponent,
             publishPluginApi,
             RenameDeleteHandlerComponent,
+            useVaultConfig,
             waitUntil
           },
           obsidianModule: { Component }
@@ -352,8 +348,7 @@ describe('rename-delete-handler', () => {
           const OLD_NOTE = `${ROOT}/Alpha.md`;
           const NEW_NOTE = `${ROOT}/ALPHA.md`;
           const WAIT_TIMEOUT_IN_MILLISECONDS = 12_000;
-          const originalNewLinkFormat = app.vault.getConfig('newLinkFormat');
-          app.vault.setConfig('newLinkFormat', 'absolute');
+          const vaultConfigOverride = await useVaultConfig({ values: { newLinkFormat: 'absolute' } });
 
           // The only resolver that gives a note a folder of its own is the one another plugin publishes.
           const apiComponent = new Component();
@@ -418,7 +413,7 @@ describe('rename-delete-handler', () => {
             handlerComponent.unload();
             apiComponent.unload();
             app.vault.offref(eventRef);
-            app.vault.setConfig('newLinkFormat', originalNewLinkFormat);
+            await vaultConfigOverride.restore();
             const root = app.vault.getAbstractFileByPath(ROOT);
             if (root) {
               await app.vault.delete(root, true);
@@ -437,7 +432,7 @@ describe('rename-delete-handler', () => {
   describe('does not interfere with a foreign locked transaction (issue #146)', () => {
     it('should not process a rename that occurs inside a foreign subtree-locked transaction', async () => {
       const result = await evalInObsidian<Record<string, never>, AttachmentMoveResult>({
-        async callback({ app, lib: { AbortSignalComponent, flushQueue, PluginNoticeComponent, RenameDeleteHandlerComponent, ResourceLockComponent, waitUntil } }) {
+        async callback({ app, lib: { AbortSignalComponent, flushQueue, PluginNoticeComponent, RenameDeleteHandlerComponent, ResourceLockComponent, useVaultConfig, waitUntil } }) {
           const PLUGIN_ID = 'rdh-foreign-lock-test';
           const FOREIGN_PLUGIN_ID = 'rdh-foreign-plugin';
           const SRC_FOLDER = 'rdh-foreign-src';
@@ -448,8 +443,7 @@ describe('rename-delete-handler', () => {
           const DST_ATTACHMENT = `${DST_FOLDER}/attachments/img.png`;
           const WAIT_TIMEOUT_IN_MILLISECONDS = 12_000;
 
-          const originalAttachmentFolderPath = app.vault.getConfig('attachmentFolderPath');
-          app.vault.setConfig('attachmentFolderPath', './attachments');
+          const vaultConfigOverride = await useVaultConfig({ values: { attachmentFolderPath: './attachments' } });
 
           const abortSignalComponent = new AbortSignalComponent(PLUGIN_ID);
           const pluginNoticeComponent = new PluginNoticeComponent({ app, pluginName: 'RDH Foreign Lock Test' });
@@ -505,7 +499,7 @@ describe('rename-delete-handler', () => {
           } finally {
             foreignResourceLockComponent.unload();
             handlerComponent.unload();
-            app.vault.setConfig('attachmentFolderPath', originalAttachmentFolderPath);
+            await vaultConfigOverride.restore();
             for (const folderPath of [SRC_FOLDER, DST_FOLDER]) {
               const folder = app.vault.getAbstractFileByPath(folderPath);
               if (folder) {
@@ -525,7 +519,7 @@ describe('rename-delete-handler', () => {
   describe('does not disarm Obsidian\'s own link update when "Update links" is off (issue #47)', () => {
     it('should let Obsidian rewrite the embed when an attachment is renamed', async () => {
       const result = await evalInObsidian<Record<string, never>, NativeLinkUpdateResult>({
-        async callback({ app, lib: { AbortSignalComponent, flushQueue, PluginNoticeComponent, RenameDeleteHandlerComponent, waitUntil } }) {
+        async callback({ app, lib: { AbortSignalComponent, flushQueue, PluginNoticeComponent, RenameDeleteHandlerComponent, useVaultConfig, waitUntil } }) {
           const PLUGIN_ID = 'rdh-attachment-rename-test';
           const FOLDER = 'rdh-attachment-rename';
           const NOTE = `${FOLDER}/note.md`;
@@ -533,11 +527,8 @@ describe('rename-delete-handler', () => {
           const NEW_ATTACHMENT = `${FOLDER}/attachments/renamed.png`;
           const WAIT_TIMEOUT_IN_MILLISECONDS = 12_000;
 
-          const originalAttachmentFolderPath = app.vault.getConfig('attachmentFolderPath');
-          app.vault.setConfig('attachmentFolderPath', './attachments');
-          // Obsidian only rewrites links without prompting when this is on; the prompt would block the headless run.
-          const originalAlwaysUpdateLinks = app.vault.getConfig('alwaysUpdateLinks');
-          app.vault.setConfig('alwaysUpdateLinks', true);
+          // Obsidian only rewrites links without prompting when alwaysUpdateLinks is on; the prompt would block the headless run.
+          const vaultConfigOverride = await useVaultConfig({ values: { alwaysUpdateLinks: true, attachmentFolderPath: './attachments' } });
 
           const abortSignalComponent = new AbortSignalComponent(PLUGIN_ID);
           const pluginNoticeComponent = new PluginNoticeComponent({ app, pluginName: 'RDH Attachment Rename Test' });
@@ -582,8 +573,7 @@ describe('rename-delete-handler', () => {
             return { referencingNoteContent: await app.vault.read(note) };
           } finally {
             handlerComponent.unload();
-            app.vault.setConfig('attachmentFolderPath', originalAttachmentFolderPath);
-            app.vault.setConfig('alwaysUpdateLinks', originalAlwaysUpdateLinks);
+            await vaultConfigOverride.restore();
             const folder = app.vault.getAbstractFileByPath(FOLDER);
             if (folder) {
               await app.vault.delete(folder, true);
@@ -598,7 +588,7 @@ describe('rename-delete-handler', () => {
 
     it('should let Obsidian rewrite a backlink when a note is renamed', async () => {
       const result = await evalInObsidian<Record<string, never>, NativeLinkUpdateResult>({
-        async callback({ app, lib: { AbortSignalComponent, flushQueue, PluginNoticeComponent, RenameDeleteHandlerComponent, waitUntil } }) {
+        async callback({ app, lib: { AbortSignalComponent, flushQueue, PluginNoticeComponent, RenameDeleteHandlerComponent, useVaultConfig, waitUntil } }) {
           const PLUGIN_ID = 'rdh-note-rename-test';
           const FOLDER = 'rdh-note-rename';
           const OLD_NOTE = `${FOLDER}/note.md`;
@@ -607,10 +597,7 @@ describe('rename-delete-handler', () => {
           const ATTACHMENT = `${FOLDER}/attachments/img.png`;
           const WAIT_TIMEOUT_IN_MILLISECONDS = 12_000;
 
-          const originalAttachmentFolderPath = app.vault.getConfig('attachmentFolderPath');
-          app.vault.setConfig('attachmentFolderPath', './attachments');
-          const originalAlwaysUpdateLinks = app.vault.getConfig('alwaysUpdateLinks');
-          app.vault.setConfig('alwaysUpdateLinks', true);
+          const vaultConfigOverride = await useVaultConfig({ values: { alwaysUpdateLinks: true, attachmentFolderPath: './attachments' } });
 
           const abortSignalComponent = new AbortSignalComponent(PLUGIN_ID);
           const pluginNoticeComponent = new PluginNoticeComponent({ app, pluginName: 'RDH Note Rename Test' });
@@ -653,8 +640,7 @@ describe('rename-delete-handler', () => {
             return { referencingNoteContent: await app.vault.read(referencingNote) };
           } finally {
             handlerComponent.unload();
-            app.vault.setConfig('attachmentFolderPath', originalAttachmentFolderPath);
-            app.vault.setConfig('alwaysUpdateLinks', originalAlwaysUpdateLinks);
+            await vaultConfigOverride.restore();
             const folder = app.vault.getAbstractFileByPath(FOLDER);
             if (folder) {
               await app.vault.delete(folder, true);

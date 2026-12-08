@@ -33,7 +33,7 @@ interface SelectItemSpellcheckResult {
 describe('selectItem', () => {
   it('should apply the spellcheck mode to the picker box', async () => {
     const result = await evalInObsidian({
-      async callback({ app, lib: { normalizeOptionalProperties, pressKey, selectItem, SpellcheckMode, waitUntil } }): Promise<SelectItemSpellcheckResult> {
+      async callback({ app, lib: { normalizeOptionalProperties, pressKey, selectItem, SpellcheckMode, waitUntil, withVaultConfig } }): Promise<SelectItemSpellcheckResult> {
         /*
          * Sized by the WORST CASE this closure declares, not by one wait: `readSpellcheckAttribute` waits
          * twice and is called four times, so the whole closure declares 8x this number inside a single
@@ -42,40 +42,31 @@ describe('selectItem', () => {
          */
         const WAIT_TIMEOUT_IN_MILLISECONDS = 2500;
 
-        const originalSpellcheck = app.vault.getConfig('spellcheck');
-
         /*
-         * The save of a `setConfig` lands on disk a second later, and the file watcher then queues a config reload.
-         * On a slow device that reload gets through, reads the value saved first, and undoes the `setConfig` made since.
-         * So reloads are held off until the setting has been put back and saved.
+         * `withVaultConfig` holds config reloads off while the setting is changed: its save lands on disk a second later,
+         * and on a slow device the reload the file watcher then queues would undo it.
          */
-        const { vault } = app;
-        const originalReloadConfig = vault.reloadConfig.bind(vault);
-        vault.reloadConfig = (): void => {
-          // Held off, see above.
-        };
+        // Read against an ENABLED setting, so a default that silently followed it would report `true`.
+        const whenEnabled = await withVaultConfig({
+          async callback() {
+            return {
+              attributeAsObsidianBuiltIt: await readSpellcheckAttribute(),
+              attributeWhenFollowingEnabledSetting: await readSpellcheckAttribute(SpellcheckMode.FollowObsidianSetting)
+            };
+          },
+          values: { spellcheck: true }
+        });
+        const whenDisabled = await withVaultConfig({
+          async callback() {
+            return {
+              attributeWhenAlwaysOn: await readSpellcheckAttribute(SpellcheckMode.AlwaysOn),
+              attributeWhenFollowingDisabledSetting: await readSpellcheckAttribute(SpellcheckMode.FollowObsidianSetting)
+            };
+          },
+          values: { spellcheck: false }
+        });
 
-        try {
-          // Read against an ENABLED setting, so a default that silently followed it would report `true`.
-          app.vault.setConfig('spellcheck', true);
-          const attributeAsObsidianBuiltIt = await readSpellcheckAttribute();
-          const attributeWhenFollowingEnabledSetting = await readSpellcheckAttribute(SpellcheckMode.FollowObsidianSetting);
-
-          app.vault.setConfig('spellcheck', false);
-          const attributeWhenFollowingDisabledSetting = await readSpellcheckAttribute(SpellcheckMode.FollowObsidianSetting);
-          const attributeWhenAlwaysOn = await readSpellcheckAttribute(SpellcheckMode.AlwaysOn);
-
-          return {
-            attributeAsObsidianBuiltIt,
-            attributeWhenAlwaysOn,
-            attributeWhenFollowingDisabledSetting,
-            attributeWhenFollowingEnabledSetting
-          };
-        } finally {
-          app.vault.setConfig('spellcheck', originalSpellcheck);
-          await vault.saveConfig();
-          vault.reloadConfig = originalReloadConfig;
-        }
+        return { ...whenEnabled, ...whenDisabled };
 
         function getInputEl(): HTMLInputElement | null {
           return document.querySelector<HTMLInputElement>('.select-item-modal .prompt-input');

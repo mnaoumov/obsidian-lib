@@ -49,14 +49,12 @@ describe('attachment-path', () => {
 
     it('should match what Obsidian itself resolves for every attachment folder mode', async () => {
       const results = await evalInObsidian<Record<string, never>, AttachmentFolderModeResult[]>({
-        async callback({ app, lib: { AttachmentPathContext, getAttachmentFilePath, getAttachmentFolderPath, hasOwnAttachmentFolder } }) {
+        async callback({ app, lib: { AttachmentPathContext, getAttachmentFilePath, getAttachmentFolderPath, hasOwnAttachmentFolder, withVaultConfig } }) {
           const ROOT_FOLDER = 'attachment-path-modes';
           const NOTE_FOLDER = `${ROOT_FOLDER}/docs`;
           const NOTE_PATH = `${NOTE_FOLDER}/note.md`;
           const FIXED_FOLDER = `${ROOT_FOLDER}/files`;
           const PROBE_BASE_NAME = 'probe';
-
-          const originalAttachmentFolderPath = app.vault.getConfig('attachmentFolderPath');
 
           try {
             await app.vault.createFolder(NOTE_FOLDER);
@@ -66,25 +64,30 @@ describe('attachment-path', () => {
             const modeResults: AttachmentFolderModeResult[] = [];
 
             for (const mode of ['/', FIXED_FOLDER, './', './assets']) {
-              app.vault.setConfig('attachmentFolderPath', mode);
-              modeResults.push({
-                hasOwnFolder: await hasOwnAttachmentFolder({ app, path: NOTE_PATH }),
-                libraryAttachmentPath: await getAttachmentFilePath({
-                  app,
-                  context: AttachmentPathContext.Unknown,
-                  notePathOrFile: NOTE_PATH,
-                  oldAttachmentPathOrFile: `${PROBE_BASE_NAME}.png`,
-                  shouldSkipDuplicateCheck: true
-                }),
-                libraryFolderPath: await getAttachmentFolderPath({ app, notePathOrFile: NOTE_PATH }),
-                mode,
-                obsidianAttachmentPath: await app.vault.getAvailablePathForAttachments(PROBE_BASE_NAME, 'png', note)
-              });
+              modeResults.push(
+                await withVaultConfig({
+                  async callback() {
+                    return {
+                      hasOwnFolder: await hasOwnAttachmentFolder({ app, path: NOTE_PATH }),
+                      libraryAttachmentPath: await getAttachmentFilePath({
+                        app,
+                        context: AttachmentPathContext.Unknown,
+                        notePathOrFile: NOTE_PATH,
+                        oldAttachmentPathOrFile: `${PROBE_BASE_NAME}.png`,
+                        shouldSkipDuplicateCheck: true
+                      }),
+                      libraryFolderPath: await getAttachmentFolderPath({ app, notePathOrFile: NOTE_PATH }),
+                      mode,
+                      obsidianAttachmentPath: await app.vault.getAvailablePathForAttachments(PROBE_BASE_NAME, 'png', note)
+                    };
+                  },
+                  values: { attachmentFolderPath: mode }
+                })
+              );
             }
 
             return modeResults;
           } finally {
-            app.vault.setConfig('attachmentFolderPath', originalAttachmentFolderPath);
             const rootFolder = app.vault.getAbstractFileByPath(ROOT_FOLDER);
             if (rootFolder) {
               await app.vault.delete(rootFolder, true);
@@ -113,13 +116,11 @@ describe('attachment-path', () => {
   describe('getAttachmentFolderPathSyncOrNull', () => {
     it('should agree with the async twin for every attachment folder mode', async () => {
       const results = await evalInObsidian<Record<string, never>, SyncAttachmentFolderModeResult[]>({
-        async callback({ app, lib: { getAttachmentFolderPath, getAttachmentFolderPathSyncOrNull } }) {
+        async callback({ app, lib: { getAttachmentFolderPath, getAttachmentFolderPathSyncOrNull, withVaultConfig } }) {
           const ROOT_FOLDER = 'attachment-path-modes-sync';
           const NOTE_FOLDER = `${ROOT_FOLDER}/docs`;
           const NOTE_PATH = `${NOTE_FOLDER}/note.md`;
           const FIXED_FOLDER = `${ROOT_FOLDER}/files`;
-
-          const originalAttachmentFolderPath = app.vault.getConfig('attachmentFolderPath');
 
           try {
             await app.vault.createFolder(NOTE_FOLDER);
@@ -129,17 +130,22 @@ describe('attachment-path', () => {
             const modeResults: SyncAttachmentFolderModeResult[] = [];
 
             for (const mode of ['/', FIXED_FOLDER, './', './assets']) {
-              app.vault.setConfig('attachmentFolderPath', mode);
-              modeResults.push({
-                asyncFolderPath: await getAttachmentFolderPath({ app, notePathOrFile: NOTE_PATH }),
-                mode,
-                syncFolderPath: getAttachmentFolderPathSyncOrNull({ app, notePathOrFile: NOTE_PATH })
-              });
+              modeResults.push(
+                await withVaultConfig({
+                  async callback() {
+                    return {
+                      asyncFolderPath: await getAttachmentFolderPath({ app, notePathOrFile: NOTE_PATH }),
+                      mode,
+                      syncFolderPath: getAttachmentFolderPathSyncOrNull({ app, notePathOrFile: NOTE_PATH })
+                    };
+                  },
+                  values: { attachmentFolderPath: mode }
+                })
+              );
             }
 
             return modeResults;
           } finally {
-            app.vault.setConfig('attachmentFolderPath', originalAttachmentFolderPath);
             const rootFolder = app.vault.getAbstractFileByPath(ROOT_FOLDER);
             if (rootFolder) {
               await app.vault.delete(rootFolder, true);
