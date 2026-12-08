@@ -81,8 +81,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   };
 });
 
-// Every case drives the real git CLI several times, which is slow on Windows and under load.
-vi.setConfig({ testTimeout: 60_000 });
+// Every case drives the real git CLI several times, which is slow on Windows and under load. The hooks take the same
+// budget: `beforeAll` builds the template repo with six git processes, which outran the 10 s default hook timeout in a
+// gate run beside four other bulk items (2026-12-06), and `afterEach` removes every case's repo copy.
+const GIT_DRIVEN_TIMEOUT_IN_MILLISECONDS = 60_000;
+vi.setConfig({ hookTimeout: GIT_DRIVEN_TIMEOUT_IN_MILLISECONDS, testTimeout: GIT_DRIVEN_TIMEOUT_IN_MILLISECONDS });
 
 const PLUGIN_ID = 'my-plugin';
 const WAIT_UNTIL_TIMEOUT_IN_MILLISECONDS = 30_000;
