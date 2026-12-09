@@ -390,6 +390,10 @@ describe('EventsAsyncEventSource', () => {
 });
 
 describe('waitForEvent on an AsyncEventSource', () => {
+  interface AsyncEventsInternals {
+    readonly eventReferencesMap: Map<string, unknown[]>;
+  }
+
   interface AsyncTestEventMap {
     readonly pair: [number, string];
   }
@@ -430,6 +434,18 @@ describe('waitForEvent on an AsyncEventSource', () => {
 
     await expect(promise).rejects.toBe(reason);
     expect(offref).toHaveBeenCalledWith(once.mock.results[0]?.value);
+  });
+
+  it('should leave no listener registered after an aborted wait', async () => {
+    const asyncEvents = new AsyncEvents<AsyncTestEventMap>();
+    const abortController = new AbortController();
+
+    const promise = waitForEvent({ abortSignal: abortController.signal, asyncEventSource: asyncEvents, name: 'pair' });
+    abortController.abort();
+    await expect(promise).rejects.toBeDefined();
+
+    const { eventReferencesMap } = castTo<AsyncEventsInternals>(asyncEvents);
+    expect(eventReferencesMap.get('pair') ?? []).toHaveLength(0);
   });
 
   it('should reject with a TimeoutError on an AbortSignal.timeout', async () => {
