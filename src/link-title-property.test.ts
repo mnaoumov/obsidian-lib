@@ -21,8 +21,10 @@ import {
 import { FOLDER_NOTES_PLUGIN_ID } from './folder-note.ts';
 import {
   generateMarkdownLink,
+  getLinkDisplayName,
   LinkPathStyle,
   LinkStyle,
+  replaceLinkCaption,
   updateLink
 } from './link.ts';
 
@@ -252,5 +254,66 @@ describe('title property as the default link alias', () => {
         original: '[[alpha/old]]'
       })).toBe('[[alpha/titled]]');
     });
+  });
+});
+
+describe('getLinkDisplayName', () => {
+  it('should prefer the title, then the folder-note folder name, then the base name', () => {
+    const app = createApp();
+    function display(path: string, titleProperty: string): string {
+      const target = app.vault.getFileByPath(path);
+      if (!target) {
+        throw new Error(`Missing ${path}`);
+      }
+      return getLinkDisplayName({ app, file: target, titleProperty });
+    }
+    expect(display('alpha/titled.md', 'title')).toBe('The titled note');
+    expect(display('alpha/titled.md', '')).toBe('titled');
+    expect(display('alpha/delta/!.md', 'title')).toBe('delta');
+    expect(display('image.png', 'title')).toBe('image');
+  });
+});
+
+describe('replaceLinkCaption', () => {
+  function replace(link: string, oldCaption = 'Old', newCaption = 'New'): null | string {
+    return replaceLinkCaption({ link, newCaption, oldCaption });
+  }
+
+  it('should replace the caption of a markdown link and keep the rest as written', () => {
+    expect(replace('[Old](a.md)')).toBe('[New](a.md)');
+    expect(replace('![Old](<a b.md> "Hover")')).toBe('![New](<a b.md> "Hover")');
+    expect(replace('[Old](a%20b.md#Heading)')).toBe('[New](a%20b.md#Heading)');
+  });
+
+  it('should compare a markdown caption unescaped and write it escaped', () => {
+    expect(replace(String.raw`[\*Old\*](a.md)`, '*Old*', '[New]')).toBe(String.raw`[\[New\]](a.md)`);
+  });
+
+  it('should replace the alias of a wikilink and keep the rest as written', () => {
+    expect(replace('[[a|Old]]')).toBe('[[a|New]]');
+    expect(replace('![[folder/a#Heading|Old]]')).toBe('![[folder/a#Heading|New]]');
+  });
+
+  it('should make a wikilink bare when the new caption equals its link text', () => {
+    expect(replace('[[a|Old]]', 'Old', 'a')).toBe('[[a]]');
+    expect(replace('![[a|Old]]', 'Old', 'a')).toBe('![[a]]');
+  });
+
+  it('should leave a wikilink whose alias cannot carry the new caption', () => {
+    expect(replace('[[a|Old]]', 'Old', 'x ]] y')).toBeNull();
+    expect(replace('[[a|Old]]', 'Old', 'x\ny')).toBeNull();
+  });
+
+  it('should leave a link whose caption differs or that has none', () => {
+    expect(replace('[Other](a.md)')).toBeNull();
+    expect(replace('[](a.md)')).toBeNull();
+    expect(replace('[[a|Other]]')).toBeNull();
+    expect(replace('[[Old]]')).toBeNull();
+  });
+
+  it('should leave an external link and text that is not one whole link', () => {
+    expect(replace('[Old](https://example.com)')).toBeNull();
+    expect(replace('plain text')).toBeNull();
+    expect(replace('[[a|Old]] tail')).toBeNull();
   });
 });

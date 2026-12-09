@@ -1032,11 +1032,41 @@ export interface GenerateRawMarkdownLinkParams {
 }
 
 /**
+ * Params for {@link getLinkDisplayName}.
+ */
+export interface GetLinkDisplayNameParams extends GetFolderNoteFolderParams {
+  /**
+   * The frontmatter property whose value is the display name; `''` or `undefined` for none.
+   */
+  readonly titleProperty: string | undefined;
+}
+
+/**
  * A {@link BacklinksSnapshot} while it is still being accumulated by {@link buildBacklinksSnapshot}.
  *
  * @typeParam TPayload - The payload recorded for each reference.
  */
 export type MutableBacklinksSnapshot<TPayload> = Map<string, Map<string, TPayload>>;
+
+/**
+ * Params for {@link replaceLinkCaption}.
+ */
+export interface ReplaceLinkCaptionParams {
+  /**
+   * The text of one link: a wikilink or a Markdown-style link, possibly an embed.
+   */
+  readonly link: string;
+
+  /**
+   * The caption to write in place of {@link oldCaption}, unescaped.
+   */
+  readonly newCaption: string;
+
+  /**
+   * The caption the link must carry for it to be replaced, unescaped.
+   */
+  readonly oldCaption: string;
+}
 
 /**
  * Params for {@link shouldResetAlias}.
@@ -1935,16 +1965,6 @@ interface GetFileChangesParams {
 }
 
 /**
- * Params for {@link getLinkDisplayName}.
- */
-interface GetLinkDisplayNameParams extends GetFolderNoteFolderParams {
-  /**
-   * The frontmatter property whose value is the display name; `''` or `undefined` for none.
-   */
-  readonly titleProperty: string | undefined;
-}
-
-/**
  * Params for {@link getReferenceDefinitionFileChanges}.
  */
 interface GetReferenceDefinitionFileChangesParams {
@@ -2472,6 +2492,33 @@ export function getGenerateMarkdownLinkDefaultParamsFns(): (() => Partial<Genera
 }
 
 /**
+ * The name a link caption shows for a file: the title property's value for a Markdown note that has one, else the
+ * folder's name for a Markdown folder note, else the base name.
+ *
+ * This is the caption {@link generateMarkdownLink} gives a link when the caller passes no alias. The value is read
+ * synchronously from the metadata cache, so a note not yet indexed gets its name.
+ *
+ * @param params - The file, the title property, and optionally the folder-note setup to judge it by.
+ * @returns The display name.
+ */
+export function getLinkDisplayName(params: GetLinkDisplayNameParams): string {
+  const { file } = params;
+  if (isMarkdownFile(file)) {
+    const title = getTitlePropertyValue(params);
+    if (title !== null) {
+      return title;
+    }
+
+    const folder = getFolderNoteFolder(params);
+    if (folder) {
+      return folder.name;
+    }
+  }
+
+  return file.basename;
+}
+
+/**
  * Tests whether a link uses angle brackets, possibly embed:
  * `[title](<link>)`, `![title](<link>)`.
  *
@@ -2531,6 +2578,54 @@ export function hasLeadingSlash(link: string): boolean {
 export function hasWikilinkSyntax(link: string): boolean {
   const parseLinkResult = parseLink(link);
   return parseLinkResult?.isWikilink ?? false;
+}
+
+/**
+ * Replaces the caption of one link, when the link carries exactly the given old caption.
+ *
+ * Only the caption changes: the target, the subpath, the angle brackets, the encoding and the title are kept as
+ * written. A Markdown-style caption is compared unescaped and written escaped. A wikilink whose new caption equals its
+ * link text becomes a bare wikilink, as {@link generateMarkdownLink} would write it.
+ *
+ * @param params - The link and the two captions.
+ * @returns The link with the new caption, or `null` when the link does not carry the old caption, is an external
+ *   link, or is a wikilink whose new caption a wikilink alias cannot carry (`]]` or a line break).
+ */
+export function replaceLinkCaption(params: ReplaceLinkCaptionParams): null | string {
+  const { link, newCaption, oldCaption } = params;
+  const parseLinkResult = parseLink(link);
+  if (!parseLinkResult || parseLinkResult.isExternal || parseLinkResult.raw !== link) {
+    return null;
+  }
+
+  const embedPrefix = parseLinkResult.isEmbed ? '!' : '';
+
+  if (parseLinkResult.isWikilink) {
+    const aliasSuffix = `|${oldCaption}]]`;
+    if (parseLinkResult.alias !== oldCaption || !link.endsWith(aliasSuffix)) {
+      return null;
+    }
+
+    const head = link.slice(0, -aliasSuffix.length);
+    const linkText = head.slice(`${embedPrefix}[[`.length);
+    if (newCaption === linkText) {
+      return `${head}]]`;
+    }
+
+    // A wikilink alias has no escape for `]]` or a line break, so such a caption cannot be written into one.
+    return WIKILINK_ALIAS_UNSAFE_REG_EXP.test(newCaption) ? null : `${head}|${newCaption}]]`;
+  }
+
+  if ((parseLinkResult.unescapedAlias ?? parseLinkResult.alias) !== oldCaption) {
+    return null;
+  }
+
+  /* v8 ignore start -- A parsed Markdown-style link with a caption always starts with that caption. */
+  const captionPrefix = `${embedPrefix}[${parseLinkResult.alias ?? ''}](`;
+  return link.startsWith(captionPrefix)
+    ? `${embedPrefix}[${escapeAlias(newCaption)}](${link.slice(captionPrefix.length)}`
+    : null;
+  /* v8 ignore stop */
 }
 
 /**
@@ -3178,30 +3273,6 @@ function getLinkConfig(params: GenerateMarkdownLinkParams): LinkConfig {
     shouldUseLeadingSlashForAbsolutePaths: params.shouldUseLeadingSlashForAbsolutePaths
       ?? (params.originalLink ? hasLeadingSlash(params.originalLink) : undefined) ?? false
   };
-}
-
-/**
- * The name a link caption shows for a file: the title property's value for a Markdown note that has one, else the
- * folder's name for a Markdown folder note, else the base name.
- *
- * @param params - The file, the title property, and optionally the folder-note setup to judge it by.
- * @returns The display name.
- */
-function getLinkDisplayName(params: GetLinkDisplayNameParams): string {
-  const { file } = params;
-  if (isMarkdownFile(file)) {
-    const title = getTitlePropertyValue(params);
-    if (title !== null) {
-      return title;
-    }
-
-    const folder = getFolderNoteFolder(params);
-    if (folder) {
-      return folder.name;
-    }
-  }
-
-  return file.basename;
 }
 
 async function getReferenceDefinitionFileChanges(params: GetReferenceDefinitionFileChangesParams): Promise<FileChange[]> {
