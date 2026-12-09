@@ -348,6 +348,7 @@ beforeAll(async () => {
 
       Reflect.set(
         window,
+        // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- An integration-test fixture; it moves to the harness fixture record once a harness release carries it.
         '__subpathFormatFixture',
         {
           creatorCalls,
@@ -370,6 +371,7 @@ afterAll(async () => {
   await evalInObsidian({
     async callback({ app, constants }): Promise<void> {
       window.__subpathFormatFixture?.dispose();
+      // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- An integration-test fixture; it moves to the harness fixture record once a harness release carries it.
       Reflect.deleteProperty(window, '__subpathFormatFixture');
       const folder = app.vault.getFolderByPath(constants.FOLDER);
       if (folder) {

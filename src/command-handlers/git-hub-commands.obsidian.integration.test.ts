@@ -19,6 +19,7 @@ describe('GitHub community commands', () => {
         const urls: string[] = [];
         const originalOpen = window.open;
         // Capture the external-navigation boundary so the test does not launch the user's browser.
+        // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Stubs a global the host or the DOM owns; nothing new is defined.
         window.open = (url): null => {
           urls.push(String(url));
           return null;
@@ -46,6 +47,7 @@ describe('GitHub community commands', () => {
         }
 
         function restoreOpen(): void {
+          // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Stubs a global the host or the DOM owns; nothing new is defined.
           window.open = originalOpen;
         }
       }

@@ -122,6 +122,7 @@ function setupCreateFragmentGlobal(): CreateFragmentGlobalResult {
 
   const originalCreateFragment = createFragment;
 
+  // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Stubs a global the host or the DOM owns; nothing new is defined.
   globalThis.createFragment = vi.fn((callback?: (f: DocumentFragment) => void): DocumentFragment => {
     const fragment = originalCreateFragment(callback);
     lastFragment = fragment;
@@ -130,6 +131,7 @@ function setupCreateFragmentGlobal(): CreateFragmentGlobalResult {
 
   return {
     cleanup: (): void => {
+      // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Stubs a global the host or the DOM owns; nothing new is defined.
       globalThis.createFragment = originalCreateFragment;
     },
     getLastFragment: (): DocumentFragment | null => lastFragment

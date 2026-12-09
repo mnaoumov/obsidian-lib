@@ -149,6 +149,7 @@ describe('renderCallout', () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
+    // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Stubs a global the host or the DOM owns; nothing new is defined.
     globalThis.IntersectionObserver = castTo<typeof IntersectionObserver>(
       vi.fn(function MockIntersectionObserver(this: IntersectionObserver, callback: IntersectionObserverCallback) {
         intersectionCallback = callback;
@@ -427,6 +428,7 @@ describe('getModifier (tested indirectly through renderCallout)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
+    // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Stubs a global the host or the DOM owns; nothing new is defined.
     globalThis.IntersectionObserver = castTo<typeof IntersectionObserver>(vi.fn(function MockIntersectionObserver(this: IntersectionObserver) {
       Object.assign(this, {
         disconnect: vi.fn(),

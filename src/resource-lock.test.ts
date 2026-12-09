@@ -1024,7 +1024,7 @@ describe('lock type-attempt flash', () => {
     const createOscillatorMock = vi.fn(() => ({ connect: vi.fn(), frequency: { value: 0 }, start: startMock, stop: vi.fn(), type: '' }));
     const fakeAudioContext = { createGain: vi.fn(() => ({ connect: vi.fn(), gain: { value: 0 } })), createOscillator: createOscillatorMock, currentTime: 0, destination: {} };
     const originalAudioContext = window.AudioContext;
-    // eslint-disable-next-line prefer-arrow-callback -- vitest needs a real function (not an arrow) to construct via `new`.
+    // eslint-disable-next-line prefer-arrow-callback, typescript-dev-toolkit/no-top-level-global -- vitest needs a real function (not an arrow) to construct via `new`. Stubs a global the host or the DOM owns; nothing new is defined.
     window.AudioContext = castTo<typeof AudioContext>(vi.fn(function fakeAudioContextCtor() {
       return fakeAudioContext;
     }));
@@ -1034,6 +1034,7 @@ describe('lock type-attempt flash', () => {
       view.contentEl.dispatchEvent(new Event('beforeinput', { bubbles: true }));
       view.contentEl.dispatchEvent(new Event('beforeinput', { bubbles: true }));
     } finally {
+      // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Stubs a global the host or the DOM owns; nothing new is defined.
       window.AudioContext = originalAudioContext;
     }
 

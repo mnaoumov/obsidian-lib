@@ -56,7 +56,9 @@ describe('all-window registrations', () => {
         const cleaned = new Set<Window>();
         try {
           await waitUntil({ message: 'existing popout ready', predicate: () => firstWindow.document.readyState === 'complete' });
+          // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Obsidian owns this global; the code resets it and defines nothing new.
           window.activeWindow = firstWindow;
+          // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Obsidian owns this global; the code resets it and defines nothing new.
           window.activeDocument = firstWindow.document;
           forEachWindow({
             app,
@@ -102,7 +104,9 @@ describe('all-window registrations', () => {
         } finally {
           owner.unload();
           mainWindow.document.body.classList.remove(className);
+          // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Obsidian owns this global; the code resets it and defines nothing new.
           window.activeWindow = mainWindow;
+          // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Obsidian owns this global; the code resets it and defines nothing new.
           window.activeDocument = mainWindow.document;
           secondLeaf?.detach();
           firstLeaf.detach();

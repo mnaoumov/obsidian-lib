@@ -99,7 +99,9 @@ describe('switchToMainWindow', () => {
               // Every later test in this SHARED instance builds its UI in `activeDocument`, so leaving them
               // there makes unrelated modal and popover files render into a dead window and time out.
               const mainWindow = getMainWindow(app);
+              // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Obsidian owns this global; the code resets it and defines nothing new.
               window.activeWindow = mainWindow;
+              // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Obsidian owns this global; the code resets it and defines nothing new.
               window.activeDocument = mainWindow.document;
             }
           }

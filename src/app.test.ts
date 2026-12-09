@@ -17,11 +17,13 @@ interface GlobalThisWithApp {
 
 describe('getApp', () => {
   afterEach(() => {
+    // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Stubs a global the host or the DOM owns; nothing new is defined.
     delete (globalThis as Partial<GlobalThisWithApp>).app;
   });
 
   it('should return globalThis.app when it exists', () => {
     const mockApp = { vault: {} };
+    // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Stubs a global the host or the DOM owns; nothing new is defined.
     (globalThis as Partial<GlobalThisWithApp>).app = mockApp;
     // eslint-disable-next-line @typescript-eslint/no-deprecated, import-x/no-deprecated -- Testing `getApp()`.
     expect(getApp()).toBe(mockApp);

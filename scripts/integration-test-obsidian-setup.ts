@@ -63,7 +63,9 @@ afterEach(async () => {
         return;
       }
 
+      // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Obsidian owns this global; the code resets it and defines nothing new.
       window.activeWindow = mainWindow;
+      // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Obsidian owns this global; the code resets it and defines nothing new.
       window.activeDocument = mainWindow.document;
     }
   });
