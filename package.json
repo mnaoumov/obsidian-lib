@@ -343,6 +343,7 @@
     "lint:md": "jiti scripts/lint-md.ts",
     "lint:md:fix": "jiti scripts/lint-md-fix.ts",
     "prepare": "jiti scripts/prepare.ts",
+    "release": "jiti scripts/version.ts",
     "smoke:pack": "jiti scripts/smoke-pack.ts",
     "spellcheck": "jiti scripts/spellcheck.ts",
     "test": "jiti scripts/test.ts",
@@ -351,8 +352,7 @@
     "test:integration:android": "jiti scripts/test-integration.ts obsidian-integration-tests:android",
     "test:canaries": "jiti scripts/test-canaries.ts",
     "test:mutation": "jiti scripts/test-mutation.ts",
-    "test:watch": "jiti scripts/test-watch.ts",
-    "version": "jiti scripts/version.ts"
+    "test:watch": "jiti scripts/test-watch.ts"
   },
   "overrides": {
     "@astrojs/starlight": "$@astrojs/starlight",

@@ -1,7 +1,7 @@
 /**
  * @file
  *
- * The release entry point: `npm run version '--' <type> [flags]`.
+ * The release entry point: `npm run release '--' <type> [flags]`.
  *
  * The generic release bumps the version, settles `CHANGELOG.md`, commits, tags, pushes and creates the GitHub
  * release. The release carries no assets: the package is distributed through NPM, which
