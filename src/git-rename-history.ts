@@ -7,7 +7,20 @@
  * when a command runs. Call that runner only behind `Platform.isDesktopApp`.
  */
 
-import type { GitRename } from './broken-link-candidates.ts';
+/**
+ * A rename recorded in the vault's git history.
+ */
+export interface GitRename {
+  /**
+   * The abbreviated hash of the commit that made the last rename of the chain.
+   */
+  readonly commit: string;
+
+  /**
+   * The vault path the file was last renamed to.
+   */
+  readonly newPath: string;
+}
 
 /**
  * Runs `git` with the given arguments in the vault's folder.
