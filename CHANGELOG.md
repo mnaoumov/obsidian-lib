@@ -1,5 +1,46 @@
 # CHANGELOG
 
+## 13.2.0
+
+This release has 12 new features, 7 fixes and 9 documentation changes. 20 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
+
+### New
+
+- **components:** add a file decoration provider component
+- **events:** wait for an AsyncEvents source too, through the source's once
+- **link:** default link alias from a title property
+- **plugin:** order shared extension points explicitly, not by load order
+- **plugin:** offer to disable or uninstall a provider left without dependents
+- **plugin-gate:** name the required API range or minimum and the installed version
+- **events:** add waitForEvent and use it in ensureMetadataCacheReady
+- **metadata-cache:** wait for the cache to finish indexing before plugin indexing
+- **validation:** show validation messages persistently under the field
+- typed helpers for the first loaded leaf and view of a type
+- read and resolve HTML resource src the way the reading view does
+- **plugin:** show a changelog notice after a plugin update
+
+### Fixed
+
+- **data-stores:** tolerate a retired root deleted while its history is copied
+- **demo-vault-helper:** set up Folder Notes even when a registry drops it
+- **settings:** show the command name alone in a command switch row
+- **settings:** show a command switch row whatever the registration order
+- **rename:** rewrite links of a case-only rename directly, with no temporary name
+- show the Open demo vault command name as one code span
+- **embeddable-markdown-editor:** take the active editor when focused in a window without OS focus
+
+### Documentation
+
+- **agents:** name Vault Caretaker, the renamed Vault Problems
+- **cross-plugin-apis:** state the costs of a plugin dependency and when a shared layer fits
+- **readme:** move the issue-filing block into the Support section
+- **workspace:** link the obsidian.d.ts fix beside the rootSplit casts
+- link the README guides to the docs site
+- add the README Support section with the Buy Me a Coffee button
+- write the remaining command names as code
+- write core and shared command names as code
+- write command names as one code span
+
 ## 13.1.0
 
 This release has 4 new features and 1 documentation change. 2 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
