@@ -49,13 +49,6 @@
       "expect": "~10.2.4",
       "manualCheck": "Remove the override when @stryker-mutator/core admits minimatch >=11.0.8, then reinstall and rerun npm audit and npm run test:mutation on one module."
     },
-    "@ts-morph/common": {
-      "section": "overrides",
-      "why": "A nested override, { \"minimatch\": \"^11.0.8\" }, clearing GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (minimatch <11.0.8) for @ts-morph/common 0.29 alone, which declares minimatch ^10.0.1 and calls only minimatch() / new Minimatch().match(), which minimatch 11 keeps (P21 note minimatch-11-scoped-override.md). Scoped rather than global because other packages in the tree need minimatch 3 or 5, which the advisories do not cover.",
-      "check": "node -e \"process.stdout.write(JSON.parse(require('node:fs').readFileSync('node_modules/@ts-morph/common/package.json','utf8')).dependencies['minimatch'])\"",
-      "expect": "^10.0.1",
-      "manualCheck": "Remove the override when @ts-morph/common admits minimatch >=11.0.8, then reinstall and rerun npm audit and npm run build."
-    },
     "deepmerge-ts": {
       "section": "overrides",
       "why": "Keep the Webdriver integration tooling on the patched 8.x line.",
@@ -93,13 +86,6 @@
       "why": "Keep transitive TOML parsers on a patched release; https://github.com/advisories/GHSA-r4xh-jqrq-34v2 affects versions through 1.8.0.",
       "check": null,
       "manualCheck": "Check all parent TOML parser ranges against npm audit; remove the override when every parent admits a patched release."
-    },
-    "type-fest": {
-      "section": "dependencies",
-      "why": "Keeps one type-fest copy with @mnaoumov/typescript-lib, a runtime dependency of this package that depends on type-fest ^5.10.0. The harness peer admits ^6 since obsidian-integration-testing 18.2.0, so typescript-lib is the remaining reason. 5.10.0 is the last 5.x release, so the exact pin resolves exactly as ^5.10.0 would for consumers.",
-      "check": "npm view @mnaoumov/typescript-lib@latest dependencies.type-fest",
-      "expect": "^5.10.0",
-      "manualCheck": "When typescript-lib moves to type-fest 6, move this dependency to ^6 and run the gate, including tsc over the public declarations."
     },
     "typedoc": {
       "section": "overrides",
