@@ -327,6 +327,7 @@
     "build:types": "jiti scripts/build-types.ts",
     "build:validate-declarations": "jiti scripts/build-validate-declarations.ts",
     "build:validate-dependencies": "jiti scripts/build-validate-dependencies.ts",
+    "check:dependencies": "jiti scripts/check-dependencies.ts",
     "commit": "jiti scripts/commit.ts",
     "docs:build": "jiti scripts/docs-build.ts",
     "docs:check-snippets": "jiti scripts/docs-check-snippets.ts",
@@ -361,7 +362,8 @@
     },
     "@puppeteer/browsers": "^3.3.1",
     "@stryker-mutator/core": {
-      "minimatch": "^11.0.8"
+      "minimatch": "^11.0.8",
+      "qs": "^6.16.1"
     },
     "@vitest/coverage-v8": "$@vitest/coverage-v8",
     "deepmerge-ts": "^8.0.2",
@@ -465,5 +467,12 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "allowScripts": {
+    "@parcel/watcher": false,
+    "dprint": false,
+    "edgedriver": false,
+    "esbuild": false,
+    "geckodriver": false
   }
 }
