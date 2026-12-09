@@ -26,6 +26,8 @@ Share one loaded component per key among several panels, and unload it after the
 
 Let users group a plugin's context-menu commands under one submenu and show or hide each of them, from a settings section the tab adds by itself, with [command switches](https://mnaoumov.dev/obsidian-lib/guides/command-switches/).
 
+Show a badge, a color and a tooltip on File Explorer items, merged with the decorations of other plugins, with [file decorations](https://mnaoumov.dev/obsidian-lib/guides/file-decorations/).
+
 Tell users once, after an update, what changed, with a non-blocking notice and a per-plugin `Show changelog on` setting, with the [changelog notice](https://mnaoumov.dev/obsidian-lib/guides/changelog-notice/).
 
 ## Where it fits
