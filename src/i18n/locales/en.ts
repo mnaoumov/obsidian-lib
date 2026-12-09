@@ -78,6 +78,15 @@ export const en = {
       submenuDescription: 'Whether the commands this plugin adds to a context menu (the editor menu, the margin menu, and the file and folder menus) are grouped under one entry that opens them as a submenu. With it off, every command is listed in the menu itself.',
       submenuName: 'Group commands into a submenu'
     },
+    coreCommandReplacement: {
+      conflict: '{{ownerPluginName}} already replaces the built-in command {{coreCommandId}}, so {{pluginName}} leaves it to that plugin.',
+      disable: 'Disable the built-in {{featureName}}',
+      keepBoth: 'Keep both',
+      notice: '{{pluginName}} can replace the built-in {{featureName}}: its hotkeys and commands then open {{pluginName}} instead, and the built-in commands leave the command palette.',
+      replace: 'Replace the built-in {{featureName}} (recommended)',
+      settingDescription: 'The hotkeys of the built-in commands {{commandNames}} open this plugin\'s commands instead, and the built-in commands leave the command palette. The Hotkeys settings still list them.',
+      settingName: 'Replace the built-in {{featureName}}'
+    },
     dataview: {
       itemsPerPage: 'Items per page:',
       jumpToPage: 'Jump to page:',
