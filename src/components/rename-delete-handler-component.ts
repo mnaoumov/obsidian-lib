@@ -179,6 +179,14 @@ export interface RenameDeleteHandlerSettings {
    * Whether to update file name aliases when a note is renamed.
    */
   readonly shouldUpdateFileNameAliases: boolean;
+
+  /**
+   * The frontmatter property whose value captions a link to a renamed note, passed to the link updates as their
+   * `titleProperty`. It applies only while {@link shouldUpdateFileNameAliases} is on: an alias equal to the old base
+   * name becomes the title, and an alias-less wikilink gains it as an alias. `''` or `undefined` reads no property, so
+   * links keep the file name as before.
+   */
+  readonly titleProperty?: string;
 }
 
 interface HandledRenameKey {
@@ -1080,7 +1088,8 @@ class RenameHandler {
             newTargetPathOrFile: newAttachmentPath,
             oldTargetPathOrFile: oldAttachmentPath,
             reference,
-            shouldUpdateFileNameAlias: settings.shouldUpdateFileNameAliases
+            shouldUpdateFileNameAlias: settings.shouldUpdateFileNameAliases,
+            titleProperty: settings.titleProperty
           }));
         },
         resourceLockComponent: this.resourceLockComponent,
@@ -1099,7 +1108,8 @@ class RenameHandler {
           pluginNoticeComponent,
           resourceLockComponent: this.resourceLockComponent,
           shouldFailOnMissingFile: false,
-          shouldUpdateFileNameAlias: settings.shouldUpdateFileNameAliases
+          shouldUpdateFileNameAlias: settings.shouldUpdateFileNameAliases,
+          titleProperty: settings.titleProperty
         }));
         this.abortSignal.throwIfAborted();
       }
