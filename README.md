@@ -26,6 +26,8 @@ Share one loaded component per key among several panels, and unload it after the
 
 Let users group a plugin's context-menu commands under one submenu and show or hide each of them, from a settings section the tab adds by itself, with [command switches](https://mnaoumov.dev/obsidian-lib/guides/command-switches/).
 
+Tell users once, after an update, what changed, with a non-blocking notice and a per-plugin `Show changelog on` setting, with the [changelog notice](https://mnaoumov.dev/obsidian-lib/guides/changelog-notice/).
+
 ## Where it fits
 
 It is one of five packages that replace [`obsidian-dev-utils`](https://github.com/mnaoumov/obsidian-dev-utils): [`@mnaoumov/typescript-lib`](https://github.com/mnaoumov/typescript-lib), [`@mnaoumov/typescript-test-toolkit`](https://github.com/mnaoumov/typescript-test-toolkit), [`@mnaoumov/typescript-dev-toolkit`](https://github.com/mnaoumov/typescript-dev-toolkit), [`@mnaoumov/obsidian-lib`](https://github.com/mnaoumov/obsidian-lib) and [`@mnaoumov/obsidian-dev-toolkit`](https://github.com/mnaoumov/obsidian-dev-toolkit). It depends on [`@mnaoumov/typescript-lib`](https://github.com/mnaoumov/typescript-lib). It moved here from that repository with its history.
