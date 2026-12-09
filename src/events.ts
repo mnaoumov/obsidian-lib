@@ -12,8 +12,8 @@
 
 import type {
   AsyncEventRef,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- We need to import `AsyncEvents` to use it in the tsdocs.
   AsyncEvents,
-  AsyncEventsBase,
   AsyncEventSource,
   CallbackArguments,
   GenericAsyncEventSource
@@ -150,15 +150,13 @@ type AsyncEventArgumentsOf<Source extends GenericAsyncEventSource, EventName ext
   : never;
 
 /**
- * The event map of an {@link AsyncEventSource}. An {@link EventsAsyncEventSource}, an {@link AsyncEvents} instance and an
- * {@link AsyncEventsBase} subclass are matched by their class first, because their event map cannot be inferred
- * structurally from their generic methods.
+ * The event map of an {@link AsyncEventSource}. An {@link EventsAsyncEventSource} is matched by its class first; any
+ * other source, an {@link AsyncEvents} instance included, carries its event map on the {@link AsyncEventSource} phantom
+ * marker, so it is inferred from there.
  *
  * @typeParam Source - The {@link AsyncEventSource} type.
  */
 type AsyncEventMapOf<Source extends GenericAsyncEventSource> = Source extends EventsAsyncEventSource<infer EventsSource> ? EventsAsyncEventMap<EventsSource>
-  : Source extends AsyncEvents<infer EventMap> ? EventMap
-  : Source extends AsyncEventsBase<infer EventMap> ? EventMap
   : Source extends AsyncEventSource<infer EventMap> ? EventMap
   : never;
 
@@ -466,8 +464,8 @@ export function waitForEvent<Source extends Events, EventName extends EventNameO
  * `PluginBase`, a settings component), then unregisters the handler. The same contract as the Obsidian overload:
  * resolves with the event's arguments, rejects with the abort signal's reason, and unregisters on either ending.
  *
- * The wait goes through the source's own `once`, so an aborted wait is only as clean as that `once`'s `offref`:
- * `AsyncEvents` from `@mnaoumov/typescript-lib` 4.1.0 keeps an internal cleanup listener until the event next fires.
+ * The wait goes through the source's own `once`, so an aborted wait is only as clean as that `once`'s `offref`;
+ * `AsyncEvents` leaves no listener behind.
  *
  * @typeParam Source - The {@link AsyncEventSource} type.
  * @typeParam EventName - The event name.
