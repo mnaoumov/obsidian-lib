@@ -108,6 +108,14 @@ interface RenameTestResult {
   readonly hasOldFile: boolean;
 }
 
+/**
+ * Input of a titleProperty rename test.
+ */
+interface TitlePropertyRenameInput {
+  readonly [key: string]: unknown;
+  readonly titleProperty: string;
+}
+
 describe('rename-delete-handler', () => {
   describe('file operations', () => {
     it('should rename a file in the vault', async () => {
@@ -156,6 +164,81 @@ describe('rename-delete-handler', () => {
       });
 
       expect(isFolderGone).toBe(true);
+    });
+  });
+
+  describe('titleProperty setting', () => {
+    it.each([
+      {
+        expectedLines: ['[[rdh-title-new]]', '[[rdh-title-new]]', '[[rdh-title-new|Custom]]'],
+        titleProperty: ''
+      },
+      {
+        expectedLines: ['[[rdh-title-new|My Title]]', '[[rdh-title-new|My Title]]', '[[rdh-title-new|Custom]]'],
+        titleProperty: 'title'
+      }
+    ])('should caption the backlinks of a renamed titled note with titleProperty \'$titleProperty\'', async ({ expectedLines, titleProperty }) => {
+      const referencingNoteContent = await evalInObsidian<TitlePropertyRenameInput, string>({
+        async callback({ app, lib: { AbortSignalComponent, flushQueue, PluginNoticeComponent, RenameDeleteHandlerComponent, useVaultConfig, waitUntil }, titleProperty: settingTitleProperty }) {
+          const ROOT = 'rdh-title-rename';
+          const OLD_NOTE = `${ROOT}/rdh-title-old.md`;
+          const NEW_NOTE = `${ROOT}/rdh-title-new.md`;
+          const REFERENCING_NOTE = `${ROOT}/referencing.md`;
+          const WAIT_TIMEOUT_IN_MILLISECONDS = 12_000;
+
+          if (app.vault.getAbstractFileByPath(ROOT)) {
+            throw new Error('The titleProperty rename fixture already exists.');
+          }
+          const vaultConfigOverride = await useVaultConfig({ values: { newLinkFormat: 'shortest', useMarkdownLinks: false } });
+
+          const handlerComponent = new RenameDeleteHandlerComponent({
+            abortSignalComponent: new AbortSignalComponent('rdh-title-rename-test'),
+            app,
+            pluginNoticeComponent: new PluginNoticeComponent({ app, pluginName: 'RDH Title Rename Test' }),
+            resourceLockComponent: null,
+            settingsBuilder: (): Partial<RenameDeleteHandlerSettings> => ({
+              isNote: (path: string): boolean => path.endsWith('.md'),
+              shouldHandleRenames: true,
+              shouldUpdateFileNameAliases: true,
+              titleProperty: settingTitleProperty
+            })
+          });
+          handlerComponent.load();
+
+          try {
+            await app.vault.createFolder(ROOT);
+            const note = await app.vault.create(OLD_NOTE, '---\ntitle: My Title\n---\n# Body\n');
+            const referencingNote = await app.vault.create(
+              REFERENCING_NOTE,
+              '[[rdh-title-old]]\n[[rdh-title-old|rdh-title-old]]\n[[rdh-title-old|Custom]]\n'
+            );
+            await waitUntil({
+              message: 'the title and the three links indexed by the metadata cache',
+              predicate: () =>
+                app.metadataCache.getFileCache(note)?.frontmatter?.['title'] === 'My Title'
+                && app.metadataCache.resolvedLinks[REFERENCING_NOTE]?.[OLD_NOTE] === 3,
+              timeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
+            });
+
+            await app.fileManager.renameFile(note, NEW_NOTE);
+            // The second drain covers renames a first-round operation makes itself.
+            await flushQueue();
+            await flushQueue();
+
+            return await app.vault.read(referencingNote);
+          } finally {
+            handlerComponent.unload();
+            await vaultConfigOverride.restore();
+            const root = app.vault.getAbstractFileByPath(ROOT);
+            if (root) {
+              await app.vault.delete(root, true);
+            }
+          }
+        },
+        input: { titleProperty }
+      });
+
+      expect(referencingNoteContent.trimEnd().split('\n')).toEqual(expectedLines);
     });
   });
 
