@@ -1,5 +1,28 @@
 # CHANGELOG
 
+## 14.0.0
+
+This release has 1 breaking change, 3 new features, 1 fix and 2 documentation changes. 7 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
+
+### Breaking changes
+
+- remove the broken-link-candidates and misplaced-attachment modules
+
+### New
+
+- **components:** forward a titleProperty setting through RenameDeleteHandlerComponent
+- **components:** refresh link captions when a title changes
+- **components:** add CoreCommandReplacementComponent
+
+### Fixed
+
+- **data-stores:** read local store entries in batches, not one long main-thread task
+
+### Documentation
+
+- **readme:** link the file decorations guide
+- link the changelog notice guide from the README
+
 ## 13.2.0
 
 This release has 12 new features, 7 fixes and 9 documentation changes. 20 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
