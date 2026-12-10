@@ -25,12 +25,23 @@ const LARGE_STORE_TEST_TIMEOUT_IN_MILLISECONDS = 180_000;
  */
 const SEED_BATCH_SIZE = 5000;
 
+interface LongTaskMeasurement {
+  readonly batched: number;
+  readonly singleRequest: number;
+}
+
 interface ReadMeasurement {
   readonly count: number;
   readonly cursorRead: number;
   readonly entriesRead: number;
   readonly isSameOrder: boolean;
 }
+
+/*
+ * The longest main-thread task `entries()` may cause. Chromium reports a long task from 50 ms; an Obsidian start-up
+ * logged the single-request read's `success` handler at up to 3 s (T9323-P53's console, AMC 2.12.0).
+ */
+const MAX_BATCHED_READ_TASK_IN_MILLISECONDS = 200;
 
 interface ResetMeasurement {
   readonly elapsed: number;
@@ -124,6 +135,7 @@ describe('LocalDataStore in Obsidian', () => {
     try {
       await seed(largeStoreId);
       const reads = await measureReads(largeStoreId);
+      const longTasks = await measureLongTasks(largeStoreId);
       const perKey = await measureReset(largeStoreId, false);
       await seed(largeStoreId);
       const clearing = await measureReset(largeStoreId, true);
@@ -132,6 +144,8 @@ describe('LocalDataStore in Obsidian', () => {
         clearingReset: Math.round(clearing.elapsed),
         cursorRead: Math.round(reads.cursorRead),
         entriesRead: Math.round(reads.entriesRead),
+        longestBatchedReadTask: Math.round(longTasks.batched),
+        longestSingleRequestReadTask: Math.round(longTasks.singleRequest),
         perKeyReset: Math.round(perKey.elapsed)
       };
       process.stdout.write(`LocalDataStore at ${String(RECORD_COUNT)} records (ms): ${JSON.stringify(timings)}\n`);
@@ -141,6 +155,7 @@ describe('LocalDataStore in Obsidian', () => {
       expect(perKey.remaining).toEqual([['marker', 2]]);
       expect(clearing.remaining).toEqual([['marker', 2]]);
       expect(timings.clearingReset).toBeLessThan(timings.perKeyReset);
+      expect(longTasks.batched).toBeLessThan(MAX_BATCHED_READ_TASK_IN_MILLISECONDS);
     } finally {
       await evalInObsidian({
         async callback({ app, lib: { LocalDataStore }, pluginId, storeId }) {
@@ -153,6 +168,46 @@ describe('LocalDataStore in Obsidian', () => {
     }
   });
 });
+
+/*
+ * The longest task observed while `entries()` reads the store in its default batches, and while it reads it in one
+ * request (a batch as large as the store), which is what every read did before batching.
+ */
+async function measureLongTasks(largeStoreId: string): Promise<LongTaskMeasurement> {
+  return await evalInObsidian({
+    async callback({ app, lib: { LocalDataStore }, pluginId, recordCount, storeId }) {
+      const store = await LocalDataStore.open({ pluginId, storeId, vaultId: app.appId });
+      async function longestTask(read: () => Promise<unknown>): Promise<number> {
+        const durations: number[] = [];
+        const observer = new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            durations.push(entry.duration);
+          }
+        });
+        observer.observe({ type: 'longtask' });
+        await read();
+        // Give the observer the task that settled the read before taking its records.
+        await new Promise((resolve) => {
+          setTimeout(resolve, 0);
+        });
+        for (const entry of observer.takeRecords()) {
+          durations.push(entry.duration);
+        }
+        observer.disconnect();
+        return Math.max(0, ...durations);
+      }
+      try {
+        // The reads measured before this one have warmed the store, so neither measurement pays its first open.
+        const singleRequest = await longestTask(async () => await store.entries({ batchSize: recordCount }));
+        const batched = await longestTask(async () => await store.entries());
+        return { batched, singleRequest };
+      } finally {
+        store.close();
+      }
+    },
+    input: { pluginId: PLUGIN_ID, recordCount: RECORD_COUNT, storeId: largeStoreId }
+  });
+}
 
 async function measureReads(largeStoreId: string): Promise<ReadMeasurement> {
   return await evalInObsidian({

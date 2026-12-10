@@ -58,6 +58,18 @@ export interface LocalDataStoreCommitParams {
 }
 
 /**
+ * Options of {@link LocalDataStore.entries}.
+ */
+export interface LocalDataStoreEntriesOptions {
+  /**
+   * The most records one IndexedDB request reads, and so one `success` event deserializes.
+   *
+   * @default {@link LOCAL_DATA_STORE_ENTRIES_BATCH_SIZE}
+   */
+  readonly batchSize?: number;
+}
+
+/**
  * Parameters for opening a local store.
  */
 export interface LocalDataStoreOpenParams {
@@ -65,6 +77,15 @@ export interface LocalDataStoreOpenParams {
    * IndexedDB implementation, injectable for tests.
    */
   readonly factory?: IDBFactory;
+  /**
+   * The `IDBKeyRange` class of {@link LocalDataStoreOpenParams.factory}, injectable for tests.
+   *
+   * {@link LocalDataStore.entries} needs it to resume after a batch. With neither it nor a global `IDBKeyRange`, the
+   * whole store is read in one request.
+   *
+   * @default The global `IDBKeyRange`.
+   */
+  readonly keyRange?: typeof IDBKeyRange;
   /**
    * Plugin manifest id.
    */
@@ -78,6 +99,15 @@ export interface LocalDataStoreOpenParams {
    */
   readonly vaultId: string;
 }
+
+/**
+ * The default number of records {@link LocalDataStore.entries} reads per IndexedDB request.
+ *
+ * Chromium deserializes a request's whole result inside its `success` event, on the main thread. One request over a
+ * store of tens of thousands of records blocked an Obsidian start-up for up to 3 s at a time, so the records are read
+ * in batches, and other tasks run between two batches.
+ */
+export const LOCAL_DATA_STORE_ENTRIES_BATCH_SIZE = 500;
 
 /**
  * A local store holds structured-cloneable values; it never writes to the vault.
@@ -95,7 +125,7 @@ export class LocalDataStore {
 
   private closeReason: LocalDataStoreCloseReason | null = null;
 
-  private constructor(private readonly database: IDBDatabase) {
+  private constructor(private readonly database: IDBDatabase, private readonly keyRange: null | typeof IDBKeyRange) {
     database.onversionchange = (): void => {
       this.markClosed(LocalDataStoreCloseReason.VersionChange);
       database.close();
@@ -123,7 +153,7 @@ export class LocalDataStore {
         reject(new Error('Could not open local data store', { cause: request.error }));
       });
       request.onsuccess = (): void => {
-        resolve(new LocalDataStore(request.result));
+        resolve(new LocalDataStore(request.result, params.keyRange ?? getGlobalKeyRange()));
       };
     });
   }
@@ -180,26 +210,44 @@ export class LocalDataStore {
   /**
    * Reads all records in key order.
    *
+   * The records are read in batches of {@link LocalDataStoreEntriesOptions.batchSize}, chained in one readonly
+   * transaction, so every batch sees the same snapshot and no single `success` event deserializes the whole store.
+   *
+   * @param options - Optional batch size.
    * @returns Detached key/value pairs.
    */
-  public async entries(): Promise<[string, unknown][]> {
+  public async entries(options?: LocalDataStoreEntriesOptions): Promise<[string, unknown][]> {
+    const batchSize = options?.batchSize ?? LOCAL_DATA_STORE_ENTRIES_BATCH_SIZE;
+    if (!Number.isSafeInteger(batchSize) || batchSize < 1) {
+      throw new RangeError(`Local data-store batch size must be a positive integer, got ${String(batchSize)}`);
+    }
+    const keyRange = this.keyRange;
+    // Without a key range there is no way to resume after a batch, so the whole store is one request.
+    const count = keyRange ? batchSize : undefined;
     const records: [string, unknown][] = [];
     // Two bulk reads in one transaction see the same snapshot in the same key order, so they pair up by index.
     // A cursor dispatches one event per record instead; at 90,000 records in Obsidian it took 1.5 to 2 times as long.
+    // Each next batch is requested from the previous batch's `success` event, which keeps the transaction active.
     await this.run('readonly', (store) => {
-      const keysRequest = store.getAllKeys();
-      const valuesRequest = store.getAll();
-      valuesRequest.onsuccess = (): void => {
-        const keys = keysRequest.result;
-        const values = valuesRequest.result;
-        for (const [index, key] of keys.entries()) {
-          if (typeof key !== 'string') {
-            throw new TypeError('Local data-store key is not a string');
+      function readBatch(query: IDBKeyRange | null): void {
+        const keysRequest = store.getAllKeys(query, count);
+        const valuesRequest = store.getAll(query, count);
+        valuesRequest.onsuccess = (): void => {
+          const keys = keysRequest.result;
+          const values = valuesRequest.result;
+          for (const [index, key] of keys.entries()) {
+            if (typeof key !== 'string') {
+              throw new TypeError('Local data-store key is not a string');
+            }
+            records.push([key, values[index]]);
           }
-          records.push([key, values[index]]);
-        }
-      };
-      return valuesRequest;
+          const lastKey = keys.at(-1);
+          if (keyRange && keys.length === count && lastKey !== undefined) {
+            readBatch(keyRange.lowerBound(lastKey, true));
+          }
+        };
+      }
+      readBatch(null);
     });
     return records;
   }
@@ -326,4 +374,8 @@ export class LocalDataStoreClosedError extends Error {
     super(`The local data store "${databaseName}" is closed (${reason}), so the operation was not run.`, options);
     this.name = 'LocalDataStoreClosedError';
   }
+}
+
+function getGlobalKeyRange(): null | typeof IDBKeyRange {
+  return typeof IDBKeyRange === 'undefined' ? null : IDBKeyRange;
 }
