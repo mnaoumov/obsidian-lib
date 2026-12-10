@@ -11,6 +11,13 @@
     "obsidian-test-mocks/pinned-versions.json."
   ],
   "pins": {
+    "@astrojs/markdown-satteri": {
+      "section": "devDependencies",
+      "why": "@mnaoumov/typescript-dev-toolkit 14.1.2 declares peerOptional @astrojs/markdown-satteri ^0.4.4, which excludes 0.5.0, so the caret range floated by the dependency sweep does not resolve (ERESOLVE, 2026-12-10).",
+      "check": "npm view @mnaoumov/typescript-dev-toolkit@latest peerDependencies.@astrojs/markdown-satteri",
+      "expect": "^0.4.4",
+      "manualCheck": "Float back to a caret range once @mnaoumov/typescript-dev-toolkit admits 0.5.x, then run the docs build."
+    },
     "@codemirror/state": {
       "section": "devDependencies",
       "why": "Must match Obsidian's exact peer dependency so consumers use one CodeMirror instance.",
@@ -87,6 +94,13 @@
       "why": "https://github.com/advisories/GHSA-238p-pmpm-9mq7 is fixed in 0.18.2; micromark-extension-math still requests the vulnerable ^0.16.0 line. Used by development markdown linting.",
       "check": "npm view micromark-extension-math@latest dependencies.katex",
       "expect": "^0.16.0"
+    },
+    "obsidian-integration-testing": {
+      "section": "devDependencies",
+      "why": "The dev copy cannot float to 19 yet: @mnaoumov/obsidian-dev-toolkit peers @mnaoumov/obsidian-lib up to ^13, so npm installs the published 13.1.0 copy beside this source tree, and its peerOptional obsidian-integration-testing ^18.1.0 refuses 19.0.0 (ERESOLVE, 2026-12-10). This package's own peer already admits ^19.0.0, since 19.0.0 changed no library API.",
+      "check": "node -p \"require('./node_modules/@mnaoumov/obsidian-lib/package.json').peerDependencies['obsidian-integration-testing']\"",
+      "expect": "^18.1.0",
+      "manualCheck": "Float to ^19.0.0 once the obsidian-lib copy npm installs for the toolkit admits 19 (after the toolkit admits obsidian-lib 14), then run the gate and the desktop integration suite."
     },
     "smol-toml": {
       "section": "overrides",
