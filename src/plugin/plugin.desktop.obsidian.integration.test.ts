@@ -91,7 +91,7 @@ describe('PluginBase reloaded during its own load', () => {
         // the `disablePlugin` below has unloaded it, which is the throw under test.
         const mainJs = `
 const { Component } = require('obsidian');
-const { PluginBase } = window.__obsidianLibModule.__merged;
+const { PluginBase } = window.__obsidianDevToolkit.obsidianLibModule.__merged;
 const state = window.__obsidianLibReloadMidLoadTest;
 class ReloadMidLoadTestPlugin extends PluginBase {
   async onloadImpl() {
