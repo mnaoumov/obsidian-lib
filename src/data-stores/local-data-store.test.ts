@@ -3,6 +3,7 @@ import {
   forceCloseDatabase,
   IDBDatabase,
   IDBFactory,
+  IDBKeyRange,
   IDBObjectStore
 } from 'fake-indexeddb';
 import {
@@ -14,6 +15,7 @@ import {
 } from 'vitest';
 
 import {
+  LOCAL_DATA_STORE_ENTRIES_BATCH_SIZE,
   LocalDataStore,
   LocalDataStoreClosedError,
   LocalDataStoreCloseReason
@@ -255,6 +257,57 @@ describe('LocalDataStore', () => {
     });
     await expect(store.get('key')).rejects.toMatchObject({ cause: 'not an error', message: 'Local data-store transaction failed' });
     transaction.mockRestore();
+    store.close();
+  });
+
+  it('reads entries in key-ordered batches, one request pair per batch, from one snapshot', async () => {
+    const store = await LocalDataStore.open({ factory: new IDBFactory(), keyRange: IDBKeyRange, pluginId: 'plugin', storeId: 'cache', vaultId: 'vault' });
+    const expected: [string, unknown][] = [];
+    for (let index = 0; index < 7; index++) {
+      const key = `key-${String(index)}`;
+      expected.push([key, { index }]);
+    }
+    await store.commit({ entries: [...expected].reverse() });
+    const getAll = vi.spyOn(IDBObjectStore.prototype, 'getAll');
+
+    expect(await store.entries({ batchSize: 3 })).toEqual(expected);
+    expect(getAll.mock.calls.map(([, count]) => count)).toEqual([3, 3, 3]);
+
+    getAll.mockClear();
+    // A batch size that divides the store exactly ends on one empty read.
+    expect(await store.entries({ batchSize: 7 })).toEqual(expected);
+    expect(getAll).toHaveBeenCalledTimes(2);
+
+    getAll.mockClear();
+    expect(await store.entries()).toEqual(expected);
+    expect(getAll.mock.calls.map(([, count]) => count)).toEqual([LOCAL_DATA_STORE_ENTRIES_BATCH_SIZE]);
+    store.close();
+  });
+
+  it('reads the whole store in one request when no key range is available', async () => {
+    vi.stubGlobal('IDBKeyRange', undefined);
+    const store = await LocalDataStore.open({ factory: new IDBFactory(), pluginId: 'plugin', storeId: 'cache', vaultId: 'vault' });
+    await store.commit({ entries: [['b', 2], ['a', 1], ['c', 3]] });
+    const getAll = vi.spyOn(IDBObjectStore.prototype, 'getAll');
+    expect(await store.entries({ batchSize: 1 })).toEqual([['a', 1], ['b', 2], ['c', 3]]);
+    expect(getAll).toHaveBeenCalledTimes(1);
+    store.close();
+  });
+
+  it('uses the global key range by default', async () => {
+    vi.stubGlobal('IDBKeyRange', IDBKeyRange);
+    const store = await LocalDataStore.open({ factory: new IDBFactory(), pluginId: 'plugin', storeId: 'cache', vaultId: 'vault' });
+    await store.commit({ entries: [['b', 2], ['a', 1], ['c', 3]] });
+    const getAll = vi.spyOn(IDBObjectStore.prototype, 'getAll');
+    expect(await store.entries({ batchSize: 2 })).toEqual([['a', 1], ['b', 2], ['c', 3]]);
+    expect(getAll).toHaveBeenCalledTimes(2);
+    store.close();
+  });
+
+  it('refuses a batch size that is not a positive integer', async () => {
+    const store = await LocalDataStore.open({ factory: new IDBFactory(), pluginId: 'plugin', storeId: 'cache', vaultId: 'vault' });
+    await expect(store.entries({ batchSize: 0 })).rejects.toThrow(RangeError);
+    await expect(store.entries({ batchSize: 1.5 })).rejects.toThrow('positive integer, got 1.5');
     store.close();
   });
 });
