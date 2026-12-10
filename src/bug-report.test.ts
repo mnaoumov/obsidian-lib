@@ -114,6 +114,8 @@ beforeEach(() => {
   setPlatform({ build: '1.8.10', isDesktopApp: true, isWin: true });
   setProcessVersions({ chrome: '138.0.7204.100', electron: '37.2.0' });
   setUserAgent(DESKTOP_USER_AGENT);
+  // Jsdom 31.1 reports a 1024x768 screen; a test that wants a screen stubs its own.
+  vi.stubGlobal('screen', { height: 0, width: 0 });
 });
 
 afterEach(() => {
