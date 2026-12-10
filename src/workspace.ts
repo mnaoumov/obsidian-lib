@@ -122,16 +122,16 @@ export function switchToMainWindow(app: App): DisposableEx {
 export function switchToWindow(win: Window): DisposableEx {
   const previousActiveWindow = activeWindow;
   const previousActiveDocument = activeDocument;
-  // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window, typescript-dev-toolkit/no-top-level-global -- these are the main window activeWindow and activeDocument globals, which this helper sets and restores. Obsidian owns this global; the code resets it and defines nothing new.
+  // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- these are the main window activeWindow and activeDocument globals, which this helper sets and restores.
   window.activeWindow = win;
-  // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window, typescript-dev-toolkit/no-top-level-global -- these are the main window activeWindow and activeDocument globals, which this helper sets and restores. Obsidian owns this global; the code resets it and defines nothing new.
+  // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- these are the main window activeWindow and activeDocument globals, which this helper sets and restores.
   window.activeDocument = win.document;
 
   return new CallbackDisposable({
     callback: (): void => {
-      // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window, typescript-dev-toolkit/no-top-level-global -- these are the main window activeWindow and activeDocument globals, which this helper sets and restores. Obsidian owns this global; the code resets it and defines nothing new.
+      // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- these are the main window activeWindow and activeDocument globals, which this helper sets and restores.
       window.activeWindow = previousActiveWindow;
-      // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window, typescript-dev-toolkit/no-top-level-global -- these are the main window activeWindow and activeDocument globals, which this helper sets and restores. Obsidian owns this global; the code resets it and defines nothing new.
+      // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- these are the main window activeWindow and activeDocument globals, which this helper sets and restores.
       window.activeDocument = previousActiveDocument;
     }
   });

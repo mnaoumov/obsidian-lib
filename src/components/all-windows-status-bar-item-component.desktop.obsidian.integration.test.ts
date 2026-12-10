@@ -45,9 +45,7 @@ describe('Obsidian popout status bar', () => {
           return popoutDocument.body.querySelector(':scope > .app-container > .status-bar') !== null;
         } finally {
           leaf.detach();
-          // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Obsidian owns this global; the code resets it and defines nothing new.
           window.activeWindow = mainWindow;
-          // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Obsidian owns this global; the code resets it and defines nothing new.
           window.activeDocument = mainWindow.document;
         }
       }

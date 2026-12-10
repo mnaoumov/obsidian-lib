@@ -294,7 +294,6 @@ function createMocks(): Mocks {
   const modes: CodeMirrorModule['modes'] = {};
   const getMode = createGetModeMock();
 
-  // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Stubs a global the host or the DOM owns; nothing new is defined.
   window.CodeMirror = castTo<CodeMirrorModule>({
     defineMode: (name: string, modeFactory: Cm5ModeFactory<unknown>): void => {
       modes[name] = modeFactory;

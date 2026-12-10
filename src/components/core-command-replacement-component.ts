@@ -425,6 +425,7 @@ export class CoreCommandReplacementComponent extends ComponentEx {
       }
     });
 
+    // eslint-disable-next-line obsidian-dev-toolkit/prefer-core-command-replacement-component -- This component is the replacement the rule points to.
     component.registerMethodPatch({
       $object: this.app.commands,
       methodName: 'findCommand',
@@ -434,6 +435,7 @@ export class CoreCommandReplacementComponent extends ComponentEx {
       }
     });
 
+    // eslint-disable-next-line obsidian-dev-toolkit/prefer-core-command-replacement-component -- This component is the replacement the rule points to.
     component.registerMethodPatch({
       $object: this.app.commands,
       methodName: 'listCommands',

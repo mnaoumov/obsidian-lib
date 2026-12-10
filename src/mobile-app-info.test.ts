@@ -14,7 +14,6 @@ import {
 import { getMobileAppInfo } from './mobile-app-info.ts';
 
 function setCapacitor(capacitor: unknown): void {
-  // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Stubs a global the host or the DOM owns; nothing new is defined.
   Object.assign(window, { Capacitor: capacitor });
 }
 
@@ -29,7 +28,6 @@ function setNativePromise(answers: Readonly<Record<string, unknown>>): void {
 }
 
 afterEach(() => {
-  // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Stubs a global the host or the DOM owns; nothing new is defined.
   Reflect.deleteProperty(window, 'Capacitor');
   vi.restoreAllMocks();
 });

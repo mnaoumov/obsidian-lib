@@ -219,12 +219,10 @@ beforeEach(() => {
   });
   setLatestReleaseVersion(CURRENT_VERSION);
   Object.defineProperties(window, {
-    // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Stubs a global the host or the DOM owns; nothing new is defined.
     electron: {
       configurable: true,
       value: { ipcRenderer: { sendSync: mockSendSync } }
     },
-    // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Stubs a global the host or the DOM owns; nothing new is defined.
     require: {
       configurable: true,
       value: (id: string): unknown => {
@@ -243,9 +241,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Stubs a global the host or the DOM owns; nothing new is defined.
   Reflect.deleteProperty(window, 'electron');
-  // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- Stubs a global the host or the DOM owns; nothing new is defined.
   Reflect.deleteProperty(window, 'require');
 });
 
