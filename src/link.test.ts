@@ -308,6 +308,23 @@ describe('generateRawMarkdownLink', () => {
       expect(generateRawMarkdownLink({ alias: 'link', isWikilink: false, shouldUseAngleBrackets: true, url: encoded })).toBe(result);
     });
 
+    it.each([
+      { encoded: String.raw`./x%20\(a.md`, url: './x (a.md' },
+      { encoded: String.raw`./x%20b\).md`, url: './x b).md' },
+      { encoded: './x%20(c).md', url: './x (c).md' },
+      { encoded: String.raw`./x%20\)\(.md`, url: './x )(.md' },
+      { encoded: String.raw`./a\(b(c)d.md`, url: './a(b(c)d.md' },
+      { encoded: String.raw`./a(b)c\).md`, url: './a(b)c).md' }
+    ])('should escape only the unbalanced parentheses of $url and round-trip through parseLinks', ({ encoded, url }) => {
+      const result = generateRawMarkdownLink({ alias: 'link', isWikilink: false, url });
+      expect(result).toBe(`[link](${encoded})`);
+      const parsed = parseLinks(result);
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0]?.raw).toBe(result);
+      expect(parsed[0]?.url).toBe(url);
+      expect(generateRawMarkdownLink({ alias: 'link', isWikilink: false, url: parsed[0]?.url ?? '' })).toBe(result);
+    });
+
     it('should preserve literal angle brackets in wikilinks', () => {
       expect(generateRawMarkdownLink({ isWikilink: true, shouldUseAngleBrackets: true, url: '#Angle <note>' })).toBe('[[#Angle <note>]]');
     });

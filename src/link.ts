@@ -2471,7 +2471,7 @@ export function generateRawMarkdownLink(params: GenerateRawMarkdownLinkParams): 
 
   const url = params.shouldUseAngleBrackets
     ? `<${params.url.replaceAll(/[<>\\\r\n]/g, (character) => encodeURIComponent(character))}>`
-    : encodeUrl(params.url);
+    : escapeUnbalancedParentheses(encodeUrl(params.url));
 
   const titlePart = params.title ? ` ${JSON.stringify(params.title)}` : '';
 
@@ -2997,6 +2997,36 @@ export async function updateReferencesInFile(params: UpdateReferencesInFileParam
 
 function defaultReferenceIdentityKeyProvider(reference: Reference): string {
   return JSON.stringify(reference);
+}
+
+/**
+ * Backslash-escapes every unbalanced parenthesis of a link destination written without angle brackets.
+ *
+ * CommonMark lets such a destination hold parentheses only when they balance, so `x (c).md` stays one destination,
+ * while `x (a.md` is no link at all and `x b).md` ends the destination at its `)`. A `)` with no open `(` before it is
+ * escaped, and so is every `(` still open at the end. Balanced pairs stay literal, so an existing link is not rewritten.
+ * The backslash form is what CommonMark decodes back, so a parse followed by a regeneration gives the same text.
+ * The URL comes from `encodeUrl`, which percent-encodes every backslash, so no escape is present before this one.
+ *
+ * @param url - The encoded destination.
+ * @returns The destination with its unbalanced parentheses escaped.
+ */
+function escapeUnbalancedParentheses(url: string): string {
+  const openOffsets: number[] = [];
+  const escapedOffsets = new Set<number>();
+  for (const match of url.matchAll(/[()]/g)) {
+    if (match[0] === '(') {
+      openOffsets.push(match.index);
+    } else if (openOffsets.pop() === undefined) {
+      escapedOffsets.add(match.index);
+    }
+  }
+
+  for (const offset of openOffsets) {
+    escapedOffsets.add(offset);
+  }
+
+  return url.replaceAll(/[()]/g, (parenthesis, offset: number) => escapedOffsets.has(offset) ? `\\${parenthesis}` : parenthesis);
 }
 
 function generateLinkText(params: GenerateLinkTextParams): string {
