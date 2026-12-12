@@ -164,7 +164,6 @@ function createApp(options: CreateAppOptions = {}): AppMock {
     ...(options.isCodeScriptToolkitEnabled ? [CODE_SCRIPT_TOOLKIT_PLUGIN_ID] : []),
     ...(options.isFolderNotesEnabled ? [FOLDER_NOTES_PLUGIN_ID] : [])
   ]);
-  const installPlugin = vi.fn<App['plugins']['installPlugin']>().mockResolvedValue();
   const checkEnablePluginAndSave = vi.fn<App['plugins']['enablePluginAndSave']>().mockImplementation((id: string) => {
     enabledPlugins.add(id);
     return Promise.resolve(true);
@@ -221,6 +220,11 @@ function createApp(options: CreateAppOptions = {}): AppMock {
   if (options.isDemoedPluginManifestPresent ?? true) {
     manifests[DEMOED_PLUGIN_ID] = strictProxy<PluginManifest>({ id: DEMOED_PLUGIN_ID, name: DEMOED_PLUGIN_NAME });
   }
+  // Like Obsidian's own, a successful install registers the plugin's manifest.
+  const installPlugin = vi.fn<App['plugins']['installPlugin']>().mockImplementation((_repo, _version, manifest) => {
+    manifests[manifest.id] = manifest;
+    return noopAsync();
+  });
 
   // Empty, with the same null-prototype treatment as `manifests`: the bootstrap configures CodeScript
   // Toolkit BEFORE enabling it, so it is never running at that point and the `data.json` path is taken.

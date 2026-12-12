@@ -383,6 +383,7 @@ export async function disableCommunityPlugin(params: DisableCommunityPluginParam
  * @param params - The {@link EnableCommunityPluginParams}.
  * @returns A {@link Promise} that resolves once the plugin is enabled.
  * @throws If selected by `pluginName` and the name is not listed in Obsidian's community plugins registry.
+ * @throws If the plugin is not installed.
  * @throws {@link PluginEnableRefusedError} If Obsidian refused to enable the plugin; nothing is saved then.
  */
 export async function enableCommunityPlugin(params: EnableCommunityPluginParams): Promise<void> {
@@ -390,6 +391,9 @@ export async function enableCommunityPlugin(params: EnableCommunityPluginParams)
   const pluginId = await resolveCommunityPluginId(params);
   if (app.plugins.enabledPlugins.has(pluginId)) {
     return;
+  }
+  if (!Object.hasOwn(app.plugins.manifests, pluginId)) {
+    throw new Error(`Plugin '${pluginId}' is not installed, so it cannot be enabled.`);
   }
   if (!await app.plugins.enablePluginAndSave(pluginId)) {
     throw new PluginEnableRefusedError(pluginId);
@@ -437,7 +441,7 @@ export async function getLatestReleaseVersion(repo: string): Promise<string> {
  * @param params - The {@link InstallCommunityPluginParams}.
  * @returns A {@link Promise} that resolves once the plugin is installed.
  * @throws If the plugin is not listed in Obsidian's community plugins registries and no `fallbackRepo` is
- * given.
+ * given, or if Obsidian's install left the plugin uninstalled.
  */
 export async function installCommunityPlugin(params: InstallCommunityPluginParams): Promise<void> {
   const { app } = params;
@@ -453,7 +457,15 @@ export async function installCommunityPlugin(params: InstallCommunityPluginParam
 
   const version = await getLatestReleaseVersion(repo);
   const manifest = await getPluginManifest(repo, version);
+  // Obsidian's `installPlugin` reports a failed download or a mismatched manifest as a notice and returns, so
+  // a missing manifest afterwards is the only sign; without this check the failure surfaced later as a
+  // misleading `PluginEnableRefusedError`.
   await app.plugins.installPlugin(repo, version, manifest);
+  if (!Object.hasOwn(app.plugins.manifests, pluginId)) {
+    throw new Error(
+      `Installing plugin '${pluginId}' ${version} from ${repo} left it uninstalled. Obsidian reports the cause as a notice and in the console.`
+    );
+  }
 }
 
 /**
@@ -551,7 +563,14 @@ export async function uninstallCommunityPlugin(params: UninstallCommunityPluginP
   if (!Object.hasOwn(app.plugins.manifests, pluginId)) {
     return;
   }
+  // Obsidian's `uninstallPlugin` catches a failed folder removal (such as a file Windows holds busy), shows a
+  // notice and keeps the manifest registered, so a later enable finds a half-removed plugin.
   await app.plugins.uninstallPlugin(pluginId);
+  if (Object.hasOwn(app.plugins.manifests, pluginId)) {
+    throw new Error(
+      `Uninstalling plugin '${pluginId}' left it installed: Obsidian could not remove its folder. Obsidian reports the cause as a notice and in the console.`
+    );
+  }
 }
 
 /**
