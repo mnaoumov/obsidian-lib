@@ -19,7 +19,10 @@ import type {
 } from 'obsidian';
 
 import dedent from 'dedent';
-import { evalInObsidian } from 'obsidian-integration-testing';
+import {
+  ContextId,
+  evalInObsidian
+} from 'obsidian-integration-testing';
 import {
   afterAll,
   beforeAll,
@@ -73,6 +76,11 @@ interface RowsResolution {
   readonly to: number;
 }
 
+interface SubpathFormatContext {
+  // eslint-disable-next-line typescript-dev-toolkit/readonly-interface-members -- `beforeAll` sets it in the context the later closures read.
+  fixture?: SubpathFormatFixture;
+}
+
 interface SubpathFormatFixture {
   /**
    * Every `<file path><subpath>` Obsidian handed an embed creator, in order.
@@ -110,12 +118,6 @@ interface UnloadResult {
 
 interface WholeResolution {
   readonly kind: 'whole';
-}
-
-declare global {
-  interface Window {
-    readonly __subpathFormatFixture?: SubpathFormatFixture;
-  }
 }
 
 const CSV_VIEW_TYPE = 'subpath-format-csv';
@@ -164,9 +166,13 @@ const EXPECTED_EMBEDS: readonly EmbedObservation[] = [
   { subpath: '#row%3D3', text: 'invalid: #row%3D3' }
 ];
 
+// The fixture lives for the whole file, so it is kept in a context rather than on the harness fixture record, which the
+// harness empties after every test.
+const subpathFormatContextId = new ContextId<SubpathFormatContext>();
+
 beforeAll(async () => {
   await evalInObsidian({
-    async callback({ app, constants, lib: { EmbedExtensionsComponent, invokeAsyncSafely }, obsidianModule: { Component, FileView } }): Promise<void> {
+    async callback({ app, constants, context, lib: { EmbedExtensionsComponent, invokeAsyncSafely }, obsidianModule: { Component, FileView } }): Promise<void> {
       type Resolution = AmbiguousResolution | InvalidResolution | MissingResolution | RowsResolution | SymbolResolution | WholeResolution;
       const plugin = app.plugins.getPlugin('obsidian-lib-integration-test');
       if (!plugin) {
@@ -329,9 +335,9 @@ beforeAll(async () => {
         }
         embeds = new EmbedExtensionsComponent(app);
         embeds.load();
-        embeds.registerExtensions(['csv', 'py'], (context, file, subpath = '') => {
+        embeds.registerExtensions(['csv', 'py'], (embedContext, file, subpath = '') => {
           creatorCalls.push(`${file.path}${subpath}`);
-          return new SubpathEmbedComponent(file, subpath, context.containerEl);
+          return new SubpathEmbedComponent(file, subpath, embedContext.containerEl);
         });
       }
       function unloadEmbeds(): void {
@@ -346,40 +352,36 @@ beforeAll(async () => {
       await app.vault.create(`${constants.FOLDER}/lib.py`, 'def greet(name):\n    return name\n\ndef helper():\n    pass\n\ndef helper():\n    pass\n');
       await app.vault.create(constants.NOTE_PATH, constants.NOTE_CONTENT);
 
-      Reflect.set(
-        window,
-        // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- An integration-test fixture; it moves to the harness fixture record once a harness release carries it.
-        '__subpathFormatFixture',
-        {
-          creatorCalls,
-          dispose(): void {
-            unloadEmbeds();
-            app.viewRegistry.unregisterExtensions(['csv', 'py']);
-            app.viewRegistry.unregisterView(constants.CSV_VIEW_TYPE);
-            app.viewRegistry.unregisterView(constants.CODE_VIEW_TYPE);
-          },
-          loadEmbeds,
-          unloadEmbeds
-        } satisfies SubpathFormatFixture
-      );
+      context.fixture = {
+        creatorCalls,
+        dispose(): void {
+          unloadEmbeds();
+          app.viewRegistry.unregisterExtensions(['csv', 'py']);
+          app.viewRegistry.unregisterView(constants.CSV_VIEW_TYPE);
+          app.viewRegistry.unregisterView(constants.CODE_VIEW_TYPE);
+        },
+        loadEmbeds,
+        unloadEmbeds
+      };
     },
+    contextId: subpathFormatContextId,
     input: { constants: { CODE_VIEW_TYPE, CSV_VIEW_TYPE, FOLDER, NOTE_CONTENT, NOTE_PATH } }
   });
 });
 
 afterAll(async () => {
   await evalInObsidian({
-    async callback({ app, constants }): Promise<void> {
-      window.__subpathFormatFixture?.dispose();
-      // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- An integration-test fixture; it moves to the harness fixture record once a harness release carries it.
-      Reflect.deleteProperty(window, '__subpathFormatFixture');
+    async callback({ app, constants, context }): Promise<void> {
+      context.fixture?.dispose();
       const folder = app.vault.getFolderByPath(constants.FOLDER);
       if (folder) {
         await app.fileManager.trashFile(folder);
       }
     },
+    contextId: subpathFormatContextId,
     input: { constants: { FOLDER } }
   });
+  await subpathFormatContextId.dispose();
 });
 
 describe('EmbedExtensionsComponent with a subpath-aware format', () => {
@@ -389,8 +391,8 @@ describe('EmbedExtensionsComponent with a subpath-aware format', () => {
   ])('should resolve every embed subpath in $name', async ({ mode }) => {
     const result = await evalInObsidian({
       // Under the transport's ~30s per-closure cap, not at it. One 10 s wait for the embeds to render.
-      async callback({ app, constants, lib: { waitUntil } }): Promise<EmbedsResult> {
-        const fixture = window.__subpathFormatFixture;
+      async callback({ app, constants, context, lib: { waitUntil } }): Promise<EmbedsResult> {
+        const fixture = context.fixture;
         const file = app.vault.getFileByPath(constants.NOTE_PATH);
         if (!fixture || !file) {
           throw new Error('The fixture is not set up.');
@@ -423,6 +425,7 @@ describe('EmbedExtensionsComponent with a subpath-aware format', () => {
           leaf.detach();
         }
       },
+      contextId: subpathFormatContextId,
       input: { constants: { count: EXPECTED_EMBEDS.length, mode, NOTE_PATH } }
     });
 
@@ -585,8 +588,8 @@ describe('EmbedExtensionsComponent with a subpath-aware format', () => {
   it('should fall back to the generic file embed after unload and resolve again after a reload', async () => {
     const result = await evalInObsidian({
       // Under the transport's ~30s per-closure cap, not at it. Two 10 s waits: one render per registration state.
-      async callback({ app, constants, lib: { waitUntil } }): Promise<UnloadResult> {
-        const fixture = window.__subpathFormatFixture;
+      async callback({ app, constants, context, lib: { waitUntil } }): Promise<UnloadResult> {
+        const fixture = context.fixture;
         const note = app.vault.getFileByPath(constants.NOTE_PATH);
         if (!fixture || !note) {
           throw new Error('The fixture is not set up.');
@@ -630,6 +633,7 @@ describe('EmbedExtensionsComponent with a subpath-aware format', () => {
           }
         }
       },
+      contextId: subpathFormatContextId,
       input: { constants: { count: EXPECTED_EMBEDS.length, NOTE_PATH } }
     });
 

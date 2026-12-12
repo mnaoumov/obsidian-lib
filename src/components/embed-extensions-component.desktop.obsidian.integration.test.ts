@@ -11,7 +11,10 @@
 
 import type { TFile } from 'obsidian';
 
-import { evalInObsidian } from 'obsidian-integration-testing';
+import {
+  ContextId,
+  evalInObsidian
+} from 'obsidian-integration-testing';
 import {
   afterAll,
   beforeAll,
@@ -19,6 +22,11 @@ import {
   expect,
   it
 } from 'vitest';
+
+interface DesktopSubpathFormatContext {
+  // eslint-disable-next-line typescript-dev-toolkit/readonly-interface-members -- `beforeAll` sets it in the context the later closures read.
+  fixture?: DesktopSubpathFormatFixture;
+}
 
 interface DesktopSubpathFormatFixture {
   readonly dispose: () => void;
@@ -30,20 +38,18 @@ interface PointerResult {
   readonly viewText: string;
 }
 
-declare global {
-  interface Window {
-    readonly __desktopSubpathFormatFixture?: DesktopSubpathFormatFixture;
-  }
-}
-
 const VIEW_TYPE = 'subpath-format-desktop-csv';
 const FOLDER = 'subpath-format-desktop';
 const NOTE_PATH = `${FOLDER}/Links.md`;
 const LINK = 'rows.csv#row=2';
 
+// The fixture lives for the whole file, so it is kept in a context rather than on the harness fixture record, which the
+// harness empties after every test.
+const desktopSubpathFormatContextId = new ContextId<DesktopSubpathFormatContext>();
+
 beforeAll(async () => {
   await evalInObsidian({
-    async callback({ app, constants, lib: { EmbedExtensionsComponent, invokeAsyncSafely }, obsidianModule: { Component, FileView } }): Promise<void> {
+    async callback({ app, constants, context, lib: { EmbedExtensionsComponent, invokeAsyncSafely }, obsidianModule: { Component, FileView } }): Promise<void> {
       const plugin = app.plugins.getPlugin('obsidian-lib-integration-test');
       if (!plugin) {
         throw new Error('The harness plugin is not loaded.');
@@ -106,42 +112,38 @@ beforeAll(async () => {
       app.viewRegistry.registerExtensions(['csv'], constants.VIEW_TYPE);
       const embeds = new EmbedExtensionsComponent(app);
       embeds.load();
-      embeds.registerExtensions(['csv'], (context, file, subpath = '') => new RowEmbedComponent(file, subpath, context.containerEl));
+      embeds.registerExtensions(['csv'], (embedContext, file, subpath = '') => new RowEmbedComponent(file, subpath, embedContext.containerEl));
 
       await app.vault.createFolder(constants.FOLDER);
       await app.vault.create(`${constants.FOLDER}/rows.csv`, 'name,count\napple,1\nbanana,2\n');
       await app.vault.create(constants.NOTE_PATH, `Link: [[${constants.LINK}]]\n`);
 
-      Reflect.set(
-        window,
-        // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- An integration-test fixture; it moves to the harness fixture record once a harness release carries it.
-        '__desktopSubpathFormatFixture',
-        {
-          dispose(): void {
-            embeds.unload();
-            app.viewRegistry.unregisterExtensions(['csv']);
-            app.viewRegistry.unregisterView(constants.VIEW_TYPE);
-          }
-        } satisfies DesktopSubpathFormatFixture
-      );
+      context.fixture = {
+        dispose(): void {
+          embeds.unload();
+          app.viewRegistry.unregisterExtensions(['csv']);
+          app.viewRegistry.unregisterView(constants.VIEW_TYPE);
+        }
+      };
     },
+    contextId: desktopSubpathFormatContextId,
     input: { constants: { FOLDER, LINK, NOTE_PATH, VIEW_TYPE } }
   });
 });
 
 afterAll(async () => {
   await evalInObsidian({
-    async callback({ app, constants }): Promise<void> {
-      window.__desktopSubpathFormatFixture?.dispose();
-      // eslint-disable-next-line typescript-dev-toolkit/no-top-level-global -- An integration-test fixture; it moves to the harness fixture record once a harness release carries it.
-      Reflect.deleteProperty(window, '__desktopSubpathFormatFixture');
+    async callback({ app, constants, context }): Promise<void> {
+      context.fixture?.dispose();
       const folder = app.vault.getFolderByPath(constants.FOLDER);
       if (folder) {
         await app.fileManager.trashFile(folder);
       }
     },
+    contextId: desktopSubpathFormatContextId,
     input: { constants: { FOLDER } }
   });
+  await desktopSubpathFormatContextId.dispose();
 });
 
 describe('EmbedExtensionsComponent with a subpath-aware format, by pointer', () => {
