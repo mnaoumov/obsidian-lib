@@ -131,11 +131,18 @@ function ensureCompartment(editor: Editor): Compartment {
  * `syncOpenEditorBuffersForPath` restoring a buffer on rollback, or Obsidian reloading the buffer
  * from disk) happen outside a keydown, so they still go through.
  *
+ * The `readOnly` facet takes its first value, ordered by precedence and then by position. The
+ * compartment is appended to the end of the configuration, so at default precedence any other
+ * extension providing the facet would win, and a plugin that answers `false` for every note it has
+ * not locked itself (such as `Note Locker`) would leave a locked note editable. `Prec.highest` makes
+ * the lock's `true` win. `EditorView.editable` is deliberately left alone, so the editor stays
+ * focusable with a working selection.
+ *
  * @returns The extension enforcing read-only for a locked editor.
  */
 function readOnlyExtension(): Extension {
   return [
-    EditorState.readOnly.of(true),
+    Prec.highest(EditorState.readOnly.of(true)),
     Prec.highest(EditorView.domEventHandlers({
       keydown: (): boolean => {
         moduleState.isProcessingLockedEditorKeydown = true;
