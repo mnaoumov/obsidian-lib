@@ -3026,7 +3026,14 @@ function escapeUnbalancedParentheses(url: string): string {
     escapedOffsets.add(offset);
   }
 
-  return url.replaceAll(/[()]/g, (parenthesis, offset: number) => escapedOffsets.has(offset) ? `\\${parenthesis}` : parenthesis);
+  let escapedUrl = '';
+  let previousOffset = 0;
+  for (const offset of [...escapedOffsets].sort((a, b) => a - b)) {
+    escapedUrl += `${url.slice(previousOffset, offset)}\\`;
+    previousOffset = offset;
+  }
+
+  return escapedUrl + url.slice(previousOffset);
 }
 
 function generateLinkText(params: GenerateLinkTextParams): string {
