@@ -234,6 +234,10 @@ interface Deferred {
   readonly resolve: () => void;
 }
 
+interface OnloadImplHolder {
+  readonly onloadImpl: () => void;
+}
+
 interface PublishedPluginApiParams {
   readonly apiVersion: string;
   readonly component: unknown;
@@ -1277,6 +1281,30 @@ describe('async cleanup', () => {
     deferred.resolve();
     await loadPromise;
     expect(second.featureComponent._loaded).toBe(true);
+  });
+
+  it('should not load its surface when unloaded while it waits for the previous cleanups', async () => {
+    const deferred = createDeferred();
+    const first = new CleanupPlugin(app, cleanupManifest);
+    first.cleanup.mockReturnValue(deferred.promise);
+    first.load();
+    await vi.waitFor(() => {
+      expect(first.featureComponent._loaded).toBe(true);
+    });
+    first.unload();
+
+    const second = new CleanupPlugin(app, cleanupManifest);
+    const onloadSpy = vi.spyOn(second, 'onload');
+    second.load();
+    const onloadImplSpy = vi.spyOn(castTo<OnloadImplHolder>(second), 'onloadImpl');
+    const loadPromise = castTo<Promise<void>>(onloadSpy.mock.results[0]?.value);
+    await setTimeoutAsync(0);
+    second.unload();
+
+    deferred.resolve();
+    await loadPromise;
+    expect(onloadImplSpy).not.toHaveBeenCalled();
+    expect(second.featureComponent._loaded).toBe(false);
   });
 
   it('should load anyway, with a warning, when the previous cleanup outlives the timeout', async () => {

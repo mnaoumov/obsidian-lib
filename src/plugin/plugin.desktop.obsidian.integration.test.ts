@@ -187,3 +187,176 @@ module.exports.default = ReloadMidLoadTestPlugin;
     expect(probe.failureMessages).toEqual([]);
   });
 });
+
+/**
+ * What the cleanup-wait probe reports back.
+ */
+interface CleanupWaitProbe {
+  readonly afterDisable: SurfaceState;
+  readonly afterNextEnable: SurfaceState;
+  readonly failureMessages: readonly string[];
+  readonly isLiveInstanceLoaded: boolean;
+}
+
+/**
+ * The window state the written plugin and the cleanup-wait probe share.
+ */
+interface CleanupWaitTestState {
+  readonly onloadImplCount: number;
+}
+
+/**
+ * The window, carrying the shared state while the cleanup-wait test runs.
+ */
+interface CleanupWaitTestWindow {
+  // eslint-disable-next-line typescript-dev-toolkit/readonly-interface-members -- Set at the start of the test and deleted at its end.
+  __obsidianLibCleanupWaitTest?: CleanupWaitTestState;
+}
+
+/**
+ * What the plugin's surface has registered at one point of the test.
+ */
+interface SurfaceState {
+  readonly isCommandRegistered: boolean;
+  readonly isViewRegistered: boolean;
+  readonly onloadImplCount: number;
+}
+
+const CLEANUP_WAIT_PLUGIN_ID = 'obsidian-lib-cleanup-wait-test';
+
+describe('PluginBase disabled while it waits for the previous instance async cleanups', () => {
+  it('should bring up no surface for the disabled instance, so the next enable loads cleanly', async () => {
+    const probe = await evalInObsidian({
+      async callback({
+        app,
+        lib: { castTo, getObsidianLibState, LAST_LIBRARY_VERSION_KEY, trackPluginAsyncCleanup, waitUntil },
+        pluginId,
+        waitTimeoutInMilliseconds
+      }): Promise<CleanupWaitProbe> {
+        // See the test above: the harness's unstamped version placeholder cannot be compared as semver.
+        function forgetLibraryStylesVersion(): void {
+          getObsidianLibState<null | string>(LAST_LIBRARY_VERSION_KEY, null).value = null;
+        }
+
+        // Under the transport's ~30s per-closure cap, not at it: one wait of 10 s at most, which settles in
+        // milliseconds on an idle machine, and a cleanup released by the closure itself.
+        const testWindow = castTo<CleanupWaitTestWindow>(window);
+        testWindow.__obsidianLibCleanupWaitTest = { onloadImplCount: 0 };
+        const viewType = `${pluginId}-view`;
+        const fullCommandId = `${pluginId}:probe-command`;
+
+        const mainJs = `
+const { PluginBase } = window.__obsidianDevToolkit.obsidianLibModule.__merged;
+const state = window.__obsidianLibCleanupWaitTest;
+class CleanupWaitTestPlugin extends PluginBase {
+  onloadImpl() {
+    state.onloadImplCount++;
+    this.registerView(${JSON.stringify(viewType)}, () => {
+      throw new Error('Never opened.');
+    });
+    this.addCommand({ callback: () => {}, id: 'probe-command', name: 'Probe' });
+  }
+}
+module.exports = CleanupWaitTestPlugin;
+module.exports.default = CleanupWaitTestPlugin;
+`;
+        const pluginFolderPath = `${app.vault.configDir}/plugins/${pluginId}`;
+        const manifest = {
+          author: 'obsidian-lib',
+          description: 'Integration-test plugin.',
+          id: pluginId,
+          minAppVersion: '0.0.0',
+          name: 'Cleanup wait test',
+          version: '1.0.0'
+        };
+
+        function readSurfaceState(): SurfaceState {
+          return {
+            isCommandRegistered: app.commands.commands[fullCommandId] !== undefined,
+            isViewRegistered: app.viewRegistry.viewByType[viewType] !== undefined,
+            onloadImplCount: testWindow.__obsidianLibCleanupWaitTest?.onloadImplCount ?? 0
+          };
+        }
+
+        const failureMessages: string[] = [];
+        const originalConsoleError = console.error;
+        console.error = (...arguments_: unknown[]): void => {
+          failureMessages.push(arguments_.map(String).join(' '));
+          originalConsoleError(...arguments_);
+        };
+        function restoreConsoleError(): void {
+          console.error = originalConsoleError;
+        }
+
+        let releaseCleanup: (() => void) | null = null;
+        const cleanupPromise = new Promise<void>((resolve) => {
+          releaseCleanup = resolve;
+        });
+        function release(): void {
+          releaseCleanup?.();
+        }
+
+        try {
+          if (!(await app.vault.adapter.exists(pluginFolderPath))) {
+            await app.vault.adapter.mkdir(pluginFolderPath);
+          }
+          await app.vault.adapter.write(`${pluginFolderPath}/manifest.json`, JSON.stringify(manifest));
+          await app.vault.adapter.write(`${pluginFolderPath}/main.js`, mainJs);
+          await app.plugins.loadManifests();
+
+          // What a previous instance's unload leaves behind: a cleanup still in flight under the plugin id.
+          trackPluginAsyncCleanup({ cleanup: () => cleanupPromise, pluginId });
+
+          forgetLibraryStylesVersion();
+          const firstEnablePromise = app.plugins.enablePlugin(pluginId);
+          // `loadPlugin` stores the instance before it awaits its load, which is now waiting for the cleanup.
+          await waitUntil({
+            message: 'the first instance to be stored while it waits',
+            predicate: () => app.plugins.plugins[pluginId] !== undefined,
+            timeoutInMilliseconds: waitTimeoutInMilliseconds
+          });
+
+          await app.plugins.disablePlugin(pluginId);
+          release();
+          await firstEnablePromise;
+          const afterDisable = readSurfaceState();
+
+          forgetLibraryStylesVersion();
+          await app.plugins.enablePlugin(pluginId);
+          const afterNextEnable = readSurfaceState();
+
+          const liveInstance = castTo<PluginBase | undefined>(app.plugins.getPlugin(pluginId));
+          return {
+            afterDisable,
+            afterNextEnable,
+            failureMessages: failureMessages.filter((message) => message.includes(pluginId) || message.includes('Plugin failure')),
+            isLiveInstanceLoaded: liveInstance?._loaded ?? false
+          };
+        } finally {
+          release();
+          restoreConsoleError();
+          await app.plugins.disablePluginAndSave(pluginId);
+          // A surface leaked by a regression would otherwise break every later file of the shared instance.
+          if (app.viewRegistry.viewByType[viewType] !== undefined) {
+            app.viewRegistry.unregisterView(viewType);
+          }
+          if (app.commands.commands[fullCommandId] !== undefined) {
+            app.commands.removeCommand(fullCommandId);
+          }
+          await app.vault.adapter.rmdir(pluginFolderPath, true);
+          await app.plugins.loadManifests();
+          delete testWindow.__obsidianLibCleanupWaitTest;
+        }
+      },
+      input: {
+        pluginId: CLEANUP_WAIT_PLUGIN_ID,
+        waitTimeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
+      }
+    });
+
+    expect(probe.afterDisable).toEqual({ isCommandRegistered: false, isViewRegistered: false, onloadImplCount: 0 });
+    expect(probe.afterNextEnable).toEqual({ isCommandRegistered: true, isViewRegistered: true, onloadImplCount: 1 });
+    expect(probe.isLiveInstanceLoaded).toBe(true);
+    expect(probe.failureMessages).toEqual([]);
+  });
+});
