@@ -128,13 +128,20 @@ function createApp(options: CreateAppOptions = {}): AppMock {
     enabledPlugins.add(id);
     return Promise.resolve(true);
   });
-  const installPlugin = vi.fn<App['plugins']['installPlugin']>().mockResolvedValue();
-  const uninstallPlugin = vi.fn<App['plugins']['uninstallPlugin']>().mockResolvedValue();
-
   // A null-prototype record so the strict proxy does not re-wrap it: missing-key reads must return
   // `undefined` (plugin not installed), not throw as an unmocked-property access.
   const manifests: App['plugins']['manifests'] = {};
   Object.setPrototypeOf(manifests, null);
+  // Like Obsidian's own, a successful install registers the manifest and an uninstall removes it.
+  const installPlugin = vi.fn<App['plugins']['installPlugin']>().mockImplementation((_repo, _version, manifest) => {
+    manifests[manifest.id] = manifest;
+    return noopAsync();
+  });
+  const uninstallPlugin = vi.fn<App['plugins']['uninstallPlugin']>().mockImplementation((id) => {
+    // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- The mock mirrors Obsidian removing the manifest by id.
+    delete manifests[id];
+    return noopAsync();
+  });
   for (const id of options.installedIds ?? []) {
     manifests[id] = strictProxy<PluginManifest>({ id });
   }
@@ -299,9 +306,22 @@ describe('installCommunityPlugin', () => {
 
   it('should install from the fallback repo when no registry lists the plugin', async () => {
     mockRegistryAndReleases();
-    const { app, installPlugin } = createApp();
+    const { app, installPlugin, manifests } = createApp();
+    vi.mocked(installPlugin).mockImplementation(() => {
+      manifests['missing-plugin'] = MANIFEST;
+      return noopAsync();
+    });
     await installCommunityPlugin({ app, fallbackRepo: 'owner-x/missing-plugin', pluginId: 'missing-plugin' });
     expect(installPlugin).toHaveBeenCalledWith('owner-x/missing-plugin', LATEST_VERSION, MANIFEST);
+  });
+
+  it('should throw when Obsidian\'s install leaves the plugin uninstalled', async () => {
+    mockRegistryAndReleases();
+    const { app, installPlugin } = createApp();
+    // Obsidian reports a failed download as a notice and returns.
+    vi.mocked(installPlugin).mockResolvedValue();
+    await expect(installCommunityPlugin({ app, pluginId: 'plugin-a' }))
+      .rejects.toThrow('Installing plugin \'plugin-a\' 1.2.3 from owner-a/plugin-a left it uninstalled.');
   });
 
   it('should prefer the registry repo over the fallback repo', async () => {
@@ -334,6 +354,8 @@ describe('updateCommunityPlugin', () => {
   it('should attempt the update when the installed version cannot be parsed', async () => {
     mockRegistryAndReleases();
     const { app, installPlugin } = createApp({ installedVersions: { 'plugin-a': 'not-a-version' } });
+    // A failed install that leaves the old manifest in place.
+    vi.mocked(installPlugin).mockResolvedValue();
     await expect(updateCommunityPlugin({ app, pluginId: 'plugin-a' }))
       .rejects.toThrow('Updating plugin \'plugin-a\' to 1.2.3 left version not-a-version installed.');
     expect(installPlugin).toHaveBeenCalledOnce();
@@ -498,6 +520,14 @@ describe('uninstallCommunityPlugin', () => {
     await uninstallCommunityPlugin({ app, pluginId: 'plugin-a' });
     expect(uninstallPlugin).not.toHaveBeenCalled();
   });
+
+  it('should throw when Obsidian could not remove the plugin', async () => {
+    const { app, uninstallPlugin } = createApp({ installedIds: ['plugin-a'] });
+    // Obsidian catches a failed folder removal, shows a notice and keeps the manifest.
+    vi.mocked(uninstallPlugin).mockResolvedValue();
+    await expect(uninstallCommunityPlugin({ app, pluginId: 'plugin-a' }))
+      .rejects.toThrow('Uninstalling plugin \'plugin-a\' left it installed');
+  });
 });
 
 describe('toggleInstallCommunityPlugin', () => {
@@ -517,7 +547,7 @@ describe('toggleInstallCommunityPlugin', () => {
 
 describe('enableCommunityPlugin', () => {
   it('should enable a plugin that is disabled', async () => {
-    const { app, enablePluginAndSave } = createApp();
+    const { app, enablePluginAndSave } = createApp({ installedIds: ['plugin-a'] });
     await enableCommunityPlugin({ app, pluginId: 'plugin-a' });
     expect(enablePluginAndSave).toHaveBeenCalledWith('plugin-a');
   });
@@ -528,8 +558,15 @@ describe('enableCommunityPlugin', () => {
     expect(enablePluginAndSave).not.toHaveBeenCalled();
   });
 
-  it('should throw a PluginEnableRefusedError when Obsidian refuses to enable the plugin', async () => {
+  it('should throw without asking Obsidian when the plugin is not installed', async () => {
     const { app, enablePluginAndSave } = createApp();
+    await expect(enableCommunityPlugin({ app, pluginId: 'plugin-a' }))
+      .rejects.toThrow('Plugin \'plugin-a\' is not installed, so it cannot be enabled.');
+    expect(enablePluginAndSave).not.toHaveBeenCalled();
+  });
+
+  it('should throw a PluginEnableRefusedError when Obsidian refuses to enable the plugin', async () => {
+    const { app, enablePluginAndSave } = createApp({ installedIds: ['plugin-a'] });
     vi.mocked(enablePluginAndSave).mockResolvedValue(false);
     const promise = enableCommunityPlugin({ app, pluginId: 'plugin-a' });
     await expect(promise).rejects.toBeInstanceOf(PluginEnableRefusedError);
@@ -557,7 +594,7 @@ describe('disableCommunityPlugin', () => {
 
 describe('toggleEnableCommunityPlugin', () => {
   it('should enable when isEnabled is true', async () => {
-    const { app, enablePluginAndSave } = createApp();
+    const { app, enablePluginAndSave } = createApp({ installedIds: ['plugin-a'] });
     await toggleEnableCommunityPlugin({ app, isEnabled: true, pluginId: 'plugin-a' });
     expect(enablePluginAndSave).toHaveBeenCalledWith('plugin-a');
   });
@@ -578,7 +615,7 @@ describe('selecting a plugin by name', () => {
   });
 
   it('should enable by pluginName', async () => {
-    const { app, enablePluginAndSave } = createApp();
+    const { app, enablePluginAndSave } = createApp({ installedIds: ['plugin-a'] });
     await enableCommunityPlugin({ app, pluginName: 'Plugin A' });
     expect(enablePluginAndSave).toHaveBeenCalledWith('plugin-a');
   });

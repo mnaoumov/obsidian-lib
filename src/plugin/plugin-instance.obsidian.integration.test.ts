@@ -40,11 +40,26 @@ interface RepairProbe {
 describe('plugin instance helpers', () => {
   beforeAll(async () => {
     await evalInObsidian({
-      async callback({ app, lib: { installConfigureEnableCommunityPlugin }, pluginId }): Promise<void> {
-        if (!Object.hasOwn(app.plugins.manifests, pluginId)) {
-          await installConfigureEnableCommunityPlugin({ app, pluginId });
+      async callback({ app, lib: { errorToString, installConfigureEnableCommunityPlugin }, pluginId }): Promise<void> {
+        // Obsidian reports why an install or an enable failed only through `console.error` and a notice, which
+        // the harness log does not carry. Record it so a failure names Obsidian's own cause.
+        const consoleErrors: string[] = [];
+        const originalConsoleError = console.error;
+        console.error = (...messageParts: unknown[]): void => {
+          consoleErrors.push(messageParts.map((part) => (part instanceof Error ? errorToString(part) : String(part))).join(' '));
+          originalConsoleError(...messageParts);
+        };
+        try {
+          if (!Object.hasOwn(app.plugins.manifests, pluginId)) {
+            await installConfigureEnableCommunityPlugin({ app, pluginId });
+          }
+          await app.plugins.disablePluginAndSave(pluginId);
+        } catch (error) {
+          throw new Error(`${errorToString(error)}\nObsidian's console errors meanwhile:\n${consoleErrors.join('\n') || '(none)'}`, { cause: error });
+        } finally {
+          // eslint-disable-next-line require-atomic-updates -- Only this closure replaces `console.error` while it runs.
+          console.error = originalConsoleError;
         }
-        await app.plugins.disablePluginAndSave(pluginId);
       },
       input: { pluginId: PLUGIN_ID }
     });
