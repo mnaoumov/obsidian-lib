@@ -6,7 +6,7 @@ This release has 1 breaking change, 3 new features, 1 fix and 2 documentation ch
 
 ### Breaking changes
 
-- remove the broken-link-candidates and misplaced-attachment modules
+- remove the broken-link-candidates and misplaced-attachment modules: `@mnaoumov/obsidian-lib/broken-link-candidates` and `@mnaoumov/obsidian-lib/misplaced-attachment` are gone, and their code now lives in [Vault Caretaker](https://github.com/mnaoumov/obsidian-vault-caretaker); import `GitRename` from `@mnaoumov/obsidian-lib/git-rename-history`
 
 ### New
 
