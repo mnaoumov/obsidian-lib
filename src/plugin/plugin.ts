@@ -357,7 +357,18 @@ export abstract class PluginBase extends mixinAsyncEvents<PluginEventMap>()(Plug
       // open, because Obsidian runs `onunload` synchronously and awaits nothing it started. Awaited only when some are
       // pending, so a plugin with none attaches its wrapper below without yielding first.
       if (hasPendingPluginAsyncCleanups(this.manifest.id)) {
+        // Read before the wait: a caller may invoke `onload()` directly, on an instance that was never loaded.
+        const wasLoaded = this._loaded;
         await this.waitForPreviousAsyncCleanups();
+        // The plugin was disabled during the wait. Obsidian's `unload()` found no children to unload and dropped this
+        // instance, so attaching the wrapper now would bring up a surface no one ever unloads, and the next instance
+        // would fail on the first view type or extension it registers again.
+        if (wasLoaded && !this._loaded) {
+          getObsidianLibDebugger('PluginBase:onload')(
+            `Plugin ${this.manifest.name} (${this.manifest.id}) was unloaded while it waited for the previous instance's async cleanups`
+          );
+          return;
+        }
       }
 
       // The wrapper is attached and loaded before anything is wired up, so every `addChild` below
