@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## 14.0.1
+
+This release has 5 fixes and 1 documentation change. 2 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
+
+### Fixed
+
+- **community-plugins:** report a failed install or uninstall where it happens
+- **plugin:** bring up no surface for a plugin disabled while it waits for cleanups
+- **editor:** let the lock win over another read-only facet provider (<https://github.com/mnaoumov/obsidian-advanced-rename-and-delete-handler/issues/14>)
+- **link:** make the parenthesis escape type-check
+- **link:** escape unbalanced parentheses in markdown link destinations (<https://github.com/mnaoumov/obsidian-better-markdown-links/issues/49>)
+
+### Documentation
+
+- **changelog:** point the 14.0.0 removal at Vault Caretaker
+
 ## 14.0.0
 
 This release has 1 breaking change, 3 new features, 1 fix and 2 documentation changes. 7 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
