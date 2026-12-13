@@ -23,6 +23,8 @@ import {
   it
 } from 'vitest';
 
+import type { PluginApiIntegrationTestConsumerPlugin } from '../../integration-test-plugin-api/probe.ts';
+
 import {
   PLUGIN_API_CONSUMER_PLUGIN_ID,
   PLUGIN_API_PROVIDER_PLUGIN_ID
@@ -74,7 +76,7 @@ interface VersionProbe {
 describe('cross-copy plugin API registry', () => {
   beforeEach(async () => {
     await evalInObsidian({
-      async callback({ app, lib: { waitUntil }, providerPluginId, waitTimeoutInMilliseconds }): Promise<void> {
+      async callback({ app, consumerPluginId, lib: { waitUntil }, providerPluginId, waitTimeoutInMilliseconds }): Promise<void> {
         if (!app.plugins.enabledPlugins.has(providerPluginId)) {
           await app.plugins.enablePlugin(providerPluginId);
         }
@@ -83,11 +85,12 @@ describe('cross-copy plugin API registry', () => {
         // actually depends on rather than on the enable call returning.
         await waitUntil({
           message: 'the provider API to be visible to the consumer',
-          predicate: (): boolean => window.__pluginApiIntegrationTestProbe?.greetV2() !== null,
+          predicate: (): boolean => ((app.plugins.getPlugin(consumerPluginId) as null | PluginApiIntegrationTestConsumerPlugin)?.probe.greetV2() ?? null) !== null,
           timeoutInMilliseconds: waitTimeoutInMilliseconds
         });
       },
       input: {
+        consumerPluginId: PLUGIN_API_CONSUMER_PLUGIN_ID,
         providerPluginId: PLUGIN_API_PROVIDER_PLUGIN_ID,
         waitTimeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
       }
@@ -97,7 +100,7 @@ describe('cross-copy plugin API registry', () => {
   it('should let a consumer reach an API published by a different library copy', async () => {
     const probe = await evalInObsidian({
       callback({ app, consumerPluginId, providerPluginId }): VersionProbe {
-        const testProbe = window.__pluginApiIntegrationTestProbe;
+        const testProbe = (app.plugins.getPlugin(consumerPluginId) as null | PluginApiIntegrationTestConsumerPlugin)?.probe;
         if (!testProbe) {
           throw new Error('The plugin-API consumer plugin did not install its probe.');
         }
@@ -125,8 +128,8 @@ describe('cross-copy plugin API registry', () => {
 
   it('should validate a payload against a schema authored by the other library copy', async () => {
     const probe = await evalInObsidian({
-      callback(): ValidationProbe {
-        const testProbe = window.__pluginApiIntegrationTestProbe;
+      callback({ app, consumerPluginId }): ValidationProbe {
+        const testProbe = (app.plugins.getPlugin(consumerPluginId) as null | PluginApiIntegrationTestConsumerPlugin)?.probe;
         if (!testProbe) {
           throw new Error('The plugin-API consumer plugin did not install its probe.');
         }
@@ -139,7 +142,8 @@ describe('cross-copy plugin API registry', () => {
           // Validation is off again afterwards, and a well-typed call is unaffected either way.
           validCallGreeting: testProbe.greetV2()
         };
-      }
+      },
+      input: { consumerPluginId: PLUGIN_API_CONSUMER_PLUGIN_ID }
     });
 
     expect(probe.invalidCallError).toContain('PluginApiValidationError');
@@ -150,8 +154,8 @@ describe('cross-copy plugin API registry', () => {
 
   it('should revoke a cached handle when the provider unloads and recover on re-enable', async () => {
     const probe = await evalInObsidian({
-      async callback({ app, lib: { waitUntil }, providerPluginId, waitTimeoutInMilliseconds }): Promise<LifecycleProbe> {
-        const testProbe = window.__pluginApiIntegrationTestProbe;
+      async callback({ app, consumerPluginId, lib: { waitUntil }, providerPluginId, waitTimeoutInMilliseconds }): Promise<LifecycleProbe> {
+        const testProbe = (app.plugins.getPlugin(consumerPluginId) as null | PluginApiIntegrationTestConsumerPlugin)?.probe;
         if (!testProbe) {
           throw new Error('The plugin-API consumer plugin did not install its probe.');
         }
@@ -190,6 +194,7 @@ describe('cross-copy plugin API registry', () => {
         };
       },
       input: {
+        consumerPluginId: PLUGIN_API_CONSUMER_PLUGIN_ID,
         providerPluginId: PLUGIN_API_PROVIDER_PLUGIN_ID,
         waitTimeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
       }
@@ -207,18 +212,19 @@ describe('cross-copy plugin API registry', () => {
 describe('a plugin gate depending on a plugin from another library copy', () => {
   beforeEach(async () => {
     await evalInObsidian({
-      async callback({ app, lib: { waitUntil }, providerPluginId, waitTimeoutInMilliseconds }): Promise<void> {
+      async callback({ app, consumerPluginId, lib: { waitUntil }, providerPluginId, waitTimeoutInMilliseconds }): Promise<void> {
         if (!app.plugins.enabledPlugins.has(providerPluginId)) {
           await app.plugins.enablePlugin(providerPluginId);
         }
 
         await waitUntil({
           message: 'the gate on the provider to open',
-          predicate: (): boolean => window.__pluginApiIntegrationTestProbe?.isGatedSurfaceLoaded() === true,
+          predicate: (): boolean => (app.plugins.getPlugin(consumerPluginId) as null | PluginApiIntegrationTestConsumerPlugin)?.probe.isGatedSurfaceLoaded() === true,
           timeoutInMilliseconds: waitTimeoutInMilliseconds
         });
       },
       input: {
+        consumerPluginId: PLUGIN_API_CONSUMER_PLUGIN_ID,
         providerPluginId: PLUGIN_API_PROVIDER_PLUGIN_ID,
         waitTimeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
       }
@@ -227,8 +233,8 @@ describe('a plugin gate depending on a plugin from another library copy', () => 
 
   it('should say nothing when the provider is reloaded, as Obsidian does to apply its update', async () => {
     const probe = await evalInObsidian({
-      async callback({ app, lib: { waitUntil }, providerPluginId, settleInMilliseconds, waitTimeoutInMilliseconds }): Promise<GateProbe> {
-        const testProbe = window.__pluginApiIntegrationTestProbe;
+      async callback({ app, consumerPluginId, lib: { waitUntil }, providerPluginId, settleInMilliseconds, waitTimeoutInMilliseconds }): Promise<GateProbe> {
+        const testProbe = (app.plugins.getPlugin(consumerPluginId) as null | PluginApiIntegrationTestConsumerPlugin)?.probe;
         if (!testProbe) {
           throw new Error('The plugin-API consumer plugin did not install its probe.');
         }
@@ -253,6 +259,7 @@ describe('a plugin gate depending on a plugin from another library copy', () => 
         };
       },
       input: {
+        consumerPluginId: PLUGIN_API_CONSUMER_PLUGIN_ID,
         providerPluginId: PLUGIN_API_PROVIDER_PLUGIN_ID,
         settleInMilliseconds: LOSS_GRACE_PERIOD_SETTLE_IN_MILLISECONDS,
         waitTimeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
@@ -265,8 +272,8 @@ describe('a plugin gate depending on a plugin from another library copy', () => 
 
   it('should still announce a provider that stays gone', async () => {
     const probe = await evalInObsidian({
-      async callback({ app, lib: { waitUntil }, providerPluginId, waitTimeoutInMilliseconds }): Promise<GateProbe> {
-        const testProbe = window.__pluginApiIntegrationTestProbe;
+      async callback({ app, consumerPluginId, lib: { waitUntil }, providerPluginId, waitTimeoutInMilliseconds }): Promise<GateProbe> {
+        const testProbe = (app.plugins.getPlugin(consumerPluginId) as null | PluginApiIntegrationTestConsumerPlugin)?.probe;
         if (!testProbe) {
           throw new Error('The plugin-API consumer plugin did not install its probe.');
         }
@@ -286,6 +293,7 @@ describe('a plugin gate depending on a plugin from another library copy', () => 
         };
       },
       input: {
+        consumerPluginId: PLUGIN_API_CONSUMER_PLUGIN_ID,
         providerPluginId: PLUGIN_API_PROVIDER_PLUGIN_ID,
         waitTimeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
       }
