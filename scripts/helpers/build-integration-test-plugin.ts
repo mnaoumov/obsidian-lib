@@ -14,6 +14,8 @@
  *   `obsidian-integration-testing` looks for the plugin-under-test.
  */
 
+import type { Plugin } from 'esbuild';
+
 import { build } from 'esbuild';
 import { existsSync } from 'node:fs';
 import {
@@ -53,6 +55,10 @@ export interface BuildIntegrationTestPluginParams {
   readonly shouldGenerateSourceMap?: boolean;
 }
 
+interface PackageJsonVersion {
+  readonly version: string;
+}
+
 /**
  * Bundles the integration test plugin into `<outDir>/main.js` and copies `manifest.json` alongside it.
  *
@@ -66,6 +72,8 @@ export async function buildIntegrationTestPlugin(params: BuildIntegrationTestPlu
     await rm(outDirectoryPath, { recursive: true });
   }
   await mkdir(outDirectoryPath, { recursive: true });
+
+  const packageJson = JSON.parse(await readFile(join(PROJECT_ROOT, 'package.json'), 'utf-8')) as PackageJsonVersion;
 
   await build({
     // The plugin exposes this package's sources, which is what the tests are testing.
@@ -93,6 +101,7 @@ export async function buildIntegrationTestPlugin(params: BuildIntegrationTestPlu
     mainFields: ['main', 'module'],
     outfile: mainJsPath,
     platform: 'neutral',
+    plugins: [createLibraryVersionStampPlugin(packageJson.version)],
     sourcemap: (params.shouldGenerateSourceMap ?? true) ? 'inline' : false,
     target: 'ES2022'
   });
@@ -106,4 +115,34 @@ export async function buildIntegrationTestPlugin(params: BuildIntegrationTestPlu
   });
 
   await cp(join(PLUGIN_DIR, 'manifest.json'), join(outDirectoryPath, 'manifest.json'));
+}
+
+/**
+ * Stamps `LIBRARY_VERSION` in the bundled sources with this package's version, as `build:stamp-generated` does for
+ * the published output.
+ *
+ * Left as its placeholder, the harness records `$(LIBRARY_VERSION)` as the shared state's `lastLibraryVersion` once a
+ * test runs `initPluginContext`, and a real plugin bundling a published copy of the library then throws on it in
+ * `compareVersions` and fails to load.
+ *
+ * @param version - The version to stamp.
+ * @returns The esbuild plugin.
+ */
+function createLibraryVersionStampPlugin(version: string): Plugin {
+  const placeholder = '\'$(LIBRARY_VERSION)\'';
+  return {
+    name: 'stamp-library-version',
+    setup(pluginBuild): void {
+      pluginBuild.onLoad({ filter: /[\\/]src[\\/]generated-during-build\.ts$/ }, async (loadArguments) => {
+        const source = await readFile(loadArguments.path, 'utf-8');
+        if (!source.includes(placeholder)) {
+          throw new Error(`${loadArguments.path} no longer holds the ${placeholder} placeholder.`);
+        }
+        return {
+          contents: source.replace(placeholder, () => JSON.stringify(version)),
+          loader: 'ts'
+        };
+      });
+    }
+  };
 }
