@@ -47,19 +47,12 @@ interface ReloadTestState {
   readonly startedLoadCount: number;
 }
 
-/**
- * The window, carrying the shared state while the test runs.
- */
-interface ReloadTestWindow {
-  // eslint-disable-next-line typescript-dev-toolkit/readonly-interface-members -- Set at the start of the test and deleted at its end.
-  __obsidianLibReloadMidLoadTest?: ReloadTestState;
-}
-
 describe('PluginBase reloaded during its own load', () => {
   it('should end with one loaded instance and no Plugin failure when disabled and enabled mid-load', async () => {
     const probe = await evalInObsidian({
       async callback({
         app,
+        fixtures,
         lib: { castTo, getObsidianLibState, LAST_LIBRARY_VERSION_KEY, waitUntil },
         pluginId,
         waitTimeoutInMilliseconds
@@ -73,7 +66,6 @@ describe('PluginBase reloaded during its own load', () => {
 
         // Under the transport's ~30s per-closure cap, not at it: two waits of 10 s at most, each of which settles in
         // milliseconds on an idle machine.
-        const testWindow = castTo<ReloadTestWindow>(window);
         let resolveGate: (() => void) | null = null;
         const gate = new Promise<void>((resolve) => {
           resolveGate = resolve;
@@ -81,18 +73,20 @@ describe('PluginBase reloaded during its own load', () => {
         function releaseGate(): void {
           resolveGate?.();
         }
-        testWindow.__obsidianLibReloadMidLoadTest = {
+        // On the harness fixture record, which the harness empties after the test, so the plugin's code reads it there.
+        const state: ReloadTestState = {
           completedLoadCount: 0,
           gate,
           startedLoadCount: 0
         };
+        fixtures['obsidianLibReloadMidLoadTest'] = state;
 
         // Each instance awaits the shared gate inside `onloadImpl`, then adds a child: the first instance does so after
         // the `disablePlugin` below has unloaded it, which is the throw under test.
         const mainJs = `
 const { Component } = require('obsidian');
 const { PluginBase } = window.__obsidianDevToolkit.obsidianLibModule.__merged;
-const state = window.__obsidianLibReloadMidLoadTest;
+const state = window.__obsidianIntegrationTesting.fixtures.obsidianLibReloadMidLoadTest;
 class ReloadMidLoadTestPlugin extends PluginBase {
   async onloadImpl() {
     state.startedLoadCount++;
@@ -134,7 +128,6 @@ module.exports.default = ReloadMidLoadTestPlugin;
           await app.vault.adapter.write(`${pluginFolderPath}/main.js`, mainJs);
           await app.plugins.loadManifests();
 
-          const state = testWindow.__obsidianLibReloadMidLoadTest;
           forgetLibraryStylesVersion();
           const firstEnablePromise = app.plugins.enablePlugin(pluginId);
           await waitUntil({
@@ -171,7 +164,6 @@ module.exports.default = ReloadMidLoadTestPlugin;
           await app.plugins.disablePluginAndSave(pluginId);
           await app.vault.adapter.rmdir(pluginFolderPath, true);
           await app.plugins.loadManifests();
-          delete testWindow.__obsidianLibReloadMidLoadTest;
         }
       },
       input: {

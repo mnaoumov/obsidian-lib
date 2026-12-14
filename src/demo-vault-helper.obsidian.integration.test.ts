@@ -103,7 +103,7 @@ describe('demo-vault-helper bootstrap', () => {
       status = await pollInObsidian({
         input: { codeScriptToolkitPluginId: CODE_SCRIPT_TOOLKIT_PLUGIN_ID, folderNotesPluginId: FOLDER_NOTES_PLUGIN_ID, helperPluginId: HELPER_PLUGIN_ID, sandboxNoticeMarker: SANDBOX_NOTICE_MARKER },
         intervalInMilliseconds: POLL_INTERVAL_IN_MILLISECONDS,
-        async poll({ app, codeScriptToolkitPluginId, folderNotesPluginId, helperPluginId, sandboxNoticeMarker }): Promise<BootstrapStatus> {
+        async poll({ app, codeScriptToolkitPluginId, fixtures, folderNotesPluginId, helperPluginId, sandboxNoticeMarker }): Promise<BootstrapStatus> {
           const isCodeScriptToolkitInstalled = Object.hasOwn(app.plugins.manifests, codeScriptToolkitPluginId);
           const isFolderNotesInstalled = Object.hasOwn(app.plugins.manifests, folderNotesPluginId);
           let noticeText = '';
@@ -127,9 +127,9 @@ describe('demo-vault-helper bootstrap', () => {
             helperEnabled: app.plugins.enabledPlugins.has(helperPluginId),
             helperInstalled: Object.hasOwn(app.plugins.manifests, helperPluginId),
             noticeText,
-            probeValue: Reflect.get(window, '__demoVaultHelperProbeValue') ?? null,
+            probeValue: fixtures['demoVaultHelperProbeValue'] ?? null,
             sandboxNoticeText,
-            startupRan: Reflect.get(window, '__demoVaultHelperStartupRan') === true
+            startupRan: fixtures['demoVaultHelperStartupRan'] === true
           };
         },
         timeoutInMilliseconds: POLL_TIMEOUT_IN_MILLISECONDS,

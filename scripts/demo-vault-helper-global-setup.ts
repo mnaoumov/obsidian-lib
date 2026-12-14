@@ -66,20 +66,22 @@ const DEMOED_PLUGIN_MANIFEST = `${
   )
 }\n`;
 
-// The `CodeScript Toolkit` startup script (run once that plugin loads via `startupScriptPath`): opens the start note and resolves a module under `modulesRoot` via its `require`, proving the plugin loaded already configured with no reload. Runs inside that plugin, so it uses plain runtime `require` (not linted here).
+// The `CodeScript Toolkit` startup script (run once that plugin loads via `startupScriptPath`): opens the start note and resolves a module under `modulesRoot` via its `require`, proving the plugin loaded already configured with no reload. It records both on the harness fixture record, which it creates when the harness has not yet. Runs inside that plugin, so it uses plain runtime `require` (not linted here).
 const STARTUP_SCRIPT = `
 export async function invoke(app) {
   const startNote = app.vault.getFileByPath('${START_NOTE_PATH}');
   if (startNote) {
     await app.workspace.getLeaf(false).openFile(startNote);
   }
+  window.__obsidianIntegrationTesting ??= {};
+  const fixtures = window.__obsidianIntegrationTesting.fixtures ??= {};
   try {
     const probe = require('${PROBE_MODULE_PATH}');
-    window.__demoVaultHelperProbeValue = probe.PROBE;
+    fixtures.demoVaultHelperProbeValue = probe.PROBE;
   } catch (error) {
-    window.__demoVaultHelperProbeValue = 'require-failed: ' + String(error);
+    fixtures.demoVaultHelperProbeValue = 'require-failed: ' + String(error);
   }
-  window.__demoVaultHelperStartupRan = true;
+  fixtures.demoVaultHelperStartupRan = true;
 }
 `;
 

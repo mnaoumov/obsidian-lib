@@ -4,11 +4,10 @@
  * The CONSUMER half of the cross-copy plugin-API integration test.
  *
  * It starts its watches in `onload`, before the provider is guaranteed to have loaded — which is the load-order
- * problem the whole registry exists to solve — and exposes a probe on `window` so an `evalInObsidian` closure
- * (which cannot import anything) can drive it and read back plain, serializable results.
+ * problem the whole registry exists to solve — and exposes a probe on its own instance, which an `evalInObsidian`
+ * closure (which cannot import anything) reads through `app.plugins.getPlugin` to drive it and read back plain,
+ * serializable results.
  */
-
-/// <reference path="../global.d.ts" />
 
 import type { Notice } from 'obsidian';
 
@@ -16,6 +15,11 @@ import { Plugin } from 'obsidian';
 
 import type { PluginNoticeComponentShowNoticeOptions } from '@mnaoumov/obsidian-lib/components/plugin-notice-component';
 import type { PluginApiRef } from '@mnaoumov/obsidian-lib/plugin/plugin-api';
+import type {
+  CachedApiProbeResult,
+  PluginApiIntegrationTestConsumerPlugin,
+  PluginApiIntegrationTestProbe
+} from '../probe.ts';
 import type { GreeterApi } from '../shared.ts';
 
 import { PluginGateComponent } from '@mnaoumov/obsidian-lib/components/plugin-gate-component';
@@ -62,7 +66,12 @@ class RecordingPluginNoticeComponent extends PluginNoticeComponent {
 /**
  * Watches the provider's API at two version ranges and publishes a probe for the test to drive.
  */
-export default class PluginApiConsumerPlugin extends Plugin {
+export default class PluginApiConsumerPlugin extends Plugin implements PluginApiIntegrationTestConsumerPlugin {
+  /**
+   * The surface the test drives, set in `onload`.
+   */
+  public probe!: PluginApiIntegrationTestProbe;
+
   /**
    * A handle deliberately cached in a field, the way a consumer that ignores the ref would — so the test can
    * show what happens when the provider unloads underneath it.
@@ -105,7 +114,7 @@ export default class PluginApiConsumerPlugin extends Plugin {
       })
     );
 
-    window.__pluginApiIntegrationTestProbe = {
+    this.probe = {
       cacheCurrentApi: (): void => {
         this.cachedApi = refV2.value;
       },
@@ -128,10 +137,6 @@ export default class PluginApiConsumerPlugin extends Plugin {
       readGateNotices: (): string[] => [...pluginNoticeComponent.messages],
       readCachedApi: (): CachedApiProbeResult => callSafely(() => this.cachedApi?.greet('cached') ?? null)
     };
-
-    this.register(() => {
-      delete window.__pluginApiIntegrationTestProbe;
-    });
   }
 
   /**

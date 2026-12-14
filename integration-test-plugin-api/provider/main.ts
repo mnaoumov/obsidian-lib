@@ -12,8 +12,6 @@
  * choose between.
  */
 
-/// <reference path="../global.d.ts" />
-
 import { Plugin } from 'obsidian';
 
 import type { GreeterApi } from '../shared.ts';
