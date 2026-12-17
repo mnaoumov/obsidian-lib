@@ -1084,6 +1084,27 @@ describe('processFile', () => {
     expect(callArgument?.['pluginNoticeComponent']).toBeNull();
   });
 
+  it('should retry a write that hit the file-system timeout', async () => {
+    mockedRetryWithTimeoutNotice.mockImplementation(async (params: RetryWithTimeoutNoticeParams) => {
+      await params.operationFunction(new AbortController().signal);
+    });
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(noop);
+    let attempt = 0;
+    vi.spyOn(app.vault, 'process').mockImplementation(async (_file, $function) => {
+      await noopAsync();
+      attempt++;
+      if (attempt === 1) {
+        throw new Error('File system operation timed out.');
+      }
+      return $function('old content');
+    });
+
+    await processFile({ app, newContentProvider: 'new content', pathOrFile: 'note.md', pluginNoticeComponent: null, resourceLockComponent: defaultResourceLockComponent });
+    expect(vi.mocked(app.vault.process)).toHaveBeenCalledTimes(2);
+    expect(warnSpy).toHaveBeenCalledOnce();
+    warnSpy.mockRestore();
+  });
+
   it('should write new content when content matches', async () => {
     setupRetryToInvokeOperationFunction();
     // Vault.read returns 'old content', vault.process calls fn with '' by default

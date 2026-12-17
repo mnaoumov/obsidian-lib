@@ -43,6 +43,7 @@ import type { ResourceLockComponent } from './resource-lock.ts';
 
 import { retryWithTimeoutNotice } from './async-with-notice.ts';
 import { getObsidianLibDebugger } from './debug.ts';
+import { retryOnFileSystemTimeout } from './file-system-timeout.ts';
 import {
   asFile,
   asFolder,
@@ -894,7 +895,11 @@ export async function process(params: ProcessParams): Promise<void> {
     async operationFunction(abortSignal) {
       abortSignal.throwIfAborted();
 
-      const oldContent = await readSafe(app, pathOrFile);
+      const oldContent = await retryOnFileSystemTimeout({
+        abortSignal,
+        operationFunction: async () => readSafe(app, pathOrFile),
+        operationName: `Read '${path}'`
+      });
       abortSignal.throwIfAborted();
 
       if (oldContent === null) {
@@ -917,33 +922,37 @@ export async function process(params: ProcessParams): Promise<void> {
       }
 
       let isSuccess = true;
-      const result = await invokeFileActionSafe({
-        app,
-        async fileAction(file) {
-          abortSignal.throwIfAborted();
-          await app.vault.process(file, (content) => {
-            abortSignal.throwIfAborted();
-            if (content !== oldContent) {
-              getObsidianLibDebugger('Vault:process')('Content has changed since it was read. Retrying...', {
-                actualContent: content,
-                expectedContent: oldContent,
-                path: file.path
+      const result = await retryOnFileSystemTimeout({
+        abortSignal,
+        operationFunction: async () =>
+          invokeFileActionSafe({
+            app,
+            async fileAction(file) {
+              abortSignal.throwIfAborted();
+              await app.vault.process(file, (content) => {
+                abortSignal.throwIfAborted();
+                if (content !== oldContent) {
+                  getObsidianLibDebugger('Vault:process')('Content has changed since it was read. Retrying...', {
+                    actualContent: content,
+                    expectedContent: oldContent,
+                    path: file.path
+                  });
+                  isSuccess = false;
+                  return content;
+                }
+
+                return newContent;
               });
-              isSuccess = false;
-              return content;
-            }
 
-            return newContent;
-          });
-
-          abortSignal.throwIfAborted();
-        },
-        pathOrFile
+              abortSignal.throwIfAborted();
+            },
+            pathOrFile
+          }),
+        operationName: `Write '${path}'`
       });
 
       return (result === InvokeFileActionSafeResult.NotInvoked && shouldTreatMissingFileAsSuccess()) || isSuccess;
 
-      // eslint-disable-next-line unicorn/consistent-function-scoping -- Closes over `fullOptions` and `path` from the enclosing scope, so it cannot be hoisted.
       function shouldTreatMissingFileAsSuccess(): boolean {
         if (fullOptions.shouldFailOnMissingFile) {
           throw new Error(`File '${path}' not found`);

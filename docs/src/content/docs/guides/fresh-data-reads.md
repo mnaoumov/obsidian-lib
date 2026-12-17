@@ -80,6 +80,34 @@ const metadata = await parseMetadata(app, '# Title\n\nBody');
 console.log(metadata.headings?.length);
 ```
 
+## When the vault is busy
+
+Obsidian's desktop adapter queues file-system calls, and rejects one that waits too long with `File system operation timed out.`. That happens during a restart under memory pressure, or while another program moves many files. The vault is busy, not broken, so the call works a moment later. `process` (and `applyFileChanges`, which calls it) retries its read and its write on that timeout by itself.
+
+For any other file-system call, wrap it in `retryOnFileSystemTimeout` from `@mnaoumov/obsidian-lib/file-system-timeout`. It retries with a doubling wait (500 ms first, 5 attempts by default), logs one `console.warn` line on the first timeout, and throws any other error at once. When every attempt timed out it throws the last error, so the caller decides what a vault that stayed busy means. `isFileSystemTimeoutError` recognizes the timeout, also as the `cause` of another error, so the caller can keep the work for later instead of reporting an unhandled error:
+
+```ts
+import {
+  isFileSystemTimeoutError,
+  retryOnFileSystemTimeout
+} from '@mnaoumov/obsidian-lib/file-system-timeout';
+
+try {
+  const content = await retryOnFileSystemTimeout({
+    operationFunction: async () => app.vault.read(file),
+    operationName: 'Load index'
+  });
+  console.log(content.length);
+} catch (error) {
+  if (!isFileSystemTimeoutError(error)) {
+    throw error;
+  }
+  console.warn('The vault stayed busy; the index loads on the next change.');
+}
+```
+
+The operation runs again whole after each timeout, so it must be safe to repeat.
+
 ## Without the library
 
 Each helper is short, and the source is the reference. They are in `src/vault.ts` (`saveNote`, `readSafe`, `process`) and `src/metadata-cache.ts` (`getCacheSafe`, `ensureMetadataCacheReady`). A plugin that does not depend on this library can copy the pattern:
