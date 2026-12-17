@@ -98,6 +98,10 @@ A format that answers its own link subpaths (`[[data.csv#row=2]]`, `![[lib.py#gr
 
 `docs/src/content/docs/guides/fresh-data-reads.md` is the recipe linked from outside this repository for reading a note's current text and metadata and rewriting it without racing the editor (`readSafe`, `getCacheSafe`, `process`, and when `parseMetadata` is the right call instead). A change to what those helpers save, recompute or retry ships with that page updated in the same commit.
 
+## File-system timeouts
+
+Obsidian's desktop adapter rejects a queued file-system call that waits too long with `File system operation timed out.` (a busy vault: a restart under memory pressure, another program moving many files). `src/file-system-timeout.ts` is the one place that recognizes it (`isFileSystemTimeoutError`, which follows `cause` chains) and retries it (`retryOnFileSystemTimeout`: doubling waits from 500 ms, 5 attempts, one `console.warn` on the first timeout, the last error thrown when every attempt timed out). `process` wraps its read and its write in it, so `applyFileChanges` and every helper built on `process` already retry. A plugin's own vault call wraps itself, and a caller that must not surface an unhandled error catches the exhausted timeout with `isFileSystemTimeoutError` and keeps its work for later. Never match the message anywhere else.
+
 ## Metadata cache readiness
 
 `ensureMetadataCacheReady` waits for `metadataCache.initialized` (the `finished` event) before `onCleanCache`, and loops until `isMetadataCacheReady`. Read from Obsidian `1.15.1`: `onCleanCache` checks only `isCacheClean()` (no task in progress, link-resolver queue empty and idle), never `initialized`, so before `initialize()` has queued the stale files it calls back at once with an empty cache. Do not drop the `initialized` wait: the "not initialized" case of `metadata-cache-ready.obsidian.integration.test.ts` goes red without it. `MetadataCacheReadyComponent` / `CallbackMetadataCacheReadyComponent` run after layout ready and then this wait, and they are where a plugin starts its own whole-vault index, so it does not compete with Obsidian's indexing.
