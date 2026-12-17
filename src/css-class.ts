@@ -79,6 +79,16 @@ export enum CssClass {
   ConfirmModal = 'confirm-modal',
 
   /**
+   * A CSS class for the copyable value component.
+   */
+  CopyableValueComponent = 'copyable-value-component',
+
+  /**
+   * A CSS class for the value element of the copyable value component.
+   */
+  CopyableValueText = 'copyable-value-text',
+
+  /**
    * A CSS class for the copy-text-manually modal.
    */
   CopyTextManuallyModal = 'copy-text-manually-modal',

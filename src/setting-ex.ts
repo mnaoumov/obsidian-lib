@@ -16,6 +16,7 @@ import type { FilePathComponentConstructorOptions } from './setting-components/f
 
 import { CheckboxComponent } from './setting-components/checkbox-component.ts';
 import { CodeHighlighterComponent } from './setting-components/code-highlighter-component.ts';
+import { CopyableValueComponent } from './setting-components/copyable-value-component.ts';
 import { DateComponent } from './setting-components/date-component.ts';
 import { DateTimeComponent } from './setting-components/date-time-component.ts';
 import { EmailComponent } from './setting-components/email-component.ts';
@@ -83,6 +84,16 @@ export class SettingEx extends Setting {
       callback(component);
       return component;
     });
+  }
+
+  /**
+   * Adds a {@link CopyableValueComponent} to the setting: a read-only value shown in full, with a copy button.
+   *
+   * @param callback - The callback to call with the component.
+   * @returns The setting instance.
+   */
+  public addCopyableValue(callback: (copyableValue: CopyableValueComponent) => void): this {
+    return this.addComponentClass(CopyableValueComponent, callback);
   }
 
   /**

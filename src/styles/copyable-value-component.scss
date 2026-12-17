@@ -1,0 +1,24 @@
+.obsidian-lib {
+  &.copyable-value-component {
+    display: flex;
+    flex: 1 1 auto;
+    gap: var(--size-4-2);
+    align-items: flex-start;
+    min-width: 0;
+
+    .copyable-value-text {
+      flex: 1 1 auto;
+      min-width: 0;
+      padding: var(--size-4-1) var(--size-4-2);
+      border-radius: var(--radius-s);
+      background-color: var(--code-background);
+      color: var(--code-normal);
+      font-family: var(--font-monospace);
+      font-size: var(--code-size);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      cursor: text;
+      user-select: text;
+    }
+  }
+}

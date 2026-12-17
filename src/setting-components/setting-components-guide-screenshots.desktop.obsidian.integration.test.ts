@@ -35,12 +35,12 @@ import {
   it
 } from 'vitest';
 
-type ScreenshotKind = 'FilePathComponent' | 'FolderListComponent' | 'HotkeyComponent' | 'ListComponent' | 'TagListComponent';
+type ScreenshotKind = 'CopyableValueComponent' | 'FilePathComponent' | 'FolderListComponent' | 'HotkeyComponent' | 'ListComponent' | 'TagListComponent';
 
 const IMAGES_DIR = fileURLToPath(new URL('../../docs/src/content/docs/guides/images/setting-components/', import.meta.url));
 const WRITE_ENV_VARIABLE = 'OBSIDIAN_LIB_WRITE_GUIDE_SCREENSHOTS';
 
-const KINDS: readonly ScreenshotKind[] = ['FilePathComponent', 'FolderListComponent', 'HotkeyComponent', 'ListComponent', 'TagListComponent'];
+const KINDS: readonly ScreenshotKind[] = ['CopyableValueComponent', 'FilePathComponent', 'FolderListComponent', 'HotkeyComponent', 'ListComponent', 'TagListComponent'];
 
 describe('setting components guide screenshots', () => {
   for (const kind of KINDS) {
@@ -73,6 +73,7 @@ async function captureGuideScreenshot(kind: ScreenshotKind): Promise<string> {
       kind: screenshotKind,
       lib: {
         clickElement,
+        CopyableValueComponent,
         FilePathComponent,
         FolderListComponent,
         HotkeyComponent,
@@ -141,6 +142,12 @@ async function captureGuideScreenshot(kind: ScreenshotKind): Promise<string> {
         await ensureFolder(FIXTURE_FOLDER);
 
         switch (screenshotKind) {
+          case 'CopyableValueComponent': {
+            // A value longer than the frame is wide, so the frame shows it wrapping rather than cut off.
+            const component = new CopyableValueComponent(containerEl);
+            component.setValue('example-plugin/markdown-preview-with-a-long-view-type');
+            break;
+          }
           case 'FilePathComponent': {
             await ensureFolder(`${FIXTURE_FOLDER}/Templates`);
             await ensureFile(`${FIXTURE_FOLDER}/Templates/Daily.md`, '');
