@@ -42,6 +42,7 @@ const VECTOR_ENTRY_LENGTH = 2;
 const DEVICE_PATH_PARTS = 2;
 const DEVICE_ID_REG_EXP = /^[\w-]+$/;
 const RECORD_PREFIX = 'shared-record-v1:';
+const CHECKPOINT_KEY = 'shared-checkpoint-v1';
 
 /**
  * Parameters for opening a shared store.
@@ -112,6 +113,10 @@ interface Change {
 }
 
 interface Checkpoint {
+  /**
+   * Set in the local copy only: a fresh id per commit, so a connection can tell whether another one wrote since.
+   */
+  readonly commitId?: string;
   readonly counter: number;
   readonly format: 1;
   readonly kind: DataStoreMergeKind;
@@ -137,6 +142,17 @@ type VersionVector = [string, number][];
  */
 export class SharedDataStore {
   /**
+   * A number that grows whenever the local query replica changes, and never otherwise. Compare it with an earlier
+   * reading before calling {@link SharedDataStore.entries}, and pass that reading to
+   * {@link SharedDataStore.changedKeys} to read only what changed.
+   *
+   * @returns The current revision.
+   */
+  public get revision(): number {
+    return this.replica.revision;
+  }
+
+  /**
   Configured and remembered reader roots, including retained migration sources while disabled.
    *
    * @returns Unique roots suitable for metadata exclusion without adapter access.
@@ -146,13 +162,29 @@ export class SharedDataStore {
   }
 
   private readonly activeDeviceMilliseconds: number;
+  /**
+   * The id of the last local commit this instance made, or read with a replica equal to it. While the stored
+   * checkpoint still carries it, no other connection has written, so the replica need not be read again.
+   */
+  private commitId: null | string = null;
   private counter = 0;
   private hasUnpublishedChanges = false;
+  private isLoaded = false;
   private isSyncEnabled: boolean;
   private readonly knownTransportRoots = new Set<string>();
-  private readonly localRecords = new Map<string, string>();
   private readonly locations: DataStoreLocations;
+  /**
+   * Snapshot manifests whose complete content is in the committed local replica. A manifest is immutable once
+   * complete, so reading it again would change nothing.
+   */
+  private readonly mergedManifests = new Set<string>();
   private readonly ownSegments = new Map<string, JournalSegmentFile[]>();
+  private readonly pendingManifests = new Set<string>();
+  /**
+   * The local record keys of each set member, so a persisted addition that stopped being active is removed.
+   */
+  private readonly persistedIdentities = new Map<string, Set<string>>();
+  private persistedRevision = 0;
   private replica: DataStoreReplica;
   private time = 0;
 
@@ -190,13 +222,24 @@ export class SharedDataStore {
   }
 
   /**
+   * Names the keys whose value changed in the local query replica after an earlier {@link SharedDataStore.revision}.
+   *
+   * @param sinceRevision - A revision read earlier.
+   * @returns The keys in sorted order, deleted keys included, or `null` when the replica was rebuilt since that revision,
+   *   so every key must be read again through {@link SharedDataStore.entries}.
+   */
+  public changedKeys(sinceRevision: number): null | string[] {
+    return this.replica.changedKeys(sinceRevision);
+  }
+
+  /**
    * Publishes a complete chunked snapshot and trims only this device's acknowledged journal segments.
    * Retired devices rejoin by merging snapshots; tombstones remain in snapshots to prevent resurrection.
    *
    * @returns A promise that resolves when compaction finishes.
    */
   public async compact(): Promise<void> {
-    await this.params.local.exclusive(async () => {
+    await this.locked(async () => {
       await this.loadLocal();
       await this.mergeFiles();
       await this.persist();
@@ -207,6 +250,7 @@ export class SharedDataStore {
       // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- realm-independent, and the main window outlives every popout
       const base = `${this.deviceRoot()}/snapshot-${window.crypto.randomUUID()}-manifest`;
       await this.transport.writeSnapshot({ base, payload: this.checkpoint() });
+      this.mergedManifests.add(`${base}${this.transport.extension}`);
       const acknowledgements = await this.acknowledgements(files);
       for (const path of files) {
         if (!path.startsWith(`${this.deviceRoot()}/log-`)) {
@@ -276,7 +320,7 @@ export class SharedDataStore {
    * @returns A promise that resolves after history has been copied and verified.
    */
   public async relocate(location: DataStoreLocation): Promise<void> {
-    await this.params.local.exclusive(async () => {
+    await this.locked(async () => {
       await this.loadLocal();
       if (!this.isSyncEnabled) {
         throw new Error('Enable data-store synchronization before relocation');
@@ -318,7 +362,7 @@ export class SharedDataStore {
    * @returns A promise that resolves after synchronization when enabling.
    */
   public async setSyncEnabled(isEnabled: boolean): Promise<void> {
-    await this.params.local.exclusive(async () => {
+    await this.locked(async () => {
       await this.loadLocal();
       this.isSyncEnabled = isEnabled;
       await this.mergeFiles();
@@ -333,7 +377,7 @@ export class SharedDataStore {
    * @returns A promise that resolves after the local checkpoint and acknowledgement commit.
    */
   public async synchronize(): Promise<void> {
-    await this.params.local.exclusive(async () => {
+    await this.locked(async () => {
       await this.loadLocal();
       await this.mergeFiles();
       await this.persist();
@@ -378,14 +422,12 @@ export class SharedDataStore {
   }
 
   private async change(changes: readonly Change[]): Promise<void> {
-    await this.params.local.exclusive(async () => {
+    await this.locked(async () => {
       await this.loadLocal();
       await this.mergeFiles();
       const operations: DataStoreOperation[] = [];
-      const candidate = new DataStoreReplica(this.params.kind);
-      for (const operation of this.replica.export()) {
-        candidate.apply(operation);
-      }
+      // This device's newest addition of each set member in this batch, which a later removal in it observes.
+      const batchTags = new Map<string, string>();
       let sequence = this.vector.get(this.device) ?? 0;
       for (const change of changes) {
         const now = Date.now();
@@ -396,10 +438,13 @@ export class SharedDataStore {
           counter: this.counter,
           device: this.device,
           sequence: ++sequence,
-          tags: candidate.observedTags(change.key),
+          tags: this.observedTags(change.key, batchTags),
           time: this.time
         };
-        candidate.apply(operation);
+        this.replica.validate(operation);
+        if (this.params.kind === 'observed-remove-set' && !operation.deleted) {
+          batchTags.set(operation.key, `${this.device}:${String(operation.sequence)}`);
+        }
         operations.push(operation);
       }
       if (!this.isSyncEnabled) {
@@ -443,19 +488,35 @@ export class SharedDataStore {
     return `${this.transport.root}/devices/${this.device}`;
   }
 
+  /**
+   * Brings the replica up to the local store. Nothing is read while the stored checkpoint still carries this instance's
+   * last commit id; another connection's commit is joined into the live replica, which that commit contains.
+   *
+   * @returns A promise that resolves once the replica holds every local record.
+   */
   private async loadLocal(): Promise<void> {
-    this.replica = new DataStoreReplica(this.params.kind);
-    this.vector.clear();
-    this.time = 0;
-    this.counter = 0;
-    this.localRecords.clear();
+    if (this.isLoaded) {
+      const checkpoint = await this.params.local.get(CHECKPOINT_KEY);
+      if (this.commitId !== null && isObject(checkpoint) && checkpoint['commitId'] === this.commitId) {
+        return;
+      }
+    } else {
+      // Start past every revision handed out, so `changedKeys` answers `null` for them.
+      this.replica = new DataStoreReplica(this.params.kind, this.replica.revision + 1);
+      this.vector.clear();
+      this.time = 0;
+      this.counter = 0;
+    }
+    this.persistedIdentities.clear();
     this.knownTransportRoots.clear();
     this.hasUnpublishedChanges = false;
+    this.commitId = null;
     const records = await this.params.local.entries();
     for (const [key, value] of records) {
       switch (key) {
-        case 'shared-checkpoint-v1': {
+        case CHECKPOINT_KEY: {
           this.mergeCheckpoint(value);
+          this.commitId = isObject(value) && typeof value['commitId'] === 'string' ? value['commitId'] : null;
 
           break;
         }
@@ -483,11 +544,36 @@ export class SharedDataStore {
         default: {
           if (key.startsWith(RECORD_PREFIX)) {
             this.replica.apply(value);
-            this.localRecords.set(key, ensureNonNullable(JSON.stringify(value)));
+            if (this.params.kind === 'observed-remove-set' && isDataStoreOperation(value)) {
+              this.rememberIdentity(value.key, key);
+            }
           }
         }
       }
     }
+    // Every key the replica holds is now in the local store.
+    this.persistedRevision = this.replica.revision;
+    this.isLoaded = true;
+  }
+
+  /**
+   * Runs work under the local store's lock. A failure leaves the replica possibly ahead of the local store, so the next
+   * call reads it again from scratch.
+   *
+   * @param callback - The work.
+   * @returns A promise that resolves after the work and the lock release.
+   */
+  private async locked(callback: () => Promise<void>): Promise<void> {
+    await this.params.local.exclusive(async () => {
+      try {
+        await callback();
+      } catch (error) {
+        this.isLoaded = false;
+        this.mergedManifests.clear();
+        this.pendingManifests.clear();
+        throw error;
+      }
+    });
   }
 
   private mergeCheckpoint(value: unknown): void {
@@ -520,12 +606,22 @@ export class SharedDataStore {
   private async mergeTransport(transport: DataStoreTransport): Promise<void> {
     const allFiles = await transport.list();
     const files = allFiles.filter((path) => path.startsWith(`${transport.root}/devices/`));
-    const manifests = files.filter((file) => /\/snapshot-[\w-]+-manifest\.(?:md|json)$/.test(file));
-    for (const path of manifests) {
-      const snapshot = await transport.readSnapshot(path);
-      if (snapshot !== undefined) {
-        this.mergeCheckpoint(snapshot);
+    const manifests = new Set(files.filter((file) => /\/snapshot-[\w-]+-manifest\.(?:md|json)$/.test(file)));
+    for (const path of this.mergedManifests) {
+      if (path.startsWith(`${transport.root}/`) && !manifests.has(path)) {
+        this.mergedManifests.delete(path);
       }
+    }
+    for (const path of manifests) {
+      if (this.mergedManifests.has(path)) {
+        continue;
+      }
+      const snapshot = await transport.readSnapshot(path);
+      if (snapshot === undefined) {
+        continue;
+      }
+      this.mergeCheckpoint(snapshot);
+      this.pendingManifests.add(path);
     }
     const operations: DataStoreOperation[] = [];
     const segments = files.filter((file) => /\/log-\d+\.(?:md|json)$/.test(file));
@@ -567,6 +663,12 @@ export class SharedDataStore {
     }
   }
 
+  private observedTags(key: string, batchTags: ReadonlyMap<string, string>): string[] {
+    const tags = this.replica.observedTags(key);
+    const batchTag = batchTags.get(key);
+    return batchTag === undefined ? tags : [...tags.filter((value) => !value.startsWith(`${this.device}:`)), batchTag].sort();
+  }
+
   /**
    * Picks the segment the next operation may extend: this device's newest one in the active transport, when it ends
    * exactly at the device's last sequence and is still small enough that rewriting it stays cheap.
@@ -586,23 +688,48 @@ export class SharedDataStore {
     return Math.min(OPEN_SEGMENT_BYTES, this.transport.maxFileBytes);
   }
 
+  /**
+   * Commits the records of the keys changed since the last commit, so an unchanged replica writes only the small
+   * checkpoint record and clones nothing. The whole checkpoint is built only to publish a snapshot.
+   *
+   * @returns A promise that resolves after the local commit, the pending snapshot and the acknowledgement.
+   */
   private async persist(): Promise<void> {
-    const checkpoint = this.checkpoint();
-    const records = new Map<string, DataStoreOperation>();
-    for (const operation of checkpoint.operations) {
-      const identity = this.params.kind === 'observed-remove-set' ? `${operation.device}:${String(operation.sequence)}` : operation.key;
-      records.set(`${RECORD_PREFIX}${identity}`, operation);
+    const entries: [string, unknown][] = [];
+    const removedKeys: string[] = [];
+    // `loadLocal` sets the persisted revision within this replica, so the answer is never `null`.
+    for (const key of ensureNonNullable(this.replica.changedKeys(this.persistedRevision))) {
+      const recordKeys = new Set<string>();
+      for (const operation of this.replica.operationsOf(key)) {
+        const identity = this.params.kind === 'observed-remove-set' ? `${operation.device}:${String(operation.sequence)}` : operation.key;
+        recordKeys.add(`${RECORD_PREFIX}${identity}`);
+        entries.push([`${RECORD_PREFIX}${identity}`, operation]);
+      }
+      if (this.params.kind !== 'observed-remove-set') {
+        continue;
+      }
+      removedKeys.push(...[...(this.persistedIdentities.get(key) ?? [])].filter((recordKey) => !recordKeys.has(recordKey)));
+      this.persistedIdentities.set(key, recordKeys);
     }
-    const entries: [string, unknown][] = [...records].filter(([key, value]) => this.localRecords.get(key) !== JSON.stringify(value));
-    const removedKeys = [...this.localRecords.keys()].filter((key) => !records.has(key));
-    entries.push(['shared-checkpoint-v1', { ...checkpoint, operations: [] }], ['shared-unpublished-v1', this.hasUnpublishedChanges], ['shared-transport-roots-v1', this.transportRoots]);
+    // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- realm-independent, and the main window outlives every popout
+    const commitId = window.crypto.randomUUID();
+    const checkpoint: Checkpoint = { commitId, counter: this.counter, format: 1, kind: this.params.kind, operations: [], time: this.time, vector: [...this.vector] };
+    entries.push([CHECKPOINT_KEY, checkpoint], ['shared-unpublished-v1', this.hasUnpublishedChanges], ['shared-transport-roots-v1', this.transportRoots]);
     await this.params.local.commit({ entries, removedKeys });
+    this.commitId = commitId;
+    this.persistedRevision = this.replica.revision;
+    for (const path of this.pendingManifests) {
+      this.mergedManifests.add(path);
+    }
+    this.pendingManifests.clear();
     if (!this.isSyncEnabled) {
       return;
     }
     if (this.hasUnpublishedChanges) {
       // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- realm-independent, and the main window outlives every popout
-      await this.transport.writeSnapshot({ base: `${this.deviceRoot()}/snapshot-${window.crypto.randomUUID()}-manifest`, payload: checkpoint });
+      const base = `${this.deviceRoot()}/snapshot-${window.crypto.randomUUID()}-manifest`;
+      await this.transport.writeSnapshot({ base, payload: this.checkpoint() });
+      this.mergedManifests.add(`${base}${this.transport.extension}`);
       await this.params.local.set('shared-unpublished-v1', false);
       this.hasUnpublishedChanges = false;
     }
@@ -640,6 +767,15 @@ export class SharedDataStore {
       return;
     }
     await this.transport.write(path, { format: 1, time: Date.now(), vector: [...this.vector] });
+  }
+
+  private rememberIdentity(key: string, recordKey: string): void {
+    let recordKeys = this.persistedIdentities.get(key);
+    if (!recordKeys) {
+      recordKeys = new Set();
+      this.persistedIdentities.set(key, recordKeys);
+    }
+    recordKeys.add(recordKey);
   }
 
   private segmentPath(firstSequence: number): string {

@@ -96,6 +96,32 @@ Compaction writes numbered snapshot chunks and then their manifest. Readers veri
 
 Shared state is held as individual local records; changed records and the version vector commit in one IndexedDB transaction. Journal publication precedes the local commit, which precedes acknowledgement publication. If a process stops between those steps, synchronization replays its published history before issuing another sequence.
 
+### Reading only what changed
+
+`shared.revision` is a number that grows whenever the local query replica changes, and never otherwise. Keep the revision of your last read and compare it before calling `entries()`, which clones every value and sorts every key. `changedKeys(sinceRevision)` names the keys changed since then, deleted keys included (`get` answers `undefined` for those), or answers `null` when the replica was rebuilt since that revision, which happens after a failed operation; read everything again then.
+
+<!-- snippet-check: context declare const shared: import('@mnaoumov/obsidian-lib/data-stores/shared-data-store').SharedDataStore; -->
+<!-- snippet-check: context declare let lastRevision: number; -->
+<!-- snippet-check: context declare function refresh(key: string, value: unknown): void; -->
+<!-- snippet-check: context declare function refreshAll(entries: [string, unknown][]): void; -->
+
+```typescript
+await shared.synchronize();
+if (shared.revision !== lastRevision) {
+  const keys = shared.changedKeys(lastRevision);
+  if (keys === null) {
+    refreshAll(shared.entries());
+  } else {
+    for (const key of keys) {
+      refresh(key, shared.get(key));
+    }
+  }
+  lastRevision = shared.revision;
+}
+```
+
+A synchronization that finds nothing new costs in proportion to what changed, not to the size of the store: it reads one local checkpoint record to learn whether another connection committed, commits only the records of changed keys, never reads a snapshot manifest it already merged again (a complete snapshot never changes), and builds the full snapshot payload only to publish one. Measured on a 40,000-record store (`src/data-stores/shared-data-store.test.ts`), such a synchronization reads no record and clones none of them. A commit by another connection to the same local database, or by a library copy too old to write the checkpoint's commit id, is joined into the live replica from the local records.
+
 ### Local-only shared replicas and JSON transport
 
 Pass `isSyncEnabled: false` to `SharedDataStore.open` for authoritative local history without any vault adapter calls. `set`, `delete`, `setMany`, `synchronize`, `compact` and reopening preserve device identity, clocks, vectors and deletion summaries in IndexedDB. No transport folder is created. Use a dedicated local database as usual; never edit the library's private checkpoint records.

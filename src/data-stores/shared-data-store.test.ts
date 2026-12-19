@@ -12,8 +12,10 @@ import {
   vi
 } from 'vitest';
 
+import type { DataStoreOperation } from './data-store-replica.ts';
 import type { SharedDataStoreOpenParams } from './shared-data-store.ts';
 
+import { isDataStoreOperation } from './data-store-replica.ts';
 import { DataStoreSeeds } from './data-store-seeds.ts';
 import { DataStoreTransport } from './data-store-transport.ts';
 import { LocalDataStore } from './local-data-store.ts';
@@ -71,6 +73,15 @@ async function openLocal(): Promise<LocalDataStore> {
   const local = await LocalDataStore.open({ factory: new IDBFactory(), pluginId: 'test', storeId: 'shared', vaultId: 'vault' });
   locals.push(local);
   return local;
+}
+
+async function sharedRecords(local: LocalDataStore): Promise<[string, DataStoreOperation][]> {
+  const entries = await local.entries();
+  return entries.filter((entry): entry is [string, DataStoreOperation] => entry[0].startsWith('shared-record-') && isDataStoreOperation(entry[1]));
+}
+
+function snapshotReads(paths: readonly string[]): string[] {
+  return paths.filter((path) => path.includes('/snapshot-'));
 }
 
 describe('SharedDataStore', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECONDS }, () => {
@@ -842,5 +853,121 @@ describe('SharedDataStore', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECON
     expect(await seeds.readLatest()).toBeNull();
     vi.spyOn(transport, 'readSnapshot').mockRejectedValue(new Error('Disk unavailable'));
     await expect(seeds.readLatest()).rejects.toThrow('Disk unavailable');
+  });
+
+  describe('SharedDataStore change revision', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECONDS }, () => {
+    // A no-change synchronize used to read every local record, clone each one twice and stringify it, then export and
+    // clone the whole replica again; on a 39,000-record store that was gigabytes of allocation a minute (T9261).
+    it('synchronizes 40,000 unchanged records without reading, cloning or writing them', async () => {
+      const local = await openLocal();
+      const store = await openDevice(new Map(), { isSyncEnabled: false, local });
+      await store.setMany(Array.from({ length: 40_000 }, (_, index) => [`key-${String(index)}`, { heading: index }]));
+      const revision = store.revision;
+      const clone = vi.spyOn(window, 'structuredClone');
+      const entries = vi.spyOn(local, 'entries');
+      const commit = vi.spyOn(local, 'commit');
+      await store.synchronize();
+      // Fake-indexeddb clones each record it reads or writes itself: the checkpoint read and three small puts.
+      expect(clone.mock.calls.length).toBeLessThan(10);
+      expect(entries).not.toHaveBeenCalled();
+      expect(commit.mock.calls[0]?.[0].entries.map(([key]) => key)).toEqual(['shared-checkpoint-v1', 'shared-unpublished-v1', 'shared-transport-roots-v1']);
+      expect(store.revision).toBe(revision);
+      expect(store.changedKeys(revision)).toEqual([]);
+      await store.set('key-7', { heading: -7 });
+      expect(clone.mock.calls.length).toBeLessThan(20);
+      expect(entries).not.toHaveBeenCalled();
+      expect(commit.mock.calls[1]?.[0].entries).toHaveLength(4);
+      expect(store.changedKeys(revision)).toEqual(['key-7']);
+      expect(store.get('key-7')).toEqual({ heading: -7 });
+    }, LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECONDS * 2);
+
+    it('joins another connection commit and reloads after a copy that writes no commit id', async () => {
+      const local = await openLocal();
+      const first = await openDevice(new Map(), { isSyncEnabled: false, local });
+      const second = await openDevice(new Map(), { isSyncEnabled: false, local });
+      await second.set('kept', 0);
+      const revision = second.revision;
+      await first.set('a', 1);
+      await second.synchronize();
+      expect(second.changedKeys(revision)).toEqual(['a']);
+      expect(second.entries()).toEqual([['a', 1], ['kept', 0]]);
+      const checkpoint = await local.get('shared-checkpoint-v1');
+      const operation = { counter: 0, deleted: false, device: 'older', key: 'b', sequence: 1, time: 1, value: 2 };
+      await local.commit({ entries: [['shared-checkpoint-v1', { ...(checkpoint as object), commitId: undefined }], ['shared-record-v1:b', operation]] });
+      await second.synchronize();
+      expect(second.get('b')).toBe(2);
+      expect(second.changedKeys(revision)).toEqual(['a', 'b']);
+    });
+
+    it('discards an uncommitted change after a failure and answers null for revisions before it', async () => {
+      const local = await openLocal();
+      const store = await openDevice(new Map(), { isSyncEnabled: false, local });
+      await store.set('a', 1);
+      const revision = store.revision;
+      vi.spyOn(local, 'commit').mockRejectedValueOnce(new Error('Disk full'));
+      await expect(store.set('b', 2)).rejects.toThrow('Disk full');
+      await store.synchronize();
+      expect(store.get('b')).toBeUndefined();
+      expect(store.changedKeys(revision)).toBeNull();
+      expect(store.revision).toBeGreaterThan(revision);
+      expect(store.entries()).toEqual([['a', 1]]);
+    });
+
+    it('reads a merged snapshot once, and again only after a failure', async () => {
+      const files = new Map<string, string>();
+      const writer = await openDevice(files);
+      await writer.setMany([['a', 1], ['b', 2]]);
+      await writer.compact();
+      const reads: string[] = [];
+      const adapter = createAdapter(files);
+      const counting = strictProxy<DataAdapter>({
+        exists: async (path) => await adapter.exists(path),
+        list: async (path) => await adapter.list(path),
+        mkdir: async (path) => {
+          await adapter.mkdir(path);
+        },
+        read: async (path) => {
+          reads.push(path);
+          return await adapter.read(path);
+        },
+        remove: async (path) => {
+          await adapter.remove(path);
+        },
+        write: async (path, value) => {
+          await adapter.write(path, value);
+        }
+      });
+      const local = await openLocal();
+      const reader = await SharedDataStore.open({ adapter: counting, kind: 'last-write-wins', local, pluginId: 'test', storeId: 'shared' });
+      expect(reader.entries()).toEqual([['a', 1], ['b', 2]]);
+      expect(snapshotReads(reads).length).toBeGreaterThan(0);
+      const afterOpen = reads.length;
+      await reader.synchronize();
+      expect(snapshotReads(reads.slice(afterOpen))).toEqual([]);
+      vi.spyOn(local, 'commit').mockRejectedValueOnce(new Error('Disk full'));
+      await expect(reader.synchronize()).rejects.toThrow('Disk full');
+      const afterFailure = reads.length;
+      await reader.synchronize();
+      expect(snapshotReads(reads.slice(afterFailure)).length).toBeGreaterThan(0);
+      expect(reader.entries()).toEqual([['a', 1], ['b', 2]]);
+    });
+
+    it('persists only changed set members and removes the records they no longer hold', async () => {
+      const local = await openLocal();
+      const store = await openDevice(new Map(), { kind: 'observed-remove-set', local });
+      await store.setMany([['x', true], ['y', true]]);
+      await store.setMany([['x', true], ['x', true]]);
+      await store.delete('x');
+      const records = await sharedRecords(local);
+      expect(records.map(([, value]) => value.key).sort()).toEqual(['x', 'y']);
+      await store.set('x', true);
+      const restarted = await openDevice(new Map(), { kind: 'observed-remove-set', local });
+      expect(restarted.entries()).toEqual([['x', true], ['y', true]]);
+      await restarted.delete('x');
+      const remaining = await sharedRecords(local);
+      expect(remaining.map(([, value]) => value.deleted)).toEqual(expect.arrayContaining([true, false]));
+      expect(remaining).toHaveLength(2);
+      expect(restarted.entries()).toEqual([['y', true]]);
+    });
   });
 });

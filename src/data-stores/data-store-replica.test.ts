@@ -113,4 +113,51 @@ describe('DataStoreReplica', () => {
     expect(restored.entries()).toEqual([]);
     expect(restored.export()).toEqual(first.export());
   });
+
+  it('moves its revision only on a change and names the changed keys since a revision', () => {
+    const replica = new DataStoreReplica('last-write-wins', 5);
+    const first = { counter: 0, deleted: false, device: 'A', key: 'b', sequence: 1, time: 1, value: 1 };
+    expect(replica.revision).toBe(5);
+    expect(replica.baseRevision).toBe(5);
+    replica.apply(first);
+    replica.apply({ ...first, key: 'a', sequence: 2 });
+    expect(replica.revision).toBe(7);
+    replica.apply(first);
+    replica.apply({ ...first, sequence: 3, time: 0, value: 2 });
+    expect(replica.revision).toBe(7);
+    replica.apply({ ...first, deleted: true, sequence: 4, time: 2, value: null });
+    expect(replica.revision).toBe(8);
+    expect(replica.changedKeys(5)).toEqual(['a', 'b']);
+    expect(replica.changedKeys(7)).toEqual(['b']);
+    expect(replica.changedKeys(8)).toEqual([]);
+    expect(replica.changedKeys(4)).toBeNull();
+    expect(replica.operationsOf('b')).toEqual([{ ...first, deleted: true, sequence: 4, time: 2, value: null }]);
+    expect(replica.operationsOf('missing')).toEqual([]);
+  });
+
+  it('moves a set revision only when an addition or removal changes', () => {
+    const replica: DataStoreReplica = new DataStoreReplica('observed-remove-set');
+    const addition = { counter: 0, deleted: false, device: 'A', key: 'member', sequence: 1, time: 1, value: true };
+    replica.apply(addition);
+    replica.apply(addition);
+    expect(replica.revision).toBe(1);
+    const removal = { ...addition, deleted: true, sequence: 2, tags: ['A:1'], time: 2, value: null };
+    replica.apply(removal);
+    replica.apply(removal);
+    replica.apply({ ...removal, sequence: 3, time: 1 });
+    expect(replica.revision).toBe(2);
+    replica.apply({ ...removal, device: 'B', sequence: 1, tags: ['B:1'], time: 1 });
+    expect(replica.revision).toBe(3);
+    expect(replica.operationsOf('member')).toEqual([{ ...removal, tags: ['A:1', 'B:1'] }]);
+    replica.apply({ ...removal, sequence: 3, time: 3 });
+    expect(replica.revision).toBe(4);
+    expect(replica.operationsOf('member')).toEqual([{ ...removal, sequence: 3, tags: ['A:1', 'B:1'], time: 3 }]);
+    replica.apply({ ...addition, sequence: 4, time: 4 });
+    expect(replica.operationsOf('member')).toEqual([{ ...addition, sequence: 4, time: 4 }, { ...removal, sequence: 3, tags: ['A:1', 'B:1'], time: 3 }]);
+    expect(replica.get('member')).toBe(true);
+    expect(() => {
+      replica.validate({ ...addition, value: 1 });
+    }).toThrow('true');
+    expect(replica.revision).toBe(5);
+  });
 });

@@ -53,9 +53,35 @@ export interface DataStoreOperation {
 
 /**
  * In-memory CRDT state. Exported operations can be joined in any order, repeatedly.
+ *
+ * Every join that changes the stored state of a key moves {@link DataStoreReplica.revision} on, and
+ * {@link DataStoreReplica.changedKeys} names the keys changed since an earlier revision, so a reader can skip an
+ * unchanged replica without reading or cloning its records.
  */
 export class DataStoreReplica {
-  private readonly additions = new Map<string, DataStoreOperation>();
+  /**
+   * The revision this replica started at. Nothing earlier is known, so {@link DataStoreReplica.changedKeys} cannot
+   * answer for it.
+   *
+   * @returns The starting revision.
+   */
+  public get baseRevision(): number {
+    return this._baseRevision;
+  }
+
+  /**
+   * A number that grows whenever a join changes the stored state of some key, and never otherwise.
+   *
+   * @returns The current revision.
+   */
+  public get revision(): number {
+    return this._revision;
+  }
+
+  private readonly _baseRevision: number;
+  private _revision: number;
+  private readonly additions = new Map<string, Map<string, DataStoreOperation>>();
+  private readonly changedRevisions = new Map<string, number>();
   private readonly registers = new Map<string, DataStoreOperation>();
   private readonly removals = new Map<string, DataStoreOperation>();
 
@@ -63,8 +89,12 @@ export class DataStoreReplica {
    * Creates an empty replica.
    *
    * @param kind - Immutable merge rule for the store.
+   * @param baseRevision - The revision to start at; a replacement replica starts past the one it replaces.
    */
-  public constructor(protected readonly kind: DataStoreMergeKind) {}
+  public constructor(protected readonly kind: DataStoreMergeKind, baseRevision = 0) {
+    this._baseRevision = baseRevision;
+    this._revision = baseRevision;
+  }
 
   /**
    * Validates and joins one journal or snapshot operation.
@@ -72,9 +102,7 @@ export class DataStoreReplica {
    * @param value - Untrusted parsed operation.
    */
   public apply(value: unknown): void {
-    if (!isDataStoreOperation(value)) {
-      throw new Error('Invalid data-store operation');
-    }
+    this.validate(value);
     // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- realm-independent, and the main window outlives every popout
     const operation = window.structuredClone(value);
     if (this.kind === 'observed-remove-set') {
@@ -82,12 +110,31 @@ export class DataStoreReplica {
       return;
     }
     const previous = this.registers.get(operation.key);
-    if (this.kind !== 'last-write-wins' && (operation.deleted || rankOf(operation.value) === null)) {
-      throw new Error('Min/max stores accept finite numbers or ranked JSON values and do not support deletion');
+    if (previous && !this.wins(operation, previous)) {
+      return;
     }
-    if (!previous || this.wins(operation, previous)) {
-      this.registers.set(operation.key, operation);
+    this.registers.set(operation.key, operation);
+    this.markChanged(operation.key);
+  }
+
+  /**
+   * Names the keys whose stored state changed after a revision, deleted keys included.
+   *
+   * @param sinceRevision - A revision read earlier from {@link DataStoreReplica.revision}.
+   * @returns The keys in sorted order, or `null` when the revision is older than this replica, so every key must be
+   *   read again.
+   */
+  public changedKeys(sinceRevision: number): null | string[] {
+    if (sinceRevision < this._baseRevision) {
+      return null;
     }
+    const keys: string[] = [];
+    for (const [key, revision] of this.changedRevisions) {
+      if (revision > sinceRevision) {
+        keys.push(key);
+      }
+    }
+    return keys.sort();
   }
 
   /**
@@ -125,7 +172,7 @@ export class DataStoreReplica {
    */
   public get(key: string): unknown {
     if (this.kind === 'observed-remove-set') {
-      return this.activeAdditions().some((operation) => operation.key === key) || undefined;
+      return this.activeAdditionsOf(key).length > 0 || undefined;
     }
     const operation = this.registers.get(key);
     // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- realm-independent, and the main window outlives every popout
@@ -139,14 +186,50 @@ export class DataStoreReplica {
    * @returns Addition identities. Concurrent unseen additions survive removal.
    */
   public observedTags(key: string): string[] {
-    return [...this.additions.values()].filter((operation) => operation.key === key).map((operation) => tag(operation)).sort();
+    return [...(this.additions.get(key)?.values() ?? [])].map((operation) => tag(operation)).sort();
+  }
+
+  /**
+   * Exports the operations of one key only: what {@link DataStoreReplica.export} holds for it.
+   *
+   * @param key - Record key or set member.
+   * @returns Detached operations, empty when the key was never written.
+   */
+  public operationsOf(key: string): DataStoreOperation[] {
+    const operations = this.kind === 'observed-remove-set'
+      ? [...this.activeAdditionsOf(key), ...[this.removals.get(key)].filter((operation) => operation !== undefined)]
+      : [this.registers.get(key)].filter((operation) => operation !== undefined);
+    // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- realm-independent, and the main window outlives every popout
+    return operations.map((operation) => window.structuredClone(operation));
+  }
+
+  /**
+   * Checks that {@link DataStoreReplica.apply} would accept an operation, without joining it.
+   *
+   * @param value - Untrusted parsed operation.
+   */
+  public validate(value: unknown): asserts value is DataStoreOperation {
+    if (!isDataStoreOperation(value)) {
+      throw new Error('Invalid data-store operation');
+    }
+    if (this.kind === 'observed-remove-set') {
+      if (!value.deleted && value.value !== true) {
+        throw new Error('Set additions use true as their value');
+      }
+      return;
+    }
+    if (this.kind !== 'last-write-wins' && (value.deleted || rankOf(value.value) === null)) {
+      throw new Error('Min/max stores accept finite numbers or ranked JSON values and do not support deletion');
+    }
   }
 
   private activeAdditions(): DataStoreOperation[] {
-    return [...this.additions.values()].filter((operation) => {
-      const removed = tagVector(this.removals.get(operation.key)?.tags ?? []);
-      return operation.sequence > (removed.get(operation.device) ?? 0);
-    });
+    return [...this.additions.keys()].flatMap((key) => this.activeAdditionsOf(key));
+  }
+
+  private activeAdditionsOf(key: string): DataStoreOperation[] {
+    const removed = tagVector(this.removals.get(key)?.tags ?? []);
+    return [...(this.additions.get(key)?.values() ?? [])].filter((operation) => operation.sequence > (removed.get(operation.device) ?? 0));
   }
 
   private applySet(operation: DataStoreOperation): void {
@@ -154,17 +237,33 @@ export class DataStoreReplica {
       const previous = this.removals.get(operation.key);
       const vector = tagVector([...(previous?.tags ?? []), ...(operation.tags ?? [])]);
       const winner = previous && this.wins(previous, operation) ? previous : operation;
-      this.removals.set(operation.key, { ...winner, tags: [...vector].sort(([first], [second]) => first.localeCompare(second)).map(([device, sequence]) => `${device}:${String(sequence)}`) });
-    } else {
-      if (operation.value !== true) {
-        throw new Error('Set additions use true as their value');
+      const tags = [...vector].sort(([first], [second]) => first.localeCompare(second)).map(([device, sequence]) => `${device}:${String(sequence)}`);
+      // A stored removal always carries its merged tags.
+      if (previous && tag(winner) === tag(previous) && tags.join('\n') === ensureNonNullable(previous.tags).join('\n')) {
+        return;
       }
-      const key = `${operation.key}:${operation.device}`;
-      const previous = this.additions.get(key);
-      if (!previous || operation.sequence > previous.sequence) {
-        this.additions.set(key, operation);
-      }
+      this.removals.set(operation.key, { ...winner, tags });
+      this.markChanged(operation.key);
+      return;
     }
+    let additions = this.additions.get(operation.key);
+    if (!additions) {
+      additions = new Map();
+      this.additions.set(operation.key, additions);
+    }
+    const previous = additions.get(operation.device);
+    if (previous && operation.sequence <= previous.sequence) {
+      return;
+    }
+    additions.set(operation.device, operation);
+    this.markChanged(operation.key);
+  }
+
+  private markChanged(key: string): void {
+    this._revision++;
+    // Re-inserting keeps the map in revision order, which nothing relies on, but keeps it from holding stale order.
+    this.changedRevisions.delete(key);
+    this.changedRevisions.set(key, this._revision);
   }
 
   private wins(next: DataStoreOperation, previous: DataStoreOperation): boolean {
