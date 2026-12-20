@@ -970,4 +970,104 @@ describe('SharedDataStore', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECON
       expect(restarted.entries()).toEqual([['y', true]]);
     });
   });
+
+  interface OfflineStore {
+    readonly local: LocalDataStore;
+    readonly store: SharedDataStore;
+  }
+
+  describe('write coalescing', () => {
+    beforeEach(() => {
+      // A real Web Lock runs its callbacks one at a time, in request order, and never synchronously.
+      let tail: Promise<unknown> = noopAsync();
+      vi.stubGlobal('navigator', {
+        locks: {
+          request: async <T>(_name: string, callback: () => Promise<T>): Promise<T> => {
+            const run = tail.then(callback);
+            tail = run.catch(noopAsync);
+            return await run;
+          }
+        }
+      });
+    });
+
+    async function openOffline(kind: SharedDataStoreOpenParams['kind'] = 'last-write-wins'): Promise<OfflineStore> {
+      const local = await openLocal();
+      const store = await openDevice(new Map(), { adapter: strictProxy<DataAdapter>({}), isSyncEnabled: false, kind, local });
+      return { local, store };
+    }
+
+    it('commits a burst of writes of one key once, with the latest value', async () => {
+      const { local, store } = await openOffline();
+      const exclusive = vi.spyOn(local, 'exclusive');
+      const commit = vi.spyOn(local, 'commit');
+      const writes = Array.from({ length: 20 }, async (_, index) => {
+        await store.set('index', { revision: index });
+      });
+      await Promise.all(writes);
+      expect(exclusive).toHaveBeenCalledTimes(1);
+      expect(commit).toHaveBeenCalledTimes(1);
+      expect(store.entries()).toEqual([['index', { revision: 19 }]]);
+      const reopened = await openDevice(new Map(), { adapter: strictProxy<DataAdapter>({}), isSyncEnabled: false, local });
+      expect(reopened.entries()).toEqual([['index', { revision: 19 }]]);
+    });
+
+    it('keeps one write in flight and merges the rest into one waiting batch', async () => {
+      const { local, store } = await openOffline();
+      const exclusive = vi.spyOn(local, 'exclusive');
+      const first = store.set('A', 1);
+      await noopAsync();
+      const rest = [store.set('A', 2), store.set('B', 3), store.setMany([['A', 4], ['C', 5]]), store.delete('B')];
+      await Promise.all([first, ...rest]);
+      expect(exclusive).toHaveBeenCalledTimes(2);
+      expect(store.entries()).toEqual([['A', 4], ['C', 5]]);
+    });
+
+    it('never moves a write ahead of another operation requested before it', async () => {
+      const { local, store } = await openOffline();
+      const exclusive = vi.spyOn(local, 'exclusive');
+      const before = store.set('A', 1);
+      const toggle = store.setSyncEnabled(false);
+      const after = store.set('A', 2);
+      await Promise.all([before, toggle, after]);
+      expect(exclusive).toHaveBeenCalledTimes(3);
+      expect(store.get('A')).toBe(2);
+    });
+
+    it('joins synchronize calls that wait for the lock', async () => {
+      const { local, store } = await openOffline();
+      const exclusive = vi.spyOn(local, 'exclusive');
+      await Promise.all([store.synchronize(), store.synchronize(), store.synchronize()]);
+      expect(exclusive).toHaveBeenCalledTimes(1);
+      const write = store.set('A', 1);
+      await Promise.all([write, store.synchronize(), store.synchronize()]);
+      expect(exclusive).toHaveBeenCalledTimes(3);
+      await Promise.all([store.synchronize(), store.set('B', 2), store.synchronize()]);
+      expect(exclusive).toHaveBeenCalledTimes(6);
+    });
+
+    it('keeps every change of a set store, in order', async () => {
+      const { store } = await openOffline('observed-remove-set');
+      await Promise.all([store.set('x', true), store.delete('x'), store.set('y', true)]);
+      expect(store.entries()).toEqual([['y', true]]);
+    });
+
+    it('rejects only the caller of an invalid write', async () => {
+      const { store } = await openOffline('observed-remove-set');
+      const valid = store.set('x', true);
+      const invalid = store.set('y', 'not true');
+      await expect(invalid).rejects.toThrow('Set additions use true as their value');
+      await valid;
+      expect(store.entries()).toEqual([['x', true]]);
+    });
+
+    it('rejects every caller of a failed batch, and the next write starts over', async () => {
+      const { local, store } = await openOffline();
+      vi.spyOn(local, 'commit').mockRejectedValueOnce(new Error('disk full'));
+      const results = await Promise.allSettled([store.set('A', 1), store.set('B', 2)]);
+      expect(results.map((result) => result.status)).toEqual(['rejected', 'rejected']);
+      await store.set('C', 3);
+      expect(store.entries()).toEqual([['C', 3]]);
+    });
+  });
 });
