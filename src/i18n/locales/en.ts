@@ -45,6 +45,7 @@ export const en = {
       loadContent: 'Load content for callout'
     },
     changelogNotice: {
+      close: 'Close',
       everyUpdate: 'Every update',
       heading: 'Updates',
       majorAndMinorUpdates: 'Major and minor updates',

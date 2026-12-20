@@ -136,6 +136,7 @@ import { openSettingTab } from '../settings-modal.ts';
 import { registerAsyncEvent } from './async-events-component.ts';
 import { ComponentEx } from './component-ex.ts';
 import { CallbackLayoutReadyComponent } from './layout-ready-component.ts';
+import { PluginNoticeMode } from './plugin-notice-component.ts';
 
 /**
  * How long a gate that closed while the plugin was running waits before saying so.
@@ -537,11 +538,11 @@ export class PluginGateComponent extends ComponentEx {
     this.lossAnnouncementTimerId = null;
 
     for (const dependency of this.getUnsatisfiedDependencies()) {
-      this.pluginNoticeComponent.showNotice(this.createDependencyLostMessage(dependency));
+      this.showUnreadNotice(this.createDependencyLostMessage(dependency));
     }
 
     for (const conflict of this.getActiveConflicts(PluginConflictSeverity.Block)) {
-      this.pluginNoticeComponent.showNotice(this.createConflictAppearedMessage(conflict));
+      this.showUnreadNotice(this.createConflictAppearedMessage(conflict));
     }
   }
 
@@ -558,7 +559,7 @@ export class PluginGateComponent extends ComponentEx {
       }
 
       this.announcedWarningPluginIds.add(conflict.pluginId);
-      this.pluginNoticeComponent.showNotice(this.createConflictWarningMessage(conflict));
+      this.showUnreadNotice(this.createConflictWarningMessage(conflict));
     }
   }
 
@@ -795,11 +796,11 @@ export class PluginGateComponent extends ComponentEx {
 
     this.hasAnnouncedBlocked = true;
     for (const dependency of unsatisfiedDependencies) {
-      this.pluginNoticeComponent.showNotice(this.createBlockedMessage(dependency));
+      this.showUnreadNotice(this.createBlockedMessage(dependency));
     }
 
     for (const conflict of blockingConflicts) {
-      this.pluginNoticeComponent.showNotice(this.createConflictBlockedMessage(conflict));
+      this.showUnreadNotice(this.createConflictBlockedMessage(conflict));
     }
   }
 
@@ -994,6 +995,17 @@ export class PluginGateComponent extends ComponentEx {
     });
     this.app.setting.addSettingTab(blockedSettingTab);
     this.blockedSettingTab = blockedSettingTab;
+  }
+
+  /**
+   * Shows a gate notice. Each one is about ANOTHER plugin and is shown once, often right after a batch of
+   * plugin updates, so it stays until the user clicks it rather than timing out unread, and stands on its own so
+   * a second gate notice never replaces the first.
+   *
+   * @param message - The message.
+   */
+  private showUnreadNotice(message: DocumentFragment): void {
+    this.pluginNoticeComponent.showNotice(message, { mode: PluginNoticeMode.Separate, shouldAutoHide: false });
   }
 
   /**

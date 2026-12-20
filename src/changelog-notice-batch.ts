@@ -108,24 +108,36 @@ export function flushChangelogNotices(): Notice | null {
         cls: [CssClass.LibraryName, CssClass.PluginSuggestionNoticeButtons]
       });
 
+      // Every button completes what its entry asks of the user, so each one takes the entry off the notice, and the
+      // last entry to go takes the notice with it.
+      function dismissEntry(): void {
+        entryEl.remove();
+        if (entriesEl.childElementCount === 0) {
+          hideNotice();
+        }
+      }
+
       const whatsNewButton = new ButtonComponent(buttonsEl)
         .setButtonText(t(($) => $.obsidianLib.changelogNotice.whatsNew))
         .setCta()
         .onClick(convertAsyncToSync(async () => {
+          dismissEntry();
           await entry.openChangelog();
         }));
+      const closeButton = new ButtonComponent(buttonsEl)
+        .setButtonText(t(($) => $.obsidianLib.changelogNotice.close))
+        .onClick(() => {
+          dismissEntry();
+        });
       const neverShowAgainButton = new ButtonComponent(buttonsEl)
         .setButtonText(t(($) => $.obsidianLib.changelogNotice.neverShowAgain))
         .onClick(convertAsyncToSync(async () => {
-          entryEl.remove();
-          if (entriesEl.childElementCount === 0) {
-            hideNotice();
-          }
+          dismissEntry();
           await entry.neverShowAgain();
         }));
 
       // A click on the notice hides it; a click on a button must leave the other plugins' entries in view.
-      for (const button of [whatsNewButton, neverShowAgainButton]) {
+      for (const button of [whatsNewButton, closeButton, neverShowAgainButton]) {
         button.buttonEl.addEventListener('click', ($event) => {
           $event.stopPropagation();
         });

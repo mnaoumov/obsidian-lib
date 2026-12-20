@@ -56,6 +56,7 @@ import {
   PluginConflictSeverity,
   PluginGateComponent
 } from './plugin-gate-component.ts';
+import { PluginNoticeMode } from './plugin-notice-component.ts';
 
 interface CommunityPluginParams {
   readonly pluginId: string;
@@ -554,6 +555,13 @@ async function createLoadedComponent(options: CreateComponentOptions = {}): Prom
 // The plugin names are rendered as inline code blocks, so a notice is a `DocumentFragment` and its text
 // content is what the user reads.
 function expectNoticeText(showNotice: ReturnType<typeof vi.fn>, expectedText: string): void {
+  expectResultNoticeText(showNotice, expectedText);
+  // A gate notice is about another plugin: it must not time out unread, nor replace another gate notice.
+  expect(showNotice.mock.calls.at(-1)?.[1]).toEqual({ mode: PluginNoticeMode.Separate, shouldAutoHide: false });
+}
+
+// A notice reporting the result of a button the user clicked, which may time out like any other.
+function expectResultNoticeText(showNotice: ReturnType<typeof vi.fn>, expectedText: string): void {
   const message: unknown = showNotice.mock.calls.at(-1)?.[0];
   expect(message).toBeInstanceOf(DocumentFragment);
   expect(castTo<DocumentFragment>(message).textContent).toBe(expectedText);
@@ -614,7 +622,7 @@ describe('the blocked settings tab', () => {
 
     const params: unknown = mockUpdateCommunityPlugin.mock.calls[0]?.[0];
     expect(castTo<CommunityPluginParams>(params).pluginId).toBe(DEPENDENCY.pluginId);
-    expectNoticeText(showNotice, `${DEPENDENCY.pluginName} is updated.`);
+    expectResultNoticeText(showNotice, `${DEPENDENCY.pluginName} is updated.`);
   });
 
   it('should ask for an update naming the API range and the installed version when the published API contract is outside the range', async () => {

@@ -606,6 +606,31 @@ describe('PluginNoticeComponent', () => {
     expect(duration).toBe(0);
   });
 
+  it('should show a notice that does not auto-hide with an infinite duration and leave it hiding on click', () => {
+    const component = new PluginNoticeComponent({ app, pluginName: PLUGIN_NAME });
+    component.load();
+    component.showNotice('Read me', { mode: PluginNoticeMode.Separate, shouldAutoHide: false });
+
+    const [fragment, duration] = mocks.NoticeMock.mock.calls[0] ?? [];
+    expect(duration).toBe(0);
+    const noticeElementStub = createDiv();
+    noticeElementStub.append(castTo<DocumentFragment>(fragment));
+    const dismissListener = vi.fn();
+    noticeElementStub.addEventListener('click', dismissListener);
+    ensureNonNullable(noticeElementStub.querySelector('span')).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(dismissListener).toHaveBeenCalledOnce();
+    expect(noticeElementStub.querySelector('button')).toBeNull();
+  });
+
+  it('should keep Obsidian\'s default duration for an ordinary notice', () => {
+    const component = new PluginNoticeComponent({ app, pluginName: PLUGIN_NAME });
+    component.load();
+    component.showNotice('Ordinary');
+
+    const [, duration] = mocks.NoticeMock.mock.calls[0] ?? [];
+    expect(duration).toBeUndefined();
+  });
+
   it('should make a requires-explicit-close notice standalone by default', () => {
     const component = new PluginNoticeComponent({ app, pluginName: PLUGIN_NAME });
     component.load();

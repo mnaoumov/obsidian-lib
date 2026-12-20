@@ -92,7 +92,7 @@ describe('changelog notice batch', () => {
     }
     vi.advanceTimersByTime(CHANGELOG_NOTICE_BATCH_DELAY_IN_MILLISECONDS);
 
-    expect(getShownFragment().textContent).toBe(['Plugin a', 'Plugin a', 'Plugin b'].map((name) => `${name} updated to 2.0.0.What's newDon't show again`).join(''));
+    expect(getShownFragment().textContent).toBe(['Plugin a', 'Plugin a', 'Plugin b'].map((name) => `${name} updated to 2.0.0.What's newCloseDon't show again`).join(''));
   });
 
   it('should list in order a queue an older copy left unsorted', () => {
@@ -115,43 +115,37 @@ describe('changelog notice batch', () => {
     expect(constructorSpy).not.toHaveBeenCalled();
   });
 
-  it('should open the changelog and keep the notice when a button is clicked', async () => {
-    const { entry, openChangelog } = createEntry('a');
-    queueChangelogNotice(entry);
+  it.each([
+    ['What\'s new', { isChangelogOpened: true, isNeverShowAgainSaved: false }],
+    ['Close', { isChangelogOpened: false, isNeverShowAgainSaved: false }],
+    ['Don\'t show again', { isChangelogOpened: false, isNeverShowAgainSaved: true }]
+  ])('should drop the entry on %s, keep the other entries in view and hide the notice once none is left', async (buttonText, expected) => {
+    const first = createEntry('a');
+    const second = createEntry('b');
+    queueChangelogNotice(first.entry);
+    queueChangelogNotice(second.entry);
     const notice = flushChangelogNotices();
+    expect(notice).not.toBeNull();
     const hideSpy = vi.spyOn(Notice.prototype, 'hide');
     const fragmentHost = document.body.createDiv();
     fragmentHost.append(getShownFragment());
     const clickOnHost = vi.fn();
     fragmentHost.addEventListener('click', clickOnHost);
 
-    getButtons(fragmentHost, 'What\'s new')[0]?.click();
+    getButtons(fragmentHost, buttonText)[0]?.click();
     await vi.runAllTimersAsync();
-    expect(openChangelog).toHaveBeenCalledOnce();
+    expect(first.openChangelog).toHaveBeenCalledTimes(expected.isChangelogOpened ? 1 : 0);
+    expect(first.neverShowAgain).toHaveBeenCalledTimes(expected.isNeverShowAgainSaved ? 1 : 0);
     expect(clickOnHost).not.toHaveBeenCalled();
     expect(hideSpy).not.toHaveBeenCalled();
-    expect(notice).not.toBeNull();
-    fragmentHost.remove();
-  });
+    expect(fragmentHost.textContent).not.toContain('Plugin a');
+    expect(fragmentHost.textContent).toContain('Plugin b');
 
-  it('should drop an entry on Don\'t show again and hide the notice once none is left', async () => {
-    const first = createEntry('a');
-    const second = createEntry('b');
-    queueChangelogNotice(first.entry);
-    queueChangelogNotice(second.entry);
-    flushChangelogNotices();
-    const hideSpy = vi.spyOn(Notice.prototype, 'hide');
-    const fragment = getShownFragment();
-
-    getButtons(fragment, 'Don\'t show again')[0]?.click();
+    getButtons(fragmentHost, buttonText)[0]?.click();
     await vi.runAllTimersAsync();
-    expect(first.neverShowAgain).toHaveBeenCalledOnce();
-    expect(hideSpy).not.toHaveBeenCalled();
-    expect(fragment.textContent).not.toContain('Plugin a');
-
-    getButtons(fragment, 'Don\'t show again')[0]?.click();
-    await vi.runAllTimersAsync();
-    expect(second.neverShowAgain).toHaveBeenCalledOnce();
+    expect(second.openChangelog).toHaveBeenCalledTimes(expected.isChangelogOpened ? 1 : 0);
+    expect(second.neverShowAgain).toHaveBeenCalledTimes(expected.isNeverShowAgainSaved ? 1 : 0);
     expect(hideSpy).toHaveBeenCalledOnce();
+    fragmentHost.remove();
   });
 });
