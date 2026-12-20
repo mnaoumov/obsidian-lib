@@ -29,6 +29,18 @@ function makeNote(frontmatterBody: string): string {
 }
 
 /**
+ * Builds the callback that moves one key to the end of the mapping the way a callback reorders keys: delete, then set.
+ */
+function moveKeyToEnd(key: string): (frontmatter: GenericObject) => void {
+  return (frontmatter) => {
+    const value = frontmatter[key];
+    // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- The reorder idiom deletes the key, then sets it.
+    delete frontmatter[key];
+    frontmatter[key] = value;
+  };
+}
+
+/**
  * Splices a block by mutating its own parsed projection, which is what a `processFrontmatter()` callback does — and
  * which is what keeps the new front matter in the source's key order unless a case deliberately changes it.
  */
@@ -305,6 +317,25 @@ describe('preserveFrontmatterFormatting', () => {
 
     it('should reorder keys when the new front matter orders them differently', () => {
       expect(spliceRaw('b: 2   # second\na: 1\n', { a: 1, b: 2 })).toBe('a: 1\nb: 2   # second\n');
+    });
+
+    it('should move the comments directly above the first key with it when a reorder moves that key', () => {
+      expect(spliceMutated('# echo\nalpha: bravo # foxtrot\n# golf\ncharlie: delta # hotel\n', moveKeyToEnd('alpha')))
+        .toBe('# golf\ncharlie: delta # hotel\n# echo\nalpha: bravo # foxtrot\n');
+    });
+
+    it('should move every comment line directly above the first key, an indented one included', () => {
+      expect(spliceMutated('# one\n  # two\na: 1\nb: 2\n', moveKeyToEnd('a'))).toBe('b: 2\n# one\n  # two\na: 1\n');
+    });
+
+    it('should keep the comments a blank line separates from the first key at the top when a reorder moves that key', () => {
+      expect(spliceMutated('# about the block\n\n# why a\na: 1\nb: 2\n', moveKeyToEnd('a'))).toBe('# about the block\n\nb: 2\n# why a\na: 1\n');
+    });
+
+    it('should keep the comments above the first key at the top when the write removes that key', () => {
+      expect(spliceMutated('# leading\na: 1\nb: 2\n', (frontmatter) => {
+        delete frontmatter['a'];
+      })).toBe('# leading\nb: 2\n');
     });
 
     it('should replace a scalar with a mapping', () => {

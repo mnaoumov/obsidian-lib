@@ -82,6 +82,11 @@ interface MapItemTokens {
 const EDIT_SCRIPT_CELL_LIMIT = 10_000;
 
 /**
+ * The stream tokens of one unindented comment line: the comment and the newline that ends it.
+ */
+const COMMENT_LINE_TOKEN_COUNT = 2;
+
+/**
  * What a mapping emits as when every one of its values is `undefined`, i.e. when it has nothing to write at all.
  */
 const EMPTY_MAPPING_FRAGMENT = '{}';
@@ -188,6 +193,43 @@ export function preserveFrontmatterFormatting(content: string, newFrontmatter: o
  * @param newArray - The sequence as it is to be written.
  * @returns The steps to apply, in output order.
  */
+/**
+ * Hands the comment lines written directly above the first key to that key's item, so a reorder moves them with it.
+ *
+ * Every later key's own-line comments already sit in its item's `start`. The parser files the first key's comments
+ * at the document level instead, as stream tokens before the document, so before this a reorder left them at the top,
+ * above whichever key became first. Two cases keep them at the document level, where nothing can lose them: comments
+ * a blank line separates from the first key, which read as a note about the whole block, and the comments of a first
+ * key the write removes.
+ *
+ * While the first key stays first, the move changes no byte of the output.
+ *
+ * @param tokens - The stream tokens of the block, mutated in place.
+ * @param rootToken - The block map at the root of the block's one document.
+ * @param newFrontmatter - The front matter to write.
+ */
+function attachLeadingComments(tokens: CST.Token[], rootToken: CST.BlockMap, newFrontmatter: object): void {
+  // A parsed block collection always holds at least one item, or it would not have parsed as a collection at all.
+  const firstItem = castTo<CST.CollectionItem>(rootToken.items[0]);
+  const firstKey = readItemKey(firstItem);
+
+  if (firstKey === null || !Object.hasOwn(newFrontmatter, firstKey) || firstItem.start.length > 0) {
+    return;
+  }
+
+  const documentIndex = tokens.findIndex((token) => token.type === 'document');
+  let startIndex = documentIndex;
+
+  while (tokens[startIndex - 1]?.type === 'newline' && tokens[startIndex - COMMENT_LINE_TOKEN_COUNT]?.type === 'comment') {
+    startIndex -= COMMENT_LINE_TOKEN_COUNT;
+    if (tokens[startIndex - 1]?.type === 'space') {
+      startIndex--;
+    }
+  }
+
+  firstItem.start.unshift(...castTo<CST.SourceToken[]>(tokens.splice(startIndex, documentIndex - startIndex)));
+}
+
 function buildEditScript(oldArray: readonly unknown[], newArray: readonly unknown[]): EditStep[] {
   const rawSteps = buildRawEditScript(oldArray, newArray);
   const steps: EditStep[] = [];
@@ -665,6 +707,8 @@ function spliceFrontmatterBody(source: string, newFrontmatter: object): null | s
   // A block-map root always projects to a plain object, so this is a cast rather than a check. Anything that made it
   // untrue would still be caught downstream: the merge would write a mapping the safety net then refuses.
   const oldFrontmatter = castTo<GenericObject>(document.toJS());
+
+  attachLeadingComments(tokens, rootToken, newFrontmatter);
 
   if (!didMergeMap(rootToken, oldFrontmatter, castTo<GenericObject>(newFrontmatter))) {
     return null;
