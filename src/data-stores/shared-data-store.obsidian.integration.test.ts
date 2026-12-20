@@ -157,4 +157,33 @@ describe('shared data stores in Obsidian', () => {
     expect(result.second).toEqual(result.first);
     expect(result.third).toEqual(result.first);
   });
+
+  it('coalesces a burst of writes of one key behind a real Web Lock', async () => {
+    const result = await evalInObsidian({
+      async callback({ app, lib: { LocalDataStore, SharedDataStore } }) {
+        const storeId = `integration-${window.crypto.randomUUID()}`;
+        const params = { pluginId: 'obsidian-lib-test', storeId, vaultId: app.appId };
+        const local = await LocalDataStore.open(params);
+        try {
+          const store = await SharedDataStore.open({ adapter: app.vault.adapter, isSyncEnabled: false, kind: 'last-write-wins', local, pluginId: params.pluginId, storeId });
+          const exclusive = local.exclusive.bind(local);
+          let lockRuns = 0;
+          local.exclusive = async <T>(callback: () => Promise<T>): Promise<T> => {
+            lockRuns++;
+            return await exclusive(callback);
+          };
+          await Promise.all(Array.from({ length: 20 }, async (_, revision) => {
+            await store.set('index', { revision });
+          }));
+          const burstLockRuns = lockRuns;
+          const reopened = await SharedDataStore.open({ adapter: app.vault.adapter, isSyncEnabled: false, kind: 'last-write-wins', local, pluginId: params.pluginId, storeId });
+          return { lockRuns: burstLockRuns, stored: reopened.get('index') };
+        } finally {
+          local.close();
+        }
+      }
+    });
+    expect(result.lockRuns).toBe(1);
+    expect(result.stored).toEqual({ revision: 19 });
+  });
 });

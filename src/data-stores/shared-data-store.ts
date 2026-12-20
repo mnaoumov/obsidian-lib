@@ -7,6 +7,7 @@
 import type { DataAdapter } from 'obsidian';
 import type { JsonValue } from 'type-fest';
 
+import { noopAsync } from '@mnaoumov/typescript-lib/function';
 import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 
 import type { DataStoreLocation } from './data-store-locations.ts';
@@ -134,6 +135,29 @@ interface JournalSegmentFile {
   readonly path: string;
 }
 
+/**
+ * Writes waiting for the lock, merged into one batch while no other locked operation was requested after them.
+ */
+interface PendingChanges {
+  readonly changes: Change[];
+  /**
+   * The index in {@link PendingChanges.changes} of each key, kept for a last-write-wins store only.
+   */
+  readonly indexes: Map<string, number>;
+  readonly lockRequest: number;
+  // eslint-disable-next-line typescript-dev-toolkit/readonly-interface-members -- Assigned once, right after the record is published, because a lock may run its callback before `locked` returns.
+  promise: Promise<void>;
+}
+
+/**
+ * A locked operation not started yet, which a later call of the same kind may join.
+ */
+interface PendingOperation {
+  readonly lockRequest: number;
+  // eslint-disable-next-line typescript-dev-toolkit/readonly-interface-members -- Assigned once, right after the record is published, because a lock may run its callback before `locked` returns.
+  promise: Promise<void>;
+}
+
 type VersionVector = [string, number][];
 
 /**
@@ -174,12 +198,21 @@ export class SharedDataStore {
   private readonly knownTransportRoots = new Set<string>();
   private readonly locations: DataStoreLocations;
   /**
+   * How many locked operations this instance requested, so a pending one knows whether another was queued behind it.
+   */
+  private lockRequestCount = 0;
+  /**
    * Snapshot manifests whose complete content is in the committed local replica. A manifest is immutable once
    * complete, so reading it again would change nothing.
    */
   private readonly mergedManifests = new Set<string>();
   private readonly ownSegments = new Map<string, JournalSegmentFile[]>();
+  /**
+   * The writes waiting for the lock. A burst of writes holds one batch, never one payload per call.
+   */
+  private pendingChanges: null | PendingChanges = null;
   private readonly pendingManifests = new Set<string>();
+  private pendingSynchronize: null | PendingOperation = null;
   /**
    * The local record keys of each set member, so a persisted addition that stopped being active is removed.
    */
@@ -290,8 +323,8 @@ export class SharedDataStore {
    * @param key - Record key or set member. Min/max registers deliberately cannot be deleted.
    * @returns A promise that resolves after journal publication and local commit.
    */
-  public async delete(key: string): Promise<void> {
-    await this.change([{ deleted: true, key, value: null }]);
+  public delete(key: string): Promise<void> {
+    return this.change([{ deleted: true, key, value: null }]);
   }
 
   /**
@@ -339,8 +372,8 @@ export class SharedDataStore {
    * @param value - JSON-compatible value (use `true` for a set).
    * @returns A promise that resolves after journal publication and local commit.
    */
-  public async set(key: string, value: JsonValue): Promise<void> {
-    await this.setMany([[key, value]]);
+  public set(key: string, value: JsonValue): Promise<void> {
+    return this.setMany([[key, value]]);
   }
 
   /**
@@ -350,8 +383,8 @@ export class SharedDataStore {
    * @param entries - Register writes or set additions.
    * @returns A promise that resolves after journal publication and local commit.
    */
-  public async setMany(entries: readonly (readonly [string, JsonValue])[]): Promise<void> {
-    await this.change(entries.map(([key, value]) => ({ deleted: false, key, value })));
+  public setMany(entries: readonly (readonly [string, JsonValue])[]): Promise<void> {
+    return this.change(entries.map(([key, value]) => ({ deleted: false, key, value })));
   }
 
   /**
@@ -374,14 +407,28 @@ export class SharedDataStore {
    * Merges complete snapshots and contiguous journal history, then publishes its durable acknowledgement.
    * Partial deliveries remain pending; a later call retries them. No acknowledgement skips a missing sequence.
    *
+   * A call made while an earlier one still waits for the lock, with no other operation of this instance requested in
+   * between, joins it: the earlier one starts after both calls, so it does everything the later one would.
+   *
    * @returns A promise that resolves after the local checkpoint and acknowledgement commit.
    */
   public async synchronize(): Promise<void> {
-    await this.locked(async () => {
+    const pending = this.pendingSynchronize;
+    if (pending?.lockRequest === this.lockRequestCount) {
+      await pending.promise;
+      return;
+    }
+    const operation: PendingOperation = { lockRequest: this.lockRequestCount + 1, promise: noopAsync() };
+    this.pendingSynchronize = operation;
+    operation.promise = this.locked(async () => {
+      if (this.pendingSynchronize === operation) {
+        this.pendingSynchronize = null;
+      }
       await this.loadLocal();
       await this.mergeFiles();
       await this.persist();
     });
+    await operation.promise;
   }
 
   private async acknowledgements(files: readonly string[]): Promise<Map<string, number>[]> {
@@ -421,67 +468,113 @@ export class SharedDataStore {
     this.observeClock(operation.time, operation.counter);
   }
 
-  private async change(changes: readonly Change[]): Promise<void> {
-    await this.locked(async () => {
-      await this.loadLocal();
-      await this.mergeFiles();
-      const operations: DataStoreOperation[] = [];
-      // This device's newest addition of each set member in this batch, which a later removal in it observes.
-      const batchTags = new Map<string, string>();
-      let sequence = this.vector.get(this.device) ?? 0;
+  /**
+   * Queues writes for the lock. Writes requested while an earlier batch still waits for it, with no other operation of
+   * this instance requested in between, join that batch, so the order of operations is unchanged. In a last-write-wins
+   * store a joining write replaces a waiting write of the same key, whose value no reader could have seen yet. So a
+   * burst of saves of one key holds at most two payloads, the one being committed and the one waiting, never one per
+   * call. Every caller in a batch gets the batch's outcome.
+   *
+   * Neither this method nor the public writes that call it is `async`, on purpose: a suspended `async` frame keeps its
+   * arguments alive until it resumes, so each waiting caller held its own payload even after the batch had replaced it.
+   *
+   * @param changes - The writes of one caller, validated before they join a batch.
+   * @returns A promise that resolves after the batch holding them is published and committed.
+   */
+  private change(changes: readonly Change[]): Promise<void> {
+    // The executor runs synchronously and is dropped once it returns, so nothing waiting on the result holds `changes`.
+    return new Promise<void>((resolve, reject) => {
       for (const change of changes) {
-        const now = Date.now();
-        this.counter = now > this.time ? 0 : this.counter + 1;
-        this.time = Math.max(now, this.time);
-        const operation: DataStoreOperation = {
-          ...change,
-          counter: this.counter,
-          device: this.device,
-          sequence: ++sequence,
-          tags: this.observedTags(change.key, batchTags),
-          time: this.time
-        };
-        this.replica.validate(operation);
-        if (this.params.kind === 'observed-remove-set' && !operation.deleted) {
-          batchTags.set(operation.key, `${this.device}:${String(operation.sequence)}`);
-        }
-        operations.push(operation);
+        // Validated here rather than under the lock, so an invalid write rejects only its own caller.
+        this.replica.validate({ ...change, counter: 0, device: this.device, sequence: 1, time: 0 });
       }
-      if (!this.isSyncEnabled) {
-        for (const operation of operations) {
-          this.apply(operation);
-        }
-        this.hasUnpublishedChanges = true;
-        await this.persist();
-        return;
-      }
-      // Validate every single operation before publishing any prefix of a batch.
-      for (const operation of operations) {
-        if (!this.transport.fits([operation])) {
-          await this.transport.write(this.segmentPath(operation.sequence), [operation]);
-        }
-      }
-      // Grow this device's open segment rather than create a file per batch; a sealed or missing one starts a new file.
-      let segment = this.openSegment();
-      for (const operation of operations) {
-        if (segment && this.transport.fits([...segment.operations, ...segment.added, operation])) {
-          segment.added.push(operation);
+      const pending = this.pendingChanges;
+      const batch: PendingChanges = pending?.lockRequest === this.lockRequestCount
+        ? pending
+        : { changes: [], indexes: new Map(), lockRequest: this.lockRequestCount + 1, promise: noopAsync() };
+      for (const change of changes) {
+        const index = batch.indexes.get(change.key);
+        if (index !== undefined) {
+          batch.changes[index] = change;
           continue;
         }
-        if (segment && segment.added.length > 0) {
-          await this.publish(segment);
+        if (this.params.kind === 'last-write-wins') {
+          batch.indexes.set(change.key, batch.changes.length);
         }
-        segment = { added: [operation], operations: [], path: this.segmentPath(operation.sequence) };
+        batch.changes.push(change);
       }
-      if (segment && segment.added.length > 0) {
-        await this.publish(segment);
+      if (batch !== pending) {
+        // Published before the lock is requested: a lock that ran its callback at once must still find and detach it.
+        this.pendingChanges = batch;
+        batch.promise = this.locked(async () => {
+          if (this.pendingChanges === batch) {
+            this.pendingChanges = null;
+          }
+          await this.commitChanges(batch.changes);
+        });
       }
-      await this.persist();
+      batch.promise.then(resolve).catch(reject);
     });
   }
 
   private checkpoint(): Checkpoint {
     return { counter: this.counter, format: 1, kind: this.params.kind, operations: this.replica.export(), time: this.time, vector: [...this.vector] };
+  }
+
+  private async commitChanges(changes: readonly Change[]): Promise<void> {
+    await this.loadLocal();
+    await this.mergeFiles();
+    const operations: DataStoreOperation[] = [];
+    // This device's newest addition of each set member in this batch, which a later removal in it observes.
+    const batchTags = new Map<string, string>();
+    let sequence = this.vector.get(this.device) ?? 0;
+    for (const change of changes) {
+      const now = Date.now();
+      this.counter = now > this.time ? 0 : this.counter + 1;
+      this.time = Math.max(now, this.time);
+      const operation: DataStoreOperation = {
+        ...change,
+        counter: this.counter,
+        device: this.device,
+        sequence: ++sequence,
+        tags: this.observedTags(change.key, batchTags),
+        time: this.time
+      };
+      if (this.params.kind === 'observed-remove-set' && !operation.deleted) {
+        batchTags.set(operation.key, `${this.device}:${String(operation.sequence)}`);
+      }
+      operations.push(operation);
+    }
+    if (!this.isSyncEnabled) {
+      for (const operation of operations) {
+        this.apply(operation);
+      }
+      this.hasUnpublishedChanges = true;
+      await this.persist();
+      return;
+    }
+    // Validate every single operation before publishing any prefix of a batch.
+    for (const operation of operations) {
+      if (!this.transport.fits([operation])) {
+        await this.transport.write(this.segmentPath(operation.sequence), [operation]);
+      }
+    }
+    // Grow this device's open segment rather than create a file per batch; a sealed or missing one starts a new file.
+    let segment = this.openSegment();
+    for (const operation of operations) {
+      if (segment && this.transport.fits([...segment.operations, ...segment.added, operation])) {
+        segment.added.push(operation);
+        continue;
+      }
+      if (segment && segment.added.length > 0) {
+        await this.publish(segment);
+      }
+      segment = { added: [operation], operations: [], path: this.segmentPath(operation.sequence) };
+    }
+    if (segment && segment.added.length > 0) {
+      await this.publish(segment);
+    }
+    await this.persist();
   }
 
   private deviceRoot(): string {
@@ -564,6 +657,7 @@ export class SharedDataStore {
    * @returns A promise that resolves after the work and the lock release.
    */
   private async locked(callback: () => Promise<void>): Promise<void> {
+    this.lockRequestCount++;
     await this.params.local.exclusive(async () => {
       try {
         await callback();
