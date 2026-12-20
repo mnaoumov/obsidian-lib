@@ -6,9 +6,9 @@ description: Tell users once, after a plugin update, what changed, with a per-pl
 After a plugin updates, users rarely learn what the new version brought. The changelog notice tells them, once, without getting in the way: every plugin built on this library gets it with no code of its own.
 
 1. On load, the plugin's version is compared with the version recorded at the previous load. A first install records the version and shows nothing.
-2. When the update qualifies under the user's `Show changelog on` setting, a notice says `<Plugin> updated to X.Y.Z.` with a `What's new` button, which opens the changelog in the browser, and a `Don't show again` button, which sets the setting to `Never`.
+2. When the update qualifies under the user's `Show changelog on` setting, a notice says `<Plugin> updated to X.Y.Z.` with three buttons: `What's new` opens the changelog in the browser, `Close` opens nothing, and `Don't show again` sets the setting to `Never`. Each of them takes that plugin off the notice, and only `Don't show again` changes the setting.
 3. The notice appears after the workspace layout is ready and stays until it is dismissed. It never opens a modal over the workspace.
-4. Plugins that update at the same time share one notice: it lists each of them with its own buttons.
+4. Plugins that update at the same time share one notice: it lists each of them with its own buttons, and closes once the last of them is dismissed. A plugin still on a copy of this library older than the batch shows a notice of its own below it.
 
 The settings tab gains an `Updates` section with the `Show changelog on` dropdown:
 

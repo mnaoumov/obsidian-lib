@@ -202,6 +202,19 @@ export interface PluginNoticeComponentShowNoticeOptions {
   readonly onHide?: (info: PluginNoticeHideInfo) => Promisable<void>;
 
   /**
+   * Whether the notice hides itself after Obsidian's default duration. Pass `false` for a notice the user must read,
+   * such as one about another plugin: it then stays until the user clicks it, a later notice replaces it, or the
+   * component unloads. Combine it with {@link PluginNoticeMode.Separate} when several such notices may arrive at
+   * once, so none replaces another unread.
+   *
+   * Unlike {@link PluginNoticeComponentShowNoticeOptions.shouldHideOnClick} `= false`, the notice still hides on a
+   * click, like an ordinary Obsidian notice.
+   *
+   * @default `true`
+   */
+  readonly shouldAutoHide?: boolean;
+
+  /**
    * Whether clicking the notice hides it. When `true` (the default), the notice dismisses on click like
    * a normal Obsidian notice. When `false`, the notice is hard to close: it does not dismiss on any stray
    * click, and instead shows a close (X) button that hides it directly (see
@@ -483,7 +496,8 @@ export class PluginNoticeComponent extends ComponentEx {
       throw new Error('A permanent notice cannot be shown in the separate mode.');
     }
 
-    const durationInMilliseconds = isPermanent || requiresExplicitClose ? PERMANENT_NOTICE_DURATION_IN_MILLISECONDS : null;
+    const shouldAutoHide = options.shouldAutoHide ?? true;
+    const durationInMilliseconds = isPermanent || requiresExplicitClose || !shouldAutoHide ? PERMANENT_NOTICE_DURATION_IN_MILLISECONDS : null;
     // The Undo button has to know where its message ended up, which is known only once it is shown, so
     // it reads this holder at click time.
     let shown: null | PluginNoticeComponentShownNotice = null;

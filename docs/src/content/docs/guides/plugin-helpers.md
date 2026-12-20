@@ -120,15 +120,19 @@ export class FooPlugin extends PluginBase {
 
 `showNotice(message, options?)` accepts these options:
 
-- `isPermanent` (default `false`) — the notice stays until it is replaced, the plugin reloads, or the user dismisses it. There is at most one permanent notice per plugin.
-- `isReusable` (default `true`) — the notice occupies the single per-plugin reusable slot, so the next reusable notice hides it. Pass `false` for a standalone notice that no later notice hides (multiple standalone notices coexist); standalone notices are still hidden together on unload.
-- `requiresCloseConfirmation` (default `false`) — a hard-to-close notice: it never dismisses on a stray click and instead shows a close (X) button whose click opens a confirmation modal, dismissing the notice only if confirmed. It is shown with an infinite duration and is standalone (implies `isReusable: false`).
-- `onHide` — a callback invoked the first time the notice is hidden, whether by the user closing it, by a later reusable notice replacing it, by its duration elapsing, or on unload.
+- `mode` (default `PluginNoticeMode.Replace`): `Replace` takes the plugin's one notice slot and hides the notice that was in it; `Append` adds the message to the notice in the slot; `Separate` stands on its own, so no later notice hides it. Every notice is hidden on unload, except a permanent one.
+- `shouldAutoHide` (default `true`): pass `false` for a notice the user must read, such as one about another plugin. It then has no time limit and stays until the user clicks it. Combine it with `mode: PluginNoticeMode.Separate` when several such notices may arrive at once, so none hides another unread.
+- `isPermanent` (default `false`): the notice stays until it is replaced, the plugin reloads, or the user dismisses it, and outlives the component's unload. There is at most one permanent notice per plugin.
+- `shouldHideOnClick` (default `true`): pass `false` for a hard-to-close notice. It never dismisses on a stray click, has no time limit, stands on its own, and shows a close (X) button unless `shouldShowCloseButton` is `false`. `onCloseClick` runs before that button closes it and can cancel the close.
+- `undo`: appends an Undo button, for a "Done. Undo" notice after a rename or a bulk edit.
+- `onHide`: a callback invoked the first time the notice is hidden, whether by the user, by a later notice replacing it, by its duration elapsing, or on unload.
 
-The implication rules are enforced — a contradictory combination throws:
+The implication rules are enforced, and a contradictory combination throws:
 
-- A permanent notice must be reusable, so `isPermanent: true` together with `isReusable: false` throws.
-- A hard-to-close notice is standalone, so `requiresCloseConfirmation: true` together with `isReusable: true` throws.
+- A permanent notice needs the shared slot, so `isPermanent: true` together with `mode: PluginNoticeMode.Separate` throws.
+- A hard-to-close notice stands on its own, so `shouldHideOnClick: false` together with any other `mode` throws.
+
+A button that completes what a notice asks of the user also dismisses it, the way the changelog notice's `What's new` does. A notice the user must act on, or must read, never relies on Obsidian's default duration.
 
 ## [PluginSettingsComponentBase](https://github.com/mnaoumov/obsidian-lib/blob/main/src/components/plugin-settings-component.ts)
 
