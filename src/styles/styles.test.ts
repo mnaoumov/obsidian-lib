@@ -9,6 +9,7 @@ import {
 } from 'vitest';
 
 import { addPluginCssClasses } from '../plugin/plugin-context.ts';
+import { CopyableValueComponent } from '../setting-components/copyable-value-component.ts';
 import { MultipleDropdownComponent } from '../setting-components/multiple-dropdown-component.ts';
 
 const COMPILED_STYLES_TEST_TIMEOUT_IN_MILLISECONDS = 30_000;
@@ -45,6 +46,17 @@ describe('compiled styles', { timeout: COMPILED_STYLES_TEST_TIMEOUT_IN_MILLISECO
     expect(selectSelectors).not.toEqual([]);
     for (const selector of selectSelectors) {
       expect(component.selectEl.matches(selector)).toBe(true);
+    }
+  });
+
+  it('should wrap the value of a copyable value component', () => {
+    const containerEl = createDiv();
+    addPluginCssClasses(containerEl);
+    const component = new CopyableValueComponent(containerEl);
+    const valueSelectors = selectors.filter((selector) => selector.includes('copyable-value-component') && selector.endsWith('.copyable-value-text'));
+    expect(valueSelectors).not.toEqual([]);
+    for (const selector of valueSelectors) {
+      expect(component.valueEl.matches(selector)).toBe(true);
     }
   });
 

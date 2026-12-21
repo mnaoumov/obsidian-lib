@@ -55,6 +55,34 @@ new SettingEx(containerEl)
 
 ![CodeHighlighterComponent](./images/setting-components/CodeHighlighterComponent.png)
 
+## CopyableValueComponent
+
+A read-only value the user may want to copy, such as an id, a path or a view type: the whole value, wrapped onto as many lines as it needs in a monospace block styled as inline code, with a copy button beside it. It takes the free width of its container, so in a modal it spans the modal, and in a setting it takes the control area. Use it instead of a read-only text box, which cuts a long value off and never shows whether it fits. The `obsidian-dev-toolkit/no-read-only-copyable-text-input` lint rule flags that text box.
+
+Clicking the value selects all of it. The copy button writes the value to the clipboard and selects it when the clipboard refuses; `onCopy` replaces that with your own handler, for example one that shows a notice naming your plugin.
+
+```ts
+import { CopyableValueComponent } from '@mnaoumov/obsidian-lib/setting-components/copyable-value-component';
+
+new CopyableValueComponent(containerEl.createDiv())
+  .setValue('markdown')
+  .onCopy(async (value) => {
+    await navigator.clipboard.writeText(value);
+  });
+
+// or
+
+import { SettingEx } from '@mnaoumov/obsidian-lib/setting-ex';
+
+new SettingEx(containerEl)
+  .setName('View type')
+  .addCopyableValue((copyableValue) => {
+    copyableValue.setValue('markdown');
+  });
+```
+
+![CopyableValueComponent](./images/setting-components/CopyableValueComponent.png)
+
 ## DateComponent
 
 ```ts

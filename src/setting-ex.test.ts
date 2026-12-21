@@ -11,6 +11,7 @@ import {
   vi
 } from 'vitest';
 
+import { CopyableValueComponent } from './setting-components/copyable-value-component.ts';
 import { FilePathComponent } from './setting-components/file-path-component.ts';
 import { FolderListComponent } from './setting-components/folder-list-component.ts';
 import { ListComponent } from './setting-components/list-component.ts';
@@ -163,6 +164,12 @@ describe('SettingEx', () => {
       const result = settingEx.addFile(callback);
       expect(result).toBe(settingEx);
       expect(callback).toHaveBeenCalled();
+    });
+
+    it('should add copyable value component', () => {
+      const callback = vi.fn();
+      expect(settingEx.addCopyableValue(callback)).toBe(settingEx);
+      expect(callback).toHaveBeenCalledWith(expect.any(CopyableValueComponent));
     });
 
     it('should add file path component', () => {

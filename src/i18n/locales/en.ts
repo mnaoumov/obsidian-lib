@@ -79,6 +79,9 @@ export const en = {
       submenuDescription: 'Whether the commands this plugin adds to a context menu (the editor menu, the margin menu, and the file and folder menus) are grouped under one entry that opens them as a submenu. With it off, every command is listed in the menu itself.',
       submenuName: 'Group commands into a submenu'
     },
+    copyableValue: {
+      copy: 'Copy'
+    },
     coreCommandReplacement: {
       conflict: '{{ownerPluginName}} already replaces the built-in command {{coreCommandId}}, so {{pluginName}} leaves it to that plugin.',
       disable: 'Disable the built-in {{featureName}}',
