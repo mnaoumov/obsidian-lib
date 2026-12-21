@@ -10,7 +10,7 @@ This release has 5 fixes and 1 documentation change. 2 maintenance commits (test
 - **plugin:** bring up no surface for a plugin disabled while it waits for cleanups
 - **editor:** let the lock win over another read-only facet provider (<https://github.com/mnaoumov/obsidian-advanced-rename-and-delete-handler/issues/14>)
 - **link:** make the parenthesis escape type-check
-- **link:** escape unbalanced parentheses in markdown link destinations (<https://github.com/mnaoumov/obsidian-better-markdown-links/issues/49>)
+- **link:** escape unbalanced parentheses in markdown link destinations (<https://github.com/mnaoumov/obsidian-advanced-link-format/issues/49>)
 
 ### Documentation
 
