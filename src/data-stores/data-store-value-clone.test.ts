@@ -9,6 +9,10 @@ import {
 import { DataStoreReplica } from './data-store-replica.ts';
 import { cloneDataStoreValue } from './data-store-value-clone.ts';
 
+interface KeyedList {
+  readonly key: readonly number[];
+}
+
 describe('cloneDataStoreValue', () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -31,7 +35,7 @@ describe('cloneDataStoreValue', () => {
   });
 
   it('copies an object without a prototype', () => {
-    const value: Record<string, unknown> = Object.assign(Object.create(null), { key: [1] });
+    const value: KeyedList = Object.assign(Object.create(null), { key: [1] });
     const copy = cloneDataStoreValue(value);
     expect(copy).toEqual({ key: [1] });
     expect(copy.key).not.toBe(value.key);
