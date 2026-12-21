@@ -8,6 +8,8 @@ import type { JsonValue } from 'type-fest';
 
 import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 
+import { cloneDataStoreValue } from './data-store-value-clone.ts';
+
 /**
  * A store fixes its merge rule for its entire lifetime and schema version.
  */
@@ -103,8 +105,7 @@ export class DataStoreReplica {
    */
   public apply(value: unknown): void {
     this.validate(value);
-    // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- realm-independent, and the main window outlives every popout
-    const operation = window.structuredClone(value);
+    const operation = cloneDataStoreValue(value);
     if (this.kind === 'observed-remove-set') {
       this.applySet(operation);
       return;
@@ -149,8 +150,7 @@ export class DataStoreReplica {
     }
     return [...this.registers.values()].filter((operation) => !operation.deleted)
       .sort((first, second) => first.key.localeCompare(second.key))
-      // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- realm-independent, and the main window outlives every popout
-      .map((operation) => [operation.key, window.structuredClone(operation.value)]);
+      .map((operation) => [operation.key, cloneDataStoreValue(operation.value)]);
   }
 
   /**
@@ -160,8 +160,7 @@ export class DataStoreReplica {
    */
   public export(): DataStoreOperation[] {
     return [...this.registers.values(), ...this.activeAdditions(), ...this.removals.values()]
-      // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- realm-independent, and the main window outlives every popout
-      .sort((first, second) => tag(first).localeCompare(tag(second))).map((operation) => window.structuredClone(operation));
+      .sort((first, second) => tag(first).localeCompare(tag(second))).map((operation) => cloneDataStoreValue(operation));
   }
 
   /**
@@ -175,8 +174,7 @@ export class DataStoreReplica {
       return this.activeAdditionsOf(key).length > 0 || undefined;
     }
     const operation = this.registers.get(key);
-    // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- realm-independent, and the main window outlives every popout
-    return operation && !operation.deleted ? window.structuredClone(operation.value) : undefined;
+    return operation && !operation.deleted ? cloneDataStoreValue(operation.value) : undefined;
   }
 
   /**
@@ -199,8 +197,7 @@ export class DataStoreReplica {
     const operations = this.kind === 'observed-remove-set'
       ? [...this.activeAdditionsOf(key), ...[this.removals.get(key)].filter((operation) => operation !== undefined)]
       : [this.registers.get(key)].filter((operation) => operation !== undefined);
-    // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- realm-independent, and the main window outlives every popout
-    return operations.map((operation) => window.structuredClone(operation));
+    return operations.map((operation) => cloneDataStoreValue(operation));
   }
 
   /**
