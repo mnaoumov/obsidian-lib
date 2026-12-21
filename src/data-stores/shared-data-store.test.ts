@@ -18,8 +18,12 @@ import type { SharedDataStoreOpenParams } from './shared-data-store.ts';
 import { isDataStoreOperation } from './data-store-replica.ts';
 import { DataStoreSeeds } from './data-store-seeds.ts';
 import { DataStoreTransport } from './data-store-transport.ts';
+import { cloneDataStoreValue } from './data-store-value-clone.ts';
 import { LocalDataStore } from './local-data-store.ts';
 import { SharedDataStore } from './shared-data-store.ts';
+
+// Spied, not replaced: the change-revision case counts how many records a no-change synchronize copies.
+vi.mock('./data-store-value-clone.ts', { spy: true });
 
 function createAdapter(files: Map<string, string>): DataAdapter {
   const directories = new Set<string>();
@@ -864,17 +868,22 @@ describe('SharedDataStore', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECON
       await store.setMany(Array.from({ length: 40_000 }, (_, index) => [`key-${String(index)}`, { heading: index }]));
       const revision = store.revision;
       const clone = vi.spyOn(window, 'structuredClone');
+      const copy = vi.mocked(cloneDataStoreValue);
+      copy.mockClear();
       const entries = vi.spyOn(local, 'entries');
       const commit = vi.spyOn(local, 'commit');
       await store.synchronize();
-      // Fake-indexeddb clones each record it reads or writes itself: the checkpoint read and three small puts.
+      // Fake-indexeddb clones each record it reads or writes itself: the checkpoint read and three small puts. The
+      // replica copies records with cloneDataStoreValue, never structuredClone, so both are counted.
       expect(clone.mock.calls.length).toBeLessThan(10);
+      expect(copy).not.toHaveBeenCalled();
       expect(entries).not.toHaveBeenCalled();
       expect(commit.mock.calls[0]?.[0].entries.map(([key]) => key)).toEqual(['shared-checkpoint-v1', 'shared-unpublished-v1', 'shared-transport-roots-v1']);
       expect(store.revision).toBe(revision);
       expect(store.changedKeys(revision)).toEqual([]);
       await store.set('key-7', { heading: -7 });
       expect(clone.mock.calls.length).toBeLessThan(20);
+      expect(copy.mock.calls.length).toBeLessThan(10);
       expect(entries).not.toHaveBeenCalled();
       expect(commit.mock.calls[1]?.[0].entries).toHaveLength(4);
       expect(store.changedKeys(revision)).toEqual(['key-7']);
