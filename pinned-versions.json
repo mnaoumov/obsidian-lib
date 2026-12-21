@@ -62,6 +62,13 @@
       "check": null,
       "manualCheck": "Re-evaluate the inherited override against npm audit and Webdriver's dependency ranges. Remove when all parents admit the patched version."
     },
+    "dprint": {
+      "section": "devDependencies",
+      "why": "Holds dprint below 0.67.1, the release GHSA-fxr8-mv7q-6p94 (critical, 2026-12-21) reports malware in: its @dprint/darwin-x64 0.67.1 binary, which npm has since removed, so 0.67.1 no longer installs on macOS x64 and npm audit fails every tree that resolves it, with no patched version. dprint pins every platform binary at its own version, so the whole dprint package stays on 0.66.3, the release before. Exact so that the dependency update leaves it alone and this entry is what re-examines it; copied from @mnaoumov/typescript-dev-toolkit, whose 15.3.1 holds the same version; this repository still takes toolkit 14, so it holds dprint itself.",
+      "check": "npm view dprint version",
+      "expect": "0.67.1",
+      "manualCheck": "A newer dprint means: check that GHSA-fxr8-mv7q-6p94 and any later advisory leave it out (`npm view @dprint/darwin-x64@<version>` resolves and `npm audit` passes on it), then move this dependency to a caret on it, drop this entry, and re-run `npm run format:check`."
+    },
     "eslint-plugin-tsdoc": {
       "section": "overrides",
       "why": "A nested override, { \"minimatch\": \"^11.0.8\" }, clearing GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (minimatch <11.0.8) for the copy under eslint-plugin-tsdoc alone. eslint-plugin-tsdoc 0.5.4 pins @typescript-eslint/utils ~8.56.0, whose typescript-estree keeps minimatch 10 and calls only minimatch(filePath, pattern, { dot: true }), which minimatch 11 keeps. Scoped rather than global because other packages in the tree need minimatch 3 or 5, which the advisories do not cover.",
