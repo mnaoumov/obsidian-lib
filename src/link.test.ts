@@ -68,8 +68,8 @@ import {
   hasLeadingDot,
   hasLeadingSlash,
   hasWikilinkSyntax,
-  LinkPathStyle,
-  LinkStyle,
+  LinkPathFormat,
+  LinkSyntax,
   shouldResetAlias,
   splitSubpath,
   updateFileUrlLinksInContent,
@@ -584,7 +584,7 @@ interface FileUrlLinkCaseFixture {
 type ShapingParams = Pick<
   UpdateReferencesInFileParams,
   | 'isEmptyEmbedAliasAllowed'
-  | 'linkPathStyle'
+  | 'linkPathFormat'
   | 'shouldEscapeAlias'
   | 'shouldIncludeAttachmentExtensionToEmbedAlias'
   | 'shouldUseAngleBrackets'
@@ -654,7 +654,7 @@ interface ShapingParamsCase {
 
 const SHAPING_PARAMS_CASES: ShapingParamsCase[] = [
   {
-    baseParams: { linkPathStyle: LinkPathStyle.RelativePathToTheSource },
+    baseParams: { linkPathFormat: LinkPathFormat.RelativePathToTheSource },
     expectedForced: '[[./folder/same]]',
     expectedOmitted: '[[folder/same]]',
     linkDisplayText: 'same',
@@ -666,7 +666,7 @@ const SHAPING_PARAMS_CASES: ShapingParamsCase[] = [
     title: 'shouldUseLeadingDotForRelativePaths'
   },
   {
-    baseParams: { linkPathStyle: LinkPathStyle.AbsolutePathInVault },
+    baseParams: { linkPathFormat: LinkPathFormat.AbsolutePathInVault },
     expectedForced: '[[/folder/same]]',
     expectedOmitted: '[[folder/same]]',
     linkDisplayText: 'same',
@@ -842,10 +842,10 @@ describe('app-dependent functions', () => {
   });
 
   describe('generateMarkdownLink', () => {
-    it('should generate a wikilink with shortest path style', () => {
+    it('should generate a wikilink with shortest path format', () => {
       const result = generateMarkdownLink({
         app,
-        linkStyle: LinkStyle.Wikilink,
+        linkSyntax: LinkSyntax.Wikilink,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'target.md'
       });
@@ -856,7 +856,7 @@ describe('app-dependent functions', () => {
       const result = generateMarkdownLink({
         alias: 'my alias',
         app,
-        linkStyle: LinkStyle.Wikilink,
+        linkSyntax: LinkSyntax.Wikilink,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'target.md'
       });
@@ -867,7 +867,7 @@ describe('app-dependent functions', () => {
       const result = generateMarkdownLink({
         alias: 'Target',
         app,
-        linkStyle: LinkStyle.Wikilink,
+        linkSyntax: LinkSyntax.Wikilink,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'target.md'
       });
@@ -878,7 +878,7 @@ describe('app-dependent functions', () => {
       const result = generateMarkdownLink({
         alias: 'display',
         app,
-        linkStyle: LinkStyle.Markdown,
+        linkSyntax: LinkSyntax.Markdown,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'target.md'
       });
@@ -888,7 +888,7 @@ describe('app-dependent functions', () => {
     it('should auto-set basename alias for markdown link to markdown file with no alias', () => {
       const result = generateMarkdownLink({
         app,
-        linkStyle: LinkStyle.Markdown,
+        linkSyntax: LinkSyntax.Markdown,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'target.md'
       });
@@ -899,7 +899,7 @@ describe('app-dependent functions', () => {
       const result = generateMarkdownLink({
         app,
         isEmptyEmbedAliasAllowed: false,
-        linkStyle: LinkStyle.Markdown,
+        linkSyntax: LinkSyntax.Markdown,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'image.png'
       });
@@ -910,7 +910,7 @@ describe('app-dependent functions', () => {
       const result = generateMarkdownLink({
         app,
         isEmptyEmbedAliasAllowed: false,
-        linkStyle: LinkStyle.Markdown,
+        linkSyntax: LinkSyntax.Markdown,
         shouldIncludeAttachmentExtensionToEmbedAlias: true,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'image.png'
@@ -921,8 +921,8 @@ describe('app-dependent functions', () => {
     it('should generate absolute path with leading slash', () => {
       const result = generateMarkdownLink({
         app,
-        linkPathStyle: LinkPathStyle.AbsolutePathInVault,
-        linkStyle: LinkStyle.Wikilink,
+        linkPathFormat: LinkPathFormat.AbsolutePathInVault,
+        linkSyntax: LinkSyntax.Wikilink,
         shouldUseLeadingSlashForAbsolutePaths: true,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'target.md'
@@ -933,8 +933,8 @@ describe('app-dependent functions', () => {
     it('should generate relative path with leading dot', () => {
       const result = generateMarkdownLink({
         app,
-        linkPathStyle: LinkPathStyle.RelativePathToTheSource,
-        linkStyle: LinkStyle.Wikilink,
+        linkPathFormat: LinkPathFormat.RelativePathToTheSource,
+        linkSyntax: LinkSyntax.Wikilink,
         shouldUseLeadingDotForRelativePaths: true,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'folder/other.md'
@@ -950,8 +950,8 @@ describe('app-dependent functions', () => {
       ]);
       const result = generateMarkdownLink({
         app,
-        linkPathStyle: LinkPathStyle.ShortestPathWhenPossible,
-        linkStyle: LinkStyle.Wikilink,
+        linkPathFormat: LinkPathFormat.ShortestPathWhenPossible,
+        linkSyntax: LinkSyntax.Wikilink,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'folder/other.md'
       });
@@ -961,7 +961,7 @@ describe('app-dependent functions', () => {
     it('should generate self-referential link with subpath only', () => {
       const result = generateMarkdownLink({
         app,
-        linkStyle: LinkStyle.Wikilink,
+        linkSyntax: LinkSyntax.Wikilink,
         sourcePathOrFile: 'target.md',
         subpath: '#heading',
         targetPathOrFile: 'target.md'
@@ -972,24 +972,24 @@ describe('app-dependent functions', () => {
     it('should handle source path as root /', () => {
       const result = generateMarkdownLink({
         app,
-        linkStyle: LinkStyle.Wikilink,
+        linkSyntax: LinkSyntax.Wikilink,
         sourcePathOrFile: '/',
         targetPathOrFile: 'target.md'
       });
       expect(result).toContain('target');
     });
 
-    it('should use ObsidianSettingsDefault link style (wikilinks)', () => {
+    it('should use ObsidianSettingsDefault link syntax (wikilinks)', () => {
       const result = generateMarkdownLink({
         app,
-        linkStyle: LinkStyle.ObsidianSettingsDefault,
+        linkSyntax: LinkSyntax.ObsidianSettingsDefault,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'target.md'
       });
       expect(result).toBe('[[target]]');
     });
 
-    it('should use ObsidianSettingsDefault link style (markdown)', () => {
+    it('should use ObsidianSettingsDefault link syntax (markdown)', () => {
       app.vault.getConfig = vi.fn((key: string) => {
         if (key === 'useMarkdownLinks') {
           return true;
@@ -998,17 +998,17 @@ describe('app-dependent functions', () => {
       });
       const result = generateMarkdownLink({
         app,
-        linkStyle: LinkStyle.ObsidianSettingsDefault,
+        linkSyntax: LinkSyntax.ObsidianSettingsDefault,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'target.md'
       });
       expect(result).toContain('[target]');
     });
 
-    it('should use PreserveExisting link style with wikilink originalLink', () => {
+    it('should use PreserveExisting link syntax with wikilink originalLink', () => {
       const result = generateMarkdownLink({
         app,
-        linkStyle: LinkStyle.PreserveExisting,
+        linkSyntax: LinkSyntax.PreserveExisting,
         originalLink: '[[old]]',
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'target.md'
@@ -1016,10 +1016,10 @@ describe('app-dependent functions', () => {
       expect(result).toBe('[[target]]');
     });
 
-    it('should use PreserveExisting link style with markdown originalLink', () => {
+    it('should use PreserveExisting link syntax with markdown originalLink', () => {
       const result = generateMarkdownLink({
         app,
-        linkStyle: LinkStyle.PreserveExisting,
+        linkSyntax: LinkSyntax.PreserveExisting,
         originalLink: '[old](old.md)',
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'target.md'
@@ -1030,7 +1030,7 @@ describe('app-dependent functions', () => {
     it('should use PreserveExisting without originalLink (falls back to settings)', () => {
       const result = generateMarkdownLink({
         app,
-        linkStyle: LinkStyle.PreserveExisting,
+        linkSyntax: LinkSyntax.PreserveExisting,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'target.md'
       });
@@ -1040,7 +1040,7 @@ describe('app-dependent functions', () => {
     it('should infer isEmbed from originalLink', () => {
       const result = generateMarkdownLink({
         app,
-        linkStyle: LinkStyle.Wikilink,
+        linkSyntax: LinkSyntax.Wikilink,
         originalLink: '![[old]]',
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'target.md'
@@ -1051,7 +1051,7 @@ describe('app-dependent functions', () => {
     it('should infer angle brackets from originalLink', () => {
       const result = generateMarkdownLink({
         app,
-        linkStyle: LinkStyle.Markdown,
+        linkSyntax: LinkSyntax.Markdown,
         originalLink: '[old](<old file.md>)',
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'target.md'
@@ -1062,8 +1062,8 @@ describe('app-dependent functions', () => {
     it('should infer leading dot from originalLink', () => {
       const result = generateMarkdownLink({
         app,
-        linkPathStyle: LinkPathStyle.RelativePathToTheSource,
-        linkStyle: LinkStyle.Wikilink,
+        linkPathFormat: LinkPathFormat.RelativePathToTheSource,
+        linkSyntax: LinkSyntax.Wikilink,
         originalLink: '[[./old]]',
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'folder/other.md'
@@ -1074,8 +1074,8 @@ describe('app-dependent functions', () => {
     it('should infer leading slash from originalLink', () => {
       const result = generateMarkdownLink({
         app,
-        linkPathStyle: LinkPathStyle.AbsolutePathInVault,
-        linkStyle: LinkStyle.Wikilink,
+        linkPathFormat: LinkPathFormat.AbsolutePathInVault,
+        linkSyntax: LinkSyntax.Wikilink,
         originalLink: '[[/old]]',
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'target.md'
@@ -1083,51 +1083,51 @@ describe('app-dependent functions', () => {
       expect(result).toContain('/target');
     });
 
-    it('should use ObsidianSettingsDefault link path style with absolute format', () => {
+    it('should use ObsidianSettingsDefault link path format with absolute format', () => {
       app.vault.getConfig = vi.fn((key: string) => {
         return key === 'newLinkFormat' && 'absolute';
       });
       const result = generateMarkdownLink({
         app,
-        linkPathStyle: LinkPathStyle.ObsidianSettingsDefault,
-        linkStyle: LinkStyle.Wikilink,
+        linkPathFormat: LinkPathFormat.ObsidianSettingsDefault,
+        linkSyntax: LinkSyntax.Wikilink,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'target.md'
       });
       expect(result).toBe('[[target]]');
     });
 
-    it('should use ObsidianSettingsDefault link path style with relative format', () => {
+    it('should use ObsidianSettingsDefault link path format with relative format', () => {
       app.vault.getConfig = vi.fn((key: string) => {
         return key === 'newLinkFormat' && 'relative';
       });
       const result = generateMarkdownLink({
         app,
-        linkPathStyle: LinkPathStyle.ObsidianSettingsDefault,
-        linkStyle: LinkStyle.Wikilink,
+        linkPathFormat: LinkPathFormat.ObsidianSettingsDefault,
+        linkSyntax: LinkSyntax.Wikilink,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'folder/other.md'
       });
       expect(result).toContain('other');
     });
 
-    it('should throw for invalid link style', () => {
+    it('should throw for invalid link syntax', () => {
       expect(() =>
         generateMarkdownLink({
           app,
-          linkStyle: castTo<LinkStyle>('Invalid'),
+          linkSyntax: castTo<LinkSyntax>('Invalid'),
           sourcePathOrFile: 'note.md',
           targetPathOrFile: 'target.md'
         })
       ).toThrow('Unhandled value: Invalid');
     });
 
-    it('should throw for invalid link path style', () => {
+    it('should throw for invalid link path format', () => {
       expect(() =>
         generateMarkdownLink({
           app,
-          linkPathStyle: castTo<LinkPathStyle>('Invalid'),
-          linkStyle: LinkStyle.Wikilink,
+          linkPathFormat: castTo<LinkPathFormat>('Invalid'),
+          linkSyntax: LinkSyntax.Wikilink,
           sourcePathOrFile: 'note.md',
           targetPathOrFile: 'target.md'
         })
@@ -1141,8 +1141,8 @@ describe('app-dependent functions', () => {
       expect(() =>
         generateMarkdownLink({
           app,
-          linkPathStyle: LinkPathStyle.ObsidianSettingsDefault,
-          linkStyle: LinkStyle.Wikilink,
+          linkPathFormat: LinkPathFormat.ObsidianSettingsDefault,
+          linkSyntax: LinkSyntax.Wikilink,
           sourcePathOrFile: 'note.md',
           targetPathOrFile: 'target.md'
         })
@@ -1153,7 +1153,7 @@ describe('app-dependent functions', () => {
       const result = generateMarkdownLink({
         app,
         isSingleSubpathAllowed: false,
-        linkStyle: LinkStyle.Wikilink,
+        linkSyntax: LinkSyntax.Wikilink,
         sourcePathOrFile: 'target.md',
         subpath: '#heading',
         targetPathOrFile: 'target.md'
@@ -1166,7 +1166,7 @@ describe('app-dependent functions', () => {
       const result = generateMarkdownLink({
         app,
         isNonExistingFileAllowed: true,
-        linkStyle: LinkStyle.Wikilink,
+        linkSyntax: LinkSyntax.Wikilink,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'nonexistent.md'
       });
@@ -1295,7 +1295,7 @@ describe('app-dependent functions', () => {
       expect(result).toContain('target');
     });
 
-    it('should forward linkPathStyle to the generated link', () => {
+    it('should forward linkPathFormat to the generated link', () => {
       const reference = {
         displayText: 'target',
         link: 'target',
@@ -1308,7 +1308,7 @@ describe('app-dependent functions', () => {
       };
 
       expect(convertLink(params)).toBe('[[target]]');
-      expect(convertLink({ ...params, linkPathStyle: LinkPathStyle.RelativePathToTheSource })).toBe('[[../target]]');
+      expect(convertLink({ ...params, linkPathFormat: LinkPathFormat.RelativePathToTheSource })).toBe('[[../target]]');
     });
 
     it.each(SHAPING_PARAMS_CASES)('should forward $title to updateLink', (shapingParamsCase) => {
@@ -1386,7 +1386,7 @@ describe('app-dependent functions', () => {
       expect(result).toBe('[[target|my alias]]');
     });
 
-    it('should read style and alias from the span of an offset-carrying frontmatter link, not from the whole value', () => {
+    it('should read syntax and alias from the span of an offset-carrying frontmatter link, not from the whole value', () => {
       const value = '[[old-a]] and [Multi B](<old-b.md>)';
       const wikilink = '[[old-a]]';
       const markdownLink = '[Multi B](<old-b.md>)';
@@ -1505,7 +1505,7 @@ describe('app-dependent functions', () => {
       expect(result).toContain('custom alias');
     });
 
-    it('should use markdown link style', () => {
+    it('should use markdown link syntax', () => {
       const reference = {
         displayText: 'target',
         link: 'target',
@@ -1513,7 +1513,7 @@ describe('app-dependent functions', () => {
       } as Reference;
       const result = updateLink({
         app,
-        linkStyle: LinkStyle.Markdown,
+        linkSyntax: LinkSyntax.Markdown,
         newSourcePathOrFile: 'note.md',
         newTargetPathOrFile: 'target.md',
         reference
@@ -1544,7 +1544,7 @@ describe('app-dependent functions', () => {
       } as Reference;
       const result = updateLink({
         app,
-        linkStyle: LinkStyle.Markdown,
+        linkSyntax: LinkSyntax.Markdown,
         newSourcePathOrFile: 'note.md',
         newTargetPathOrFile: 'folder/other.md',
         oldTargetPathOrFile: 'target.md',
@@ -1562,7 +1562,7 @@ describe('app-dependent functions', () => {
       } as Reference;
       const result = updateLink({
         app,
-        linkStyle: LinkStyle.Markdown,
+        linkSyntax: LinkSyntax.Markdown,
         newSourcePathOrFile: 'note.md',
         newTargetPathOrFile: 'folder/other.md',
         oldTargetPathOrFile: 'target.md',
@@ -1573,10 +1573,10 @@ describe('app-dependent functions', () => {
     });
 
     describe('file-name embed alias with a size suffix', () => {
-      function updateEmbed(original: string, displayText: string, linkStyle: LinkStyle): string {
+      function updateEmbed(original: string, displayText: string, linkSyntax: LinkSyntax): string {
         return updateLink({
           app,
-          linkStyle,
+          linkSyntax,
           newSourcePathOrFile: 'note.md',
           newTargetPathOrFile: 'assets/renamed.png',
           oldTargetPathOrFile: 'assets/photo.png',
@@ -1586,35 +1586,35 @@ describe('app-dependent functions', () => {
       }
 
       it('should refresh the name of a markdown embed alias and keep its size', () => {
-        expect(updateEmbed('![photo|532](assets/photo.png)', 'photo|532', LinkStyle.Markdown)).toBe('![renamed|532](assets/renamed.png)');
+        expect(updateEmbed('![photo|532](assets/photo.png)', 'photo|532', LinkSyntax.Markdown)).toBe('![renamed|532](assets/renamed.png)');
       });
 
       it('should refresh the name with extension of a markdown embed alias and keep its size', () => {
-        expect(updateEmbed('![photo.png|532x400](assets/photo.png)', 'photo.png|532x400', LinkStyle.Markdown)).toBe(
+        expect(updateEmbed('![photo.png|532x400](assets/photo.png)', 'photo.png|532x400', LinkSyntax.Markdown)).toBe(
           '![renamed.png|532x400](assets/renamed.png)'
         );
       });
 
       it('should keep a custom markdown embed alias with a size', () => {
-        expect(updateEmbed('![caption|532](assets/photo.png)', 'caption|532', LinkStyle.Markdown)).toBe('![caption|532](assets/renamed.png)');
+        expect(updateEmbed('![caption|532](assets/photo.png)', 'caption|532', LinkSyntax.Markdown)).toBe('![caption|532](assets/renamed.png)');
       });
 
       it('should refresh the name of a wikilink embed alias and keep its size', () => {
-        expect(updateEmbed('![[assets/photo.png|photo|532]]', 'photo|532', LinkStyle.Wikilink)).toBe('![[assets/renamed.png|renamed|532]]');
+        expect(updateEmbed('![[assets/photo.png|photo|532]]', 'photo|532', LinkSyntax.Wikilink)).toBe('![[assets/renamed.png|renamed|532]]');
       });
 
       it('should refresh the name with extension of a wikilink embed alias and keep its size', () => {
-        expect(updateEmbed('![[assets/photo.png|photo.png|532]]', 'photo.png|532', LinkStyle.Wikilink)).toBe(
+        expect(updateEmbed('![[assets/photo.png|photo.png|532]]', 'photo.png|532', LinkSyntax.Wikilink)).toBe(
           '![[assets/renamed.png|renamed.png|532]]'
         );
       });
 
       it('should keep a custom wikilink embed alias with a size', () => {
-        expect(updateEmbed('![[assets/photo.png|caption|532]]', 'caption|532', LinkStyle.Wikilink)).toBe('![[assets/renamed.png|caption|532]]');
+        expect(updateEmbed('![[assets/photo.png|caption|532]]', 'caption|532', LinkSyntax.Wikilink)).toBe('![[assets/renamed.png|caption|532]]');
       });
 
       it('should keep a size-only wikilink embed alias', () => {
-        expect(updateEmbed('![[assets/photo.png|532]]', '532', LinkStyle.Wikilink)).toBe('![[assets/renamed.png|532]]');
+        expect(updateEmbed('![[assets/photo.png|532]]', '532', LinkSyntax.Wikilink)).toBe('![[assets/renamed.png|532]]');
       });
     });
 
@@ -1634,7 +1634,7 @@ describe('app-dependent functions', () => {
       expect(result).toContain('#heading');
     });
 
-    it('should forward linkPathStyle to generateMarkdownLink', () => {
+    it('should forward linkPathFormat to generateMarkdownLink', () => {
       const reference = {
         displayText: 'same',
         link: 'same',
@@ -1648,7 +1648,7 @@ describe('app-dependent functions', () => {
       };
 
       expect(updateLink(params)).toBe('[[same]]');
-      expect(updateLink({ ...params, linkPathStyle: LinkPathStyle.AbsolutePathInVault })).toBe('[[folder/same]]');
+      expect(updateLink({ ...params, linkPathFormat: LinkPathFormat.AbsolutePathInVault })).toBe('[[folder/same]]');
     });
 
     it.each(SHAPING_PARAMS_CASES)('should forward $title to generateMarkdownLink', (shapingParamsCase) => {
@@ -3574,7 +3574,7 @@ describe('app-dependent functions', () => {
       expect(result).toBeDefined();
     });
 
-    it('should forward linkPathStyle to convertLink', async () => {
+    it('should forward linkPathFormat to convertLink', async () => {
       vi.mocked(parseMetadata).mockResolvedValue(castTo<CachedMetadataEx>({
         embeds: undefined,
         frontmatterLinks: undefined,
@@ -3606,11 +3606,11 @@ describe('app-dependent functions', () => {
       await updateReferencesInContent(params);
       expect(ensureNonNullable(changes).map((change) => change.newContent)).toEqual(['[[target]]']);
 
-      await updateReferencesInContent({ ...params, linkPathStyle: LinkPathStyle.RelativePathToTheSource });
+      await updateReferencesInContent({ ...params, linkPathFormat: LinkPathFormat.RelativePathToTheSource });
       expect(ensureNonNullable(changes).map((change) => change.newContent)).toEqual(['[[../target]]']);
     });
 
-    it('should let linkStyleProvider decide the style per link, falling back to linkStyle', async () => {
+    it('should let linkSyntaxProvider decide the syntax per link, falling back to linkSyntax', async () => {
       vi.mocked(parseMetadata).mockResolvedValue(castTo<CachedMetadataEx>({
         embeds: undefined,
         frontmatterLinks: undefined,
@@ -3636,17 +3636,17 @@ describe('app-dependent functions', () => {
       const params: UpdateReferencesInContentParams = {
         app,
         content: '[[target]]',
-        linkStyle: LinkStyle.Markdown,
+        linkSyntax: LinkSyntax.Markdown,
         newSourcePathOrFile: 'folder/other.md'
       };
 
-      const linkStyleProvider = vi.fn((): LinkStyle | null => LinkStyle.Wikilink);
-      await updateReferencesInContent({ ...params, linkStyleProvider });
-      expect(linkStyleProvider).toHaveBeenCalledWith(expect.objectContaining({ original: '[[target]]' }));
+      const linkSyntaxProvider = vi.fn((): LinkSyntax | null => LinkSyntax.Wikilink);
+      await updateReferencesInContent({ ...params, linkSyntaxProvider });
+      expect(linkSyntaxProvider).toHaveBeenCalledWith(expect.objectContaining({ original: '[[target]]' }));
       expect(ensureNonNullable(changes).map((change) => change.newContent)).toEqual(['[[target]]']);
 
-      linkStyleProvider.mockReturnValue(null);
-      await updateReferencesInContent({ ...params, linkStyleProvider });
+      linkSyntaxProvider.mockReturnValue(null);
+      await updateReferencesInContent({ ...params, linkSyntaxProvider });
       expect(ensureNonNullable(changes).map((change) => change.newContent)).toEqual(['[target](target.md)']);
     });
 
@@ -3826,7 +3826,7 @@ describe('app-dependent functions', () => {
       expect(applyFileChanges).toHaveBeenCalled();
     });
 
-    it('should forward linkPathStyle to convertLink', async () => {
+    it('should forward linkPathFormat to convertLink', async () => {
       vi.mocked(getCacheSafe).mockResolvedValue(castTo<CachedMetadataEx>({
         embeds: undefined,
         frontmatterLinks: undefined,
@@ -3861,11 +3861,11 @@ describe('app-dependent functions', () => {
       await updateReferencesInFile(params);
       expect(ensureNonNullable(changes).map((change) => change.newContent)).toEqual(['[[target]]']);
 
-      await updateReferencesInFile({ ...params, linkPathStyle: LinkPathStyle.RelativePathToTheSource });
+      await updateReferencesInFile({ ...params, linkPathFormat: LinkPathFormat.RelativePathToTheSource });
       expect(ensureNonNullable(changes).map((change) => change.newContent)).toEqual(['[[../target]]']);
     });
 
-    it('should let linkStyleProvider decide the style per link, falling back to linkStyle', async () => {
+    it('should let linkSyntaxProvider decide the syntax per link, falling back to linkSyntax', async () => {
       const link = {
         displayText: 'target',
         link: 'target',
@@ -3893,19 +3893,19 @@ describe('app-dependent functions', () => {
 
       const params: UpdateReferencesInFileParams = {
         app,
-        linkStyle: LinkStyle.Markdown,
+        linkSyntax: LinkSyntax.Markdown,
         newSourcePathOrFile: 'folder/other.md',
         pluginNoticeComponent: null,
         resourceLockComponent
       };
 
-      const linkStyleProvider = vi.fn((): LinkStyle | null => LinkStyle.Wikilink);
-      await updateReferencesInFile({ ...params, linkStyleProvider });
-      expect(linkStyleProvider).toHaveBeenCalledWith(expect.objectContaining({ original: link.original }));
+      const linkSyntaxProvider = vi.fn((): LinkSyntax | null => LinkSyntax.Wikilink);
+      await updateReferencesInFile({ ...params, linkSyntaxProvider });
+      expect(linkSyntaxProvider).toHaveBeenCalledWith(expect.objectContaining({ original: link.original }));
       expect(ensureNonNullable(changes).map((change) => change.newContent)).toEqual(['[[target]]']);
 
-      linkStyleProvider.mockReturnValue(null);
-      await updateReferencesInFile({ ...params, linkStyleProvider });
+      linkSyntaxProvider.mockReturnValue(null);
+      await updateReferencesInFile({ ...params, linkSyntaxProvider });
       expect(ensureNonNullable(changes).map((change) => change.newContent)).toEqual(['[target](target.md)']);
     });
 
@@ -3962,8 +3962,8 @@ describe('app-dependent functions', () => {
 
       const result = generateMarkdownLink({
         app,
-        linkPathStyle: LinkPathStyle.AbsolutePathInVault,
-        linkStyle: LinkStyle.Wikilink,
+        linkPathFormat: LinkPathFormat.AbsolutePathInVault,
+        linkSyntax: LinkSyntax.Wikilink,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'target.md'
       });
@@ -3973,8 +3973,8 @@ describe('app-dependent functions', () => {
 
       const result2 = generateMarkdownLink({
         app,
-        linkPathStyle: LinkPathStyle.AbsolutePathInVault,
-        linkStyle: LinkStyle.Wikilink,
+        linkPathFormat: LinkPathFormat.AbsolutePathInVault,
+        linkSyntax: LinkSyntax.Wikilink,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'target.md'
       });
@@ -3995,7 +3995,7 @@ describe('app-dependent functions', () => {
       // Those keys hold `undefined` and must not overwrite the registered default.
       const result = updateLink({
         app,
-        linkPathStyle: LinkPathStyle.AbsolutePathInVault,
+        linkPathFormat: LinkPathFormat.AbsolutePathInVault,
         newSourcePathOrFile: 'note.md',
         newTargetPathOrFile: 'folder/same.md',
         reference: castTo<Reference>({ displayText: 'same', link: 'same', original: '[[same]]' })
