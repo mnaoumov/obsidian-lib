@@ -64,10 +64,10 @@
     },
     "dprint": {
       "section": "devDependencies",
-      "why": "Holds dprint below 0.67.1, the release GHSA-fxr8-mv7q-6p94 (critical, 2026-12-21) reports malware in: its @dprint/darwin-x64 0.67.1 binary, which npm has since removed, so 0.67.1 no longer installs on macOS x64 and npm audit fails every tree that resolves it, with no patched version. dprint pins every platform binary at its own version, so the whole dprint package stays on 0.66.3, the release before. Exact so that the dependency update leaves it alone and this entry is what re-examines it; copied from @mnaoumov/typescript-dev-toolkit, whose 15.3.1 holds the same version; this repository still takes toolkit 14, so it holds dprint itself.",
-      "check": "npm view dprint version",
-      "expect": "0.67.1",
-      "manualCheck": "A newer dprint means: check that GHSA-fxr8-mv7q-6p94 and any later advisory leave it out (`npm view @dprint/darwin-x64@<version>` resolves and `npm audit` passes on it), then move this dependency to a caret on it, drop this entry, and re-run `npm run format:check`."
+      "why": "Holds dprint on 0.66.3, the release @mnaoumov/typescript-dev-toolkit holds (its 15.5.0 still depends on dprint 0.66.3), so this repository formats exactly as the toolkit does. The hold began with GHSA-fxr8-mv7q-6p94 (critical, 2026-12-21), malware in the @dprint/darwin-x64 0.67.1 binary; that advisory names 0.67.1 only, and 0.67.2 (2026-12-21) is outside it, so what keeps the pin now is the toolkit holding the same version.",
+      "check": "npm view @mnaoumov/typescript-dev-toolkit@latest dependencies.dprint",
+      "expect": "0.66.3",
+      "manualCheck": "When the toolkit moves its dprint, move this pin to the same version (check that no advisory covers it: npm audit passes), then re-run npm run format:check."
     },
     "eslint-plugin-tsdoc": {
       "section": "overrides",
@@ -109,18 +109,32 @@
       "expect": "^7.3.0",
       "manualCheck": "Remove the override when cheerio declares parse5 ^8.1.1 or later, or when obsidian-integration-testing no longer reaches cheerio 1.2. Re-run npm audit and the integration suites."
     },
-    "satori": {
+    "sass": {
       "section": "devDependencies",
-      "why": "@mnaoumov/typescript-dev-toolkit 14.1.3 declares peerOptional satori ^0.33.5 || ^0.63.2 || ^0.64.2, which excludes 0.65.0, so the caret range floated by the dependency sweep does not resolve (ERESOLVE, 2026-12-13).",
-      "check": "npm view @mnaoumov/typescript-dev-toolkit@latest peerDependencies.satori",
-      "expect": "^0.33.5 || ^0.63.2 || ^0.64.2",
-      "manualCheck": "Float back to a caret range once @mnaoumov/typescript-dev-toolkit admits 0.65.x, then run the docs build."
+      "why": "sass 2.x does not resolve: vite 8 (under vitest 5) declares peerOptional sass ^1.70.0, which excludes 2.x, so the caret range floated by the dependency sweep refused to resolve (ERESOLVE, 2026-12-22). Held on the last 1.x release.",
+      "check": "npm view vite@latest peerDependencies.sass",
+      "expect": "^1.70.0",
+      "manualCheck": "Float sass to a caret on 2.x once vite admits it (and vitest takes that vite), then run npm run build:styles and the gate."
+    },
+    "satteri": {
+      "section": "devDependencies",
+      "why": "@mnaoumov/typescript-dev-toolkit 15.5.0 declares peerOptional satteri ^0.10.5 || ^0.11.6, which excludes 0.12.0, so the caret range floated by the dependency sweep does not resolve (ERESOLVE, 2026-12-22). @astrojs/markdown-satteri 0.5.1 also asks for ^0.11.7.",
+      "check": "npm view @mnaoumov/typescript-dev-toolkit@latest peerDependencies.satteri",
+      "expect": "^0.10.5 || ^0.11.6",
+      "manualCheck": "Float back to a caret range once @mnaoumov/typescript-dev-toolkit and @astrojs/markdown-satteri admit 0.12.x, then run the docs build."
     },
     "smol-toml": {
       "section": "overrides",
       "why": "Keep transitive TOML parsers on a patched release; https://github.com/advisories/GHSA-r4xh-jqrq-34v2 affects versions through 1.8.0.",
       "check": null,
       "manualCheck": "Check all parent TOML parser ranges against npm audit; remove the override when every parent admits a patched release."
+    },
+    "ts-morph": {
+      "section": "devDependencies",
+      "why": "@mnaoumov/typescript-dev-toolkit 15.5.0 declares peerOptional ts-morph ^28.0.0, which excludes 29.x, so the caret range floated by the dependency sweep would not resolve (2026-12-22).",
+      "check": "npm view @mnaoumov/typescript-dev-toolkit@latest peerDependencies.ts-morph",
+      "expect": "^28.0.0",
+      "manualCheck": "Float back to a caret range once @mnaoumov/typescript-dev-toolkit admits ts-morph 29, then run the build."
     },
     "typedoc": {
       "section": "overrides",
