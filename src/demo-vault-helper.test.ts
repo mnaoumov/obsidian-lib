@@ -717,6 +717,21 @@ describe('bootstrapDemoVault vault list', () => {
     expect(getSandboxNoticeText()).toContain('closing its window removes it from your vault list');
   });
 
+  it('should finish the bootstrap and not claim it when the removal cannot be registered', async () => {
+    const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(noop);
+    const registrationError = new Error('process.mainModule is undefined');
+    mockRemoveDemoVaultFromVaultListOnWindowClose.mockImplementation(() => {
+      throw registrationError;
+    });
+    const { app } = createApp();
+    await bootstrapDemoVault({ app });
+    expect(getSandboxNoticeText()).not.toContain('vault list');
+    expect(getSandboxNoticeText()).toContain('It is a temporary sandbox, cleaned up automatically');
+    expect(consoleWarn).toHaveBeenCalledWith(expect.stringContaining('vault list'), registrationError);
+
+    consoleWarn.mockRestore();
+  });
+
   it('should not claim it for a vault the opener did not extract', async () => {
     mockRemoveDemoVaultFromVaultListOnWindowClose.mockReturnValue('NotExtractedDemoVault');
     const { app } = createApp();
