@@ -115,6 +115,7 @@ export class PluginSettingsTabComponent extends ComponentEx {
   private readonly changelogUrlProvider: ((version: string) => null | string) | undefined;
   private readonly defaultShowChangelogOn: ShowChangelogOn;
   private readonly gitHubRepo: string | undefined;
+  private isSettingTabAdded = false;
 
   /**
    * Creates a new plugin settings tab component.
@@ -140,18 +141,35 @@ export class PluginSettingsTabComponent extends ComponentEx {
    *
    * They are attached first because Obsidian builds the tab's setting definitions as the tab is added, to index
    * them for search.
+   *
+   * The tab is added through `app.setting` rather than `Plugin.addSettingTab`, because Obsidian `1.15.1` registers
+   * that method's removal on the PLUGIN, so it runs only when the whole plugin unloads. This component lives on the
+   * gated feature surface, which a plugin gate unloads and loads again while the plugin stays loaded, and each cycle
+   * then added one more copy of the tab to the settings sidebar. It sets `plugin.settingTab` the way that method
+   * does. Where the app has no `setting` member, as in an `obsidian-test-mocks` app, it falls back to
+   * `Plugin.addSettingTab`.
    */
   public override onload(): void {
     this.attachCommandSwitches();
     this.attachChangelogNotice();
-    this.plugin.addSettingTab(this.pluginSettingsTab);
+
+    const app = this.plugin.app;
+    if (!('setting' in app)) {
+      this.plugin.addSettingTab(this.pluginSettingsTab);
+      return;
+    }
+
+    this.plugin.settingTab = this.pluginSettingsTab;
+    app.setting.addSettingTab(this.pluginSettingsTab);
+    this.isSettingTabAdded = true;
   }
 
   /**
-   * Detaches the command switches, so the menus fall back to the plugin's plain registrations, and the changelog
-   * notice section.
+   * Removes the settings tab it added, detaches the command switches, so the menus fall back to the plugin's plain
+   * registrations, and detaches the changelog notice section.
    */
   public override onunload(): void {
+    this.removeSettingTab();
     if (this.pluginSettingsTab instanceof PluginSettingsTabBase) {
       this.pluginSettingsTab.detachCommandSwitches();
       this.pluginSettingsTab.detachChangelogNotice();
@@ -184,5 +202,18 @@ export class PluginSettingsTabComponent extends ComponentEx {
       commandHandlerComponent: this.commandHandlerComponent,
       defaultShouldAddCommandsToSubmenu: this.defaultShouldAddCommandsToSubmenu
     }));
+  }
+
+  private removeSettingTab(): void {
+    if (!this.isSettingTabAdded) {
+      return;
+    }
+
+    this.isSettingTabAdded = false;
+    this.plugin.app.setting.removeSettingTab(this.pluginSettingsTab);
+
+    if (this.plugin.settingTab === this.pluginSettingsTab) {
+      delete this.plugin.settingTab;
+    }
   }
 }

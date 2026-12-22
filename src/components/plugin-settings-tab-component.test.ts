@@ -3,6 +3,7 @@ import type {
   PluginSettingTab
 } from 'obsidian';
 
+import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import {
   describe,
@@ -18,6 +19,11 @@ import { ShowChangelogOn } from '../changelog-notice.ts';
 import { PluginSettingsTabBase } from '../plugin/plugin-settings-tab.ts';
 import { ChangelogNoticeComponent } from './changelog-notice-component.ts';
 import { PluginSettingsTabComponent } from './plugin-settings-tab-component.ts';
+
+interface PluginWithSettingsModal {
+  readonly plugin: Plugin;
+  readonly pluginTabs: PluginSettingTab[];
+}
 
 describe('PluginSettingsTabComponent', () => {
   function createMockPlugin(): Plugin {
@@ -43,6 +49,54 @@ describe('PluginSettingsTabComponent', () => {
     component.load();
 
     expect(plugin.addSettingTab).toHaveBeenCalledWith(pluginSettingsTab);
+  });
+
+  function createPluginWithSettingsModal(): PluginWithSettingsModal {
+    const pluginTabs: PluginSettingTab[] = [];
+    const plugin = castTo<Plugin>({
+      addSettingTab: vi.fn(),
+      app: {
+        setting: {
+          addSettingTab: vi.fn((tab: PluginSettingTab) => {
+            pluginTabs.push(tab);
+          }),
+          removeSettingTab: vi.fn((tab: PluginSettingTab) => {
+            pluginTabs.splice(pluginTabs.indexOf(tab), 1);
+          })
+        },
+        workspace: { onLayoutReady: vi.fn() }
+      },
+      manifest: { id: 'sample-plugin', name: 'Sample Plugin', version: '1.0.0' }
+    });
+    return { plugin, pluginTabs };
+  }
+
+  it('should add the tab through the settings modal on each load and remove it on each unload', () => {
+    const { plugin, pluginTabs } = createPluginWithSettingsModal();
+    const pluginSettingsTab = createMockSettingsTab();
+    const component = new PluginSettingsTabComponent({ plugin, pluginSettingsTab });
+
+    for (let cycle = 0; cycle < 3; cycle++) {
+      component.load();
+      expect(pluginTabs).toEqual([pluginSettingsTab]);
+      expect(plugin.settingTab).toBe(pluginSettingsTab);
+
+      component.unload();
+      expect(pluginTabs).toEqual([]);
+      expect(plugin.settingTab).toBeUndefined();
+    }
+
+    expect(plugin.addSettingTab).not.toHaveBeenCalled();
+  });
+
+  it('should leave plugin.settingTab alone on unload when another tab replaced it', () => {
+    const { plugin } = createPluginWithSettingsModal();
+    const component = new PluginSettingsTabComponent({ plugin, pluginSettingsTab: createMockSettingsTab() });
+    component.load();
+    const otherTab = createMockSettingsTab();
+    plugin.settingTab = otherTab;
+    component.unload();
+    expect(plugin.settingTab).toBe(otherTab);
   });
 
   function createLibraryTab(): PluginSettingsTabBase<object> {
