@@ -20,6 +20,10 @@ import {
   resolveHtmlResourceSrc
 } from './html-resource-references.ts';
 
+const NO_BREAK_SPACE = '\u{A0}';
+const COMBINING_ACUTE_ACCENT = '\u{301}';
+const LATIN_SMALL_E_WITH_ACUTE = '\u{E9}';
+
 describe('getHtmlResourceSrc', () => {
   it.each([
     ['<img src="./x.png">', './x.png'],
@@ -84,12 +88,12 @@ describe('getHtmlResourceLinkpath', () => {
   });
 
   it('should turn no-break spaces into spaces and trim', () => {
-    expect(getHtmlResourceLinkpath('\u{A0}a\u{A0}b.png ')).toBe('a b.png');
+    expect(getHtmlResourceLinkpath(`${NO_BREAK_SPACE}a${NO_BREAK_SPACE}b.png `)).toBe('a b.png');
     expect(getHtmlResourceLinkpath('%C2%A0a.png')).toBe('a.png');
   });
 
   it('should normalize to NFC', () => {
-    expect(getHtmlResourceLinkpath('e\u{301}.png')).toBe('\u{E9}.png');
+    expect(getHtmlResourceLinkpath(`e${COMBINING_ACUTE_ACCENT}.png`)).toBe(`${LATIN_SMALL_E_WITH_ACUTE}.png`);
   });
 });
 

@@ -3272,9 +3272,8 @@ function getFileChangesReferences(params: GetFileChangesParams): null | readonly
     : null;
 }
 
-function getFinalLinkPathStyle(app: App, linkPathStyle?: LinkPathStyle): FinalLinkPathStyle {
-  const resolvedStyle = linkPathStyle ?? LinkPathStyle.ObsidianSettingsDefault;
-  switch (resolvedStyle) {
+function getFinalLinkPathStyle(app: App, linkPathStyle: LinkPathStyle = LinkPathStyle.ObsidianSettingsDefault): FinalLinkPathStyle {
+  switch (linkPathStyle) {
     case LinkPathStyle.AbsolutePathInVault: {
       return FinalLinkPathStyle.AbsolutePathInVault;
     }
@@ -3288,7 +3287,7 @@ function getFinalLinkPathStyle(app: App, linkPathStyle?: LinkPathStyle): FinalLi
       return FinalLinkPathStyle.ShortestPathWhenPossible;
     }
     default: {
-      assertNever(resolvedStyle);
+      assertNever(linkPathStyle);
     }
   }
 }

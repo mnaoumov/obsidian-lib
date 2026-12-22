@@ -119,7 +119,7 @@ describe('code-block-render-handoff', () => {
           const newInput = newRender?.el.querySelector('input') ?? null;
 
           return {
-            isNewInputFocused: newInput !== null && newInput.ownerDocument.activeElement === newInput,
+            isNewInputFocused: newInput?.ownerDocument.activeElement === newInput,
             isOldElementDetached: !oldRender.el.isConnected,
             isRestored: newClaim?.isRestored ?? null,
             renderCount: renders.length - renderCountBefore,

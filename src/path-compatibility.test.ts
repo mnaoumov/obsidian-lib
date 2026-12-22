@@ -24,6 +24,10 @@ import {
   repairName
 } from './path-compatibility.ts';
 
+const SUPPLEMENTARY_PLANE_CAPITAL_LETTER = '\u{10400}';
+const SUPPLEMENTARY_PLANE_SMALL_LETTER = '\u{10428}';
+const START_OF_HEADING = '\u{1}';
+
 // A 3-byte character in UTF-8, and 1 UTF-16 unit — the case a character count gets wrong.
 const CJK = '文';
 
@@ -211,7 +215,7 @@ describe('path-compatibility', () => {
     });
 
     it('should fold a letter outside the Basic Multilingual Plane whole', () => {
-      expect(findNameCollisions({ names: ['\u{10400}', '\u{10428}'], platforms: [PathCompatibilityPlatform.MacOs] })).toHaveLength(1);
+      expect(findNameCollisions({ names: [SUPPLEMENTARY_PLANE_CAPITAL_LETTER, SUPPLEMENTARY_PLANE_SMALL_LETTER], platforms: [PathCompatibilityPlatform.MacOs] })).toHaveLength(1);
     });
   });
 
@@ -258,7 +262,7 @@ describe('path-compatibility', () => {
       ['a character only Windows refuses', '?'],
       ['a path separator', '/'],
       ['a character only Obsidian refuses', '#'],
-      ['a control character', '\u{1}']
+      ['a control character', START_OF_HEADING]
     ])('should refuse %s', (_description, replacement) => {
       expect(getForbiddenCharacterReplacementValidationMessage(`x${replacement}`)).toContain(replacement);
     });

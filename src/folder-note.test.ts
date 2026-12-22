@@ -249,9 +249,9 @@ describe('resolveFolderNote', () => {
     })?.path ?? null;
   }
 
-  function configFor(location: FolderNoteLocation, extensions?: readonly string[], name?: string): FolderNoteConfig {
+  function configFor(location: FolderNoteLocation, extensions: readonly string[] = ['md'], name?: string): FolderNoteConfig {
     return {
-      extensions: extensions ?? ['md'],
+      extensions,
       isHidden: false,
       location: location as FolderNoteConfig['location'],
       resolveName: name === undefined ? (folder: TFolder): string => folder.name : (): string => name

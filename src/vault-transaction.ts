@@ -360,7 +360,7 @@ export class VaultTransaction {
     let candidate = `${this.stagingFolderPath}/${name}`;
     let counter = 1;
     while (await adapter.exists(candidate)) {
-      candidate = `${this.stagingFolderPath}/${baseName} ${counter.toString()}${extension}`;
+      candidate = `${this.stagingFolderPath}/${baseName} ${String(counter)}${extension}`;
       counter++;
     }
     return candidate;

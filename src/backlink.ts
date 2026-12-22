@@ -82,8 +82,7 @@ export interface RenderDelayedBacklinksParams {
  * @param pathOrFiles - An optional array of PathOrAbstractFile.
  * @returns A {@link Promise} that resolves when the backlinks table has been rendered.
  */
-export async function renderBacklinksTable(dv: DataviewInlineApi, pathOrFiles?: PathOrAbstractFile[]): Promise<void> {
-  pathOrFiles ??= [];
+export async function renderBacklinksTable(dv: DataviewInlineApi, pathOrFiles: PathOrAbstractFile[] = []): Promise<void> {
   const files: TFile[] = pathOrFiles.flatMap((abstractFileOrPath) => {
     const abstractFile = getAbstractFileOrNull({ app: dv.app, pathOrFile: abstractFileOrPath });
     if (!abstractFile) {
