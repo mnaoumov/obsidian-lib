@@ -125,6 +125,18 @@ const HTTP_STATUS_OK = 200;
 const ORPHANED_EXTRACTED_VAULT_MAX_AGE_IN_MILLISECONDS = 86_400_000;
 
 /**
+ * The folder every demo vault is extracted into, one uniquely named subfolder per open. Desktop only.
+ *
+ * The demo vault itself uses it to recognize a copy this module extracted (see
+ * `desktop-demo-vault-list-cleanup.ts`), so the path is defined here once.
+ *
+ * @returns The absolute path of the folder under the OS temp directory.
+ */
+export function getExtractedDemoVaultsRootPath(): string {
+  return join(tmpdir(), DEMO_VAULTS_CACHE_FOLDER, EXTRACTED_VAULTS_SUBFOLDER);
+}
+
+/**
  * Downloads and opens the plugin's demo vault in a new Obsidian window. Desktop only.
  *
  * If the installed plugin version is the latest (or newer), its demo vault opens directly; otherwise
@@ -231,7 +243,7 @@ export async function openDemoVault(params: OpenDemoVaultParams): Promise<void> 
  * skipped and retried on a later open.
  */
 function cleanupOrphanedExtractedVaults(): void {
-  const extractedVaultsRoot = join(tmpdir(), DEMO_VAULTS_CACHE_FOLDER, EXTRACTED_VAULTS_SUBFOLDER);
+  const extractedVaultsRoot = getExtractedDemoVaultsRootPath();
   if (!existsSync(extractedVaultsRoot)) {
     return;
   }
@@ -295,7 +307,7 @@ function extractDemoVaultArchive(archive: Buffer, targetDirectory: string): void
  */
 function extractDemoVaultToFreshFolder(params: ExtractDemoVaultToFreshFolderParams): string {
   const { archive, pluginId, version } = params;
-  const extractedVaultsRoot = join(tmpdir(), DEMO_VAULTS_CACHE_FOLDER, EXTRACTED_VAULTS_SUBFOLDER);
+  const extractedVaultsRoot = getExtractedDemoVaultsRootPath();
   mkdirSync(extractedVaultsRoot, { recursive: true });
   const uniqueParentDirectory = mkdtempSync(join(extractedVaultsRoot, `${pluginId}-${version}-`));
   extractDemoVaultArchive(archive, uniqueParentDirectory);
