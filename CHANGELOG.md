@@ -283,7 +283,7 @@ This release has 3 new features, 1 fix and 1 documentation change. 2 maintenance
 
 ### Fixed
 
-- SharedDataStore.acknowledgements treats a stray file in devices/ as a device, and compaction then fails with "Data-store path leaves its configured folder" (#1)
+- SharedDataStore.acknowledgements treats a stray file in devices/ as a device, and compaction then fails with "Data-store path leaves its configured folder" ([#1](https://github.com/mnaoumov/obsidian-lib/issues/1))
 
 ### Documentation
 
