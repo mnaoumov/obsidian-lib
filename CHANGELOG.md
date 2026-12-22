@@ -1,5 +1,27 @@
 # CHANGELOG
 
+## 14.1.0
+
+This release has 6 new features, 2 fixes and 1 improvement. 4 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
+
+### New
+
+- add `CopyableValueComponent` for read-only values to copy
+- **metadata-cache-ready:** show a Waiting for Obsidian indexing notice while waiting
+- **notices:** dismiss changelog entries on every button, keep gate notices until read
+- **data-stores:** coalesce writes and synchronize calls that wait for the lock
+- **data-stores:** a change revision, and a no-change synchronize that reads and clones nothing
+- **file-system-timeout:** retry Obsidian's file-system timeout in process
+
+### Fixed
+
+- **components:** remove the settings tab when its feature surface unloads (<https://github.com/mnaoumov/obsidian-advanced-rename-and-delete-handler/issues/17>)
+- **frontmatter-formatting:** move the comments above the first key with it
+
+### Improved
+
+- **data-stores:** copy replica records without structuredClone
+
 ## 14.0.1
 
 This release has 5 fixes and 1 documentation change. 2 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
