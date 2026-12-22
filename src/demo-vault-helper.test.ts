@@ -21,6 +21,8 @@ import {
   vi
 } from 'vitest';
 
+import type { RemoveDemoVaultFromVaultListOnWindowCloseParams } from './desktop-demo-vault-list-cleanup.ts';
+
 import { bootstrapDemoVault } from './demo-vault-helper.ts';
 
 const CODE_SCRIPT_TOOLKIT_PLUGIN_ID = 'fix-require-modules';
@@ -132,9 +134,20 @@ interface CreateAppOptions {
   readonly localStorage?: Readonly<Record<string, unknown>>;
 }
 
-const { mockNotice, mockRequestUrl } = vi.hoisted(() => ({
+const { mockNotice, mockRemoveDemoVaultFromVaultListOnWindowClose, mockRequestUrl, platformState } = vi.hoisted(() => ({
   mockNotice: vi.fn<(message: DocumentFragment | string, durationInMilliseconds?: number) => void>(),
-  mockRequestUrl: vi.fn()
+  mockRemoveDemoVaultFromVaultListOnWindowClose: vi.fn<(params: RemoveDemoVaultFromVaultListOnWindowCloseParams) => string>(),
+  mockRequestUrl: vi.fn(),
+  platformState: { isDesktopApp: true }
+}));
+
+vi.mock('./desktop-demo-vault-list-cleanup.ts', () => ({
+  removeDemoVaultFromVaultListOnWindowClose: mockRemoveDemoVaultFromVaultListOnWindowClose,
+  VaultRemovalRegistrationResult: {
+    AlreadyRegistered: 'AlreadyRegistered',
+    NotExtractedDemoVault: 'NotExtractedDemoVault',
+    Registered: 'Registered'
+  }
 }));
 
 vi.mock('obsidian', async (importOriginal) => {
@@ -151,6 +164,12 @@ vi.mock('obsidian', async (importOriginal) => {
       // Part of the real `Notice` surface; a no-op here, since nothing under test hides the notice.
       public hide(): void {
         // Intentionally empty.
+      }
+    },
+    Platform: {
+      ...actual.Platform,
+      get isDesktopApp(): boolean {
+        return platformState.isDesktopApp;
       }
     },
     requestUrl: mockRequestUrl
@@ -298,6 +317,8 @@ function mockRegistryWithout(pluginId: string): void {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  platformState.isDesktopApp = true;
+  mockRemoveDemoVaultFromVaultListOnWindowClose.mockReturnValue('Registered');
   mockRequestUrl.mockImplementation((argument: RequestUrlParam | string) => {
     const url = typeof argument === 'string' ? argument : argument.url;
     if (url.includes('community-plugins.json')) {
@@ -550,7 +571,8 @@ describe('bootstrapDemoVault sandbox notice', () => {
     const { app } = createApp();
     await bootstrapDemoVault({ app });
     const noticeText = getSandboxNoticeText();
-    expect(noticeText).toContain('It is a temporary sandbox, cleaned up automatically about a day after you last use it.');
+    expect(noticeText).toContain('It is a temporary sandbox');
+    expect(noticeText).toContain('cleaned up automatically about a day after you last use it.');
     expect(noticeText).toContain('so your notes will not appear in it');
   });
 
@@ -650,5 +672,56 @@ describe('bootstrapDemoVault sandbox notice', () => {
     const { app, settingClose } = createApp({ helperSettingsJson: null });
     await expect(bootstrapDemoVault({ app })).rejects.toThrow(INVALID_DEMO_VAULT_ERROR_MESSAGE);
     expect(settingClose).not.toHaveBeenCalled();
+  });
+});
+
+describe('bootstrapDemoVault vault list', () => {
+  it('should arrange for the vault to leave the vault list on desktop', async () => {
+    const { app } = createApp();
+    await bootstrapDemoVault({ app });
+    expect(mockRemoveDemoVaultFromVaultListOnWindowClose).toHaveBeenCalledExactlyOnceWith({ app });
+  });
+
+  it('should arrange it before installing anything, so a failed bootstrap still leaves the list', async () => {
+    const { app, installPlugin } = createApp();
+    await bootstrapDemoVault({ app });
+    expect(mockRemoveDemoVaultFromVaultListOnWindowClose.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(installPlugin).mock.invocationCallOrder[0] ?? 0
+    );
+  });
+
+  it('should not load the desktop module on mobile', async () => {
+    platformState.isDesktopApp = false;
+    const { app } = createApp();
+    await bootstrapDemoVault({ app });
+    expect(mockRemoveDemoVaultFromVaultListOnWindowClose).not.toHaveBeenCalled();
+    expect(getSandboxNoticeText()).not.toContain('vault list');
+  });
+
+  it('should not arrange it for a vault it refuses', async () => {
+    const { app } = createApp({ helperSettingsJson: null });
+    await expect(bootstrapDemoVault({ app })).rejects.toThrow(INVALID_DEMO_VAULT_ERROR_MESSAGE);
+    expect(mockRemoveDemoVaultFromVaultListOnWindowClose).not.toHaveBeenCalled();
+  });
+
+  it('should tell the user the vault leaves the vault list when its window closes', async () => {
+    const { app } = createApp();
+    await bootstrapDemoVault({ app });
+    expect(getSandboxNoticeText()).toContain('closing its window removes it from your vault list');
+  });
+
+  it('should say so too when an earlier load already registered the removal', async () => {
+    mockRemoveDemoVaultFromVaultListOnWindowClose.mockReturnValue('AlreadyRegistered');
+    const { app } = createApp();
+    await bootstrapDemoVault({ app });
+    expect(getSandboxNoticeText()).toContain('closing its window removes it from your vault list');
+  });
+
+  it('should not claim it for a vault the opener did not extract', async () => {
+    mockRemoveDemoVaultFromVaultListOnWindowClose.mockReturnValue('NotExtractedDemoVault');
+    const { app } = createApp();
+    await bootstrapDemoVault({ app });
+    expect(getSandboxNoticeText()).not.toContain('vault list');
+    expect(getSandboxNoticeText()).toContain('It is a temporary sandbox, cleaned up automatically');
   });
 });

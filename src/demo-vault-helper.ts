@@ -36,6 +36,10 @@
  * readers. That step fails soft: a `Folder Notes` that cannot be installed is logged and skipped, so the
  * sandbox notice still appears.
  *
+ * On desktop it also arranges, right after the marker check, for a vault that `openDemoVault` extracted to leave
+ * Obsidian's vault list once its window closes (`desktop-demo-vault-list-cleanup.ts`), since the opener deletes that
+ * folder about a day later and the vault switcher would otherwise keep a dead entry.
+ *
  * Finally it raises the sandbox notice explaining that the opened vault is a throwaway copy, so a user
  * who writes their own notes in it is never surprised by them being absent from the next copy. Settings
  * is closed first, so the notice lands in the vault's main window rather than in the settings popout.
@@ -45,7 +49,10 @@ import type { App } from 'obsidian';
 
 import { join } from '@mnaoumov/typescript-lib/path';
 import { EMPTY } from '@mnaoumov/typescript-lib/string';
-import { Notice } from 'obsidian';
+import {
+  Notice,
+  Platform
+} from 'obsidian';
 
 import type { DemoVaultHelperSettings } from './demo-vault-helper-settings.ts';
 
@@ -119,6 +126,13 @@ interface FolderNotesSettings {
   readonly storageLocation: string;
 }
 
+interface ShowSandboxNoticeParams {
+  readonly app: App;
+  readonly demoedPluginId: string;
+  // Whether closing the window removes the vault from Obsidian's vault list.
+  readonly willLeaveVaultList: boolean;
+}
+
 const CODE_SCRIPT_TOOLKIT_PLUGIN_ID = 'fix-require-modules';
 const CODE_SCRIPT_TOOLKIT_MODULES_ROOT = '_assets/CodeScriptToolkit';
 const CODE_SCRIPT_TOOLKIT_SETTINGS: CodeScriptToolkitSettings = {
@@ -179,6 +193,8 @@ export async function bootstrapDemoVault(params: BootstrapDemoVaultParams): Prom
   const { app } = params;
   // Resolved first, so a vault that is not a demo vault is refused before anything is installed into it.
   const demoedPluginId = await getDemoedPluginId(app);
+  // Before anything can fail, so even a bootstrap that throws leaves no dead entry in the vault switcher.
+  const willLeaveVaultList = await willLeaveVaultListOnWindowClose(app);
   await installCommunityPlugin({ app, pluginId: CODE_SCRIPT_TOOLKIT_PLUGIN_ID });
   const result = await configureCommunityPlugin({
     app,
@@ -195,7 +211,7 @@ export async function bootstrapDemoVault(params: BootstrapDemoVaultParams): Prom
   // the file explorer gains its folder-note behavior.
   await setUpFolderNotes(app);
 
-  showSandboxNotice(app, demoedPluginId);
+  showSandboxNotice({ app, demoedPluginId, willLeaveVaultList });
 }
 
 // Adds a path to one of `CodeScript Toolkit`'s trusted-path lists, keeping every path already trusted there.
@@ -221,14 +237,18 @@ function addCodeScriptToolkitTrustedPath(app: App, key: string, path: string): v
 // Every claim has to stay true of the opener (`desktop-demo-vault-opener.ts`): it extracts a FRESH copy
 // into its own folder on every open, and deletes extracted folders older than a day on each later open.
 // So the vault is a temporary sandbox — it must never be described as a place work can be left.
-function buildSandboxNoticeFragment(pluginName: string): DocumentFragment {
+function buildSandboxNoticeFragment(pluginName: string, willLeaveVaultList: boolean): DocumentFragment {
   return createFragment((fragment) => {
     fragment.appendText('This is a demo vault for ');
     appendCodeBlock(fragment, pluginName);
     fragment.appendText('.');
 
     fragment.createEl('br');
-    fragment.appendText('It is a temporary sandbox, cleaned up automatically about a day after you last use it.');
+    fragment.appendText(
+      willLeaveVaultList
+        ? 'It is a temporary sandbox: closing its window removes it from your vault list, and its files are cleaned up automatically about a day after you last use it.'
+        : 'It is a temporary sandbox, cleaned up automatically about a day after you last use it.'
+    );
 
     fragment.createEl('br');
     fragment.appendText('Executing ');
@@ -326,9 +346,10 @@ async function setUpFolderNotes(app: App): Promise<void> {
 // Obsidian hands the main window back as the popout goes away (synchronously, before the notice is built),
 // and a user who has just opened a demo vault wants to see the vault rather than a settings window anyway.
 // Closing an already-closed Settings is a no-op, so no open-state probe is needed.
-function showSandboxNotice(app: App, demoedPluginId: string): void {
+function showSandboxNotice(params: ShowSandboxNoticeParams): void {
+  const { app, demoedPluginId, willLeaveVaultList } = params;
   const pluginName = app.plugins.manifests[demoedPluginId]?.name ?? demoedPluginId;
-  const fragment = buildSandboxNoticeFragment(pluginName);
+  const fragment = buildSandboxNoticeFragment(pluginName, willLeaveVaultList);
   app.setting.close();
   new Notice(fragment, SANDBOX_NOTICE_DURATION_IN_MILLISECONDS);
 }
@@ -354,4 +375,21 @@ function trustCodeScriptToolkitScripts(app: App): void {
     CODE_SCRIPT_TOOLKIT_TRUSTED_INVOCABLE_SCRIPTS_FOLDER_KEY,
     join(CODE_SCRIPT_TOOLKIT_MODULES_ROOT, CODE_SCRIPT_TOOLKIT_SETTINGS.invocableScriptsFolder)
   );
+}
+
+// Arranges for the vault to leave Obsidian's vault list once its window closes, because `openDemoVault` registered
+// its temporary folder there for good and deletes the folder about a day later. Desktop only, and a no-op for a
+// vault the opener did not extract; the module reaches Node and Electron, so it is imported only here, on desktop.
+//
+// Answers whether the vault will leave the list, so the sandbox notice says so only when it is true.
+async function willLeaveVaultListOnWindowClose(app: App): Promise<boolean> {
+  if (!Platform.isDesktopApp) {
+    return false;
+  }
+
+  const {
+    removeDemoVaultFromVaultListOnWindowClose,
+    VaultRemovalRegistrationResult
+  } = await import('./desktop-demo-vault-list-cleanup.ts');
+  return removeDemoVaultFromVaultListOnWindowClose({ app }) !== VaultRemovalRegistrationResult.NotExtractedDemoVault;
 }
