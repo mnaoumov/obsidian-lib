@@ -382,14 +382,23 @@ function trustCodeScriptToolkitScripts(app: App): void {
 // vault the opener did not extract; the module reaches Node and Electron, so it is imported only here, on desktop.
 //
 // Answers whether the vault will leave the list, so the sandbox notice says so only when it is true.
+//
+// Fails soft like `setUpFolderNotes`: this only tidies the vault switcher, it leans on Obsidian's main-process
+// internals, and the helper shipped inside a released demo vault is never updated, so an Obsidian that changes those
+// internals must not stop the bootstrap.
 async function willLeaveVaultListOnWindowClose(app: App): Promise<boolean> {
   if (!Platform.isDesktopApp) {
     return false;
   }
 
-  const {
-    removeDemoVaultFromVaultListOnWindowClose,
-    VaultRemovalRegistrationResult
-  } = await import('./desktop-demo-vault-list-cleanup.ts');
-  return removeDemoVaultFromVaultListOnWindowClose({ app }) !== VaultRemovalRegistrationResult.NotExtractedDemoVault;
+  try {
+    const {
+      removeDemoVaultFromVaultListOnWindowClose,
+      VaultRemovalRegistrationResult
+    } = await import('./desktop-demo-vault-list-cleanup.ts');
+    return removeDemoVaultFromVaultListOnWindowClose({ app }) !== VaultRemovalRegistrationResult.NotExtractedDemoVault;
+  } catch (error) {
+    console.warn('Demo vault helper: the vault stays in the vault list, because its removal could not be registered.', error);
+    return false;
+  }
 }

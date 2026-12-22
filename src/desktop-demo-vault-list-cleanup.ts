@@ -77,7 +77,6 @@ const REGISTER_VAULT_REMOVAL_SCRIPT = `(function (browserWindow, vaultPath) {
   if (browserWindow.${DEMO_VAULT_REMOVAL_REGISTERED_PROPERTY_NAME}) {
     return false;
   }
-  browserWindow.${DEMO_VAULT_REMOVAL_REGISTERED_PROPERTY_NAME} = true;
   const { ipcMain } = process.mainModule.require('electron');
   browserWindow.once('closed', () => {
     const vaultRemoveHandler = ipcMain.listeners('vault-remove')[0];
@@ -85,6 +84,7 @@ const REGISTER_VAULT_REMOVAL_SCRIPT = `(function (browserWindow, vaultPath) {
       vaultRemoveHandler({}, vaultPath);
     }
   });
+  browserWindow.${DEMO_VAULT_REMOVAL_REGISTERED_PROPERTY_NAME} = true;
   return true;
 })`;
 
