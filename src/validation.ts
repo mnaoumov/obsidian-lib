@@ -157,8 +157,7 @@ export function getOsAndObsidianUnsafePathCharsRegExp(isWindows?: boolean, isAnd
  * `Platform.isAndroidApp`.
  * @returns A regexp matching the characters Obsidian refuses in a file name on the given platform.
  */
-export function getOsUnsafePathCharsRegExp(isWindows?: boolean, isAndroid?: boolean): RegExp {
-  isWindows ??= Platform.isWin;
+export function getOsUnsafePathCharsRegExp(isWindows = Platform.isWin, isAndroid?: boolean): RegExp {
   if (isWindows) {
     return WINDOWS_UNSAFE_PATH_CHARS;
   }

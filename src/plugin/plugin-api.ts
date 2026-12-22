@@ -812,11 +812,10 @@ function checkIsPromiseLike<T>(value: unknown): value is PromiseLike<T> {
  * Checks that every method the effective contract declares is actually present on the published API.
  *
  * @param record - The published record.
- * @param consumerContract - The consumer's own contract, which wins when supplied.
+ * @param contract - The consumer's own contract, which wins when supplied.
  * @returns `true` when the shape matches.
  */
-function checkMatchesContractShape(record: PublishedPluginApiRecord, consumerContract?: ApiContract): boolean {
-  const contract = consumerContract ?? record.contract;
+function checkMatchesContractShape(record: PublishedPluginApiRecord, contract: ApiContract = record.contract): boolean {
   return Object.keys(contract).every((methodName) => typeof getMember(record.api, methodName) === 'function');
 }
 
@@ -893,11 +892,10 @@ function createMethodWrapper(params: CreateMethodWrapperParams): (...$arguments:
  * fields (`#field`) throws if its `this` is a proxy.
  *
  * @param record - The published record.
- * @param consumerContract - The consumer's own contract, which wins over the published one when supplied.
+ * @param contract - The consumer's own contract, which wins over the published one when supplied.
  * @returns The handle.
  */
-function createRevocableHandle(record: PublishedPluginApiRecord, consumerContract?: ApiContract): object {
-  const contract = consumerContract ?? record.contract;
+function createRevocableHandle(record: PublishedPluginApiRecord, contract: ApiContract = record.contract): object {
   const methodCache = new Map<PropertyKey>();
 
   return new Proxy(record.api, {

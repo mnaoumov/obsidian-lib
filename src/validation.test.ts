@@ -20,6 +20,9 @@ import {
   WINDOWS_UNSAFE_PATH_CHARS
 } from './validation.ts';
 
+const START_OF_HEADING = '\u{1}';
+const UNIT_SEPARATOR = '\u{1F}';
+
 describe('isValidationMessageHolder', () => {
   it.each([
     { description: 'an object with a validationMessage property', value: { validationMessage: 'error' } },
@@ -247,7 +250,7 @@ describe('getFileNameValidationMessage', () => {
     expect(getFileNameValidationMessage('', true)).toBe('The name is empty.');
   });
 
-  it.each(['a\u{1}b', 'tab\there', 'line\nbreak', '\u{1F}'])('should refuse a control character in %j', (name) => {
+  it.each([`a${START_OF_HEADING}b`, 'tab\there', 'line\nbreak', UNIT_SEPARATOR])('should refuse a control character in %j', (name) => {
     expect(getFileNameValidationMessage(name, true)).toBe(`${name} contains a control character.`);
   });
 

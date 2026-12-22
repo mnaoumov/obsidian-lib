@@ -452,8 +452,7 @@ export class BulkOperationGitRepo {
   }
 
   private isOwnLock(lock: BulkOperationLock): boolean {
-    return this.ownLock !== null
-      && lock.host === this.ownLock.host
+    return lock.host === this.ownLock?.host
       && lock.processId === this.ownLock.processId
       && lock.startedAt === this.ownLock.startedAt;
   }

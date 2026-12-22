@@ -121,14 +121,14 @@ export async function showPopover<Value>(params: ShowPopoverParams<Value>): Prom
     anchor,
     build,
     cancelButtonText,
-    cssClasses,
+    cssClasses = [],
     okButtonText
   } = params;
 
   const doc = anchor.doc;
   const win = getDocumentWindow(doc);
   const popoverEl = doc.body.createDiv({ cls: 'menu' });
-  addPluginCssClasses(popoverEl, [CssClass.Popover, ...(cssClasses ?? [])]);
+  addPluginCssClasses(popoverEl, [CssClass.Popover, ...cssClasses]);
 
   return await new Promise<null | Value>((resolve) => {
     const state = { isClosed: false };
