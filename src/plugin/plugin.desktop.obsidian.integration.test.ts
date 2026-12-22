@@ -145,6 +145,14 @@ module.exports.default = ReloadMidLoadTestPlugin;
           releaseGate();
           await firstEnablePromise;
           await secondEnablePromise;
+          // Read from Obsidian `1.16.2`: `Plugins.loadPlugin` keeps one in-flight load per plugin id, so the second
+          // `enablePlugin` above joins the first instance's load rather than constructing a second instance, and the
+          // plugin is left enabled with no instance. Up to `1.16.1` it constructed the second instance. Enabling once
+          // more, as the user would, builds the live instance either way; on `1.16.1` the plugin is already live.
+          if (!app.plugins.getPlugin(pluginId)) {
+            forgetLibraryStylesVersion();
+            await app.plugins.enablePlugin(pluginId);
+          }
           await waitUntil({
             message: 'the second instance to finish its load',
             predicate: () => state.completedLoadCount === 1,
