@@ -97,7 +97,7 @@ interface UpdateLinksInFileResult {
 describe('angle-bracket heading destinations', () => {
   it('should keep plain and code-span headings linked after repeated conversion', async () => {
     const result = await evalInObsidian<Record<string, never>, AngleDestinationResult>({
-      async callback({ app, lib: { LinkStyle, updateReferencesInContent, waitUntil }, obsidianModule }) {
+      async callback({ app, lib: { LinkSyntax, updateReferencesInContent, waitUntil }, obsidianModule }) {
         const { Component, MarkdownRenderer, resolveSubpath } = obsidianModule;
         const headings = ['Angle <note> in a heading', 'Code `<note>` in a heading'];
         const path = 'angle-destination-headings.md';
@@ -113,14 +113,14 @@ describe('angle-bracket heading destinations', () => {
           const converted = await updateReferencesInContent({
             app,
             content,
-            linkStyle: LinkStyle.Markdown,
+            linkSyntax: LinkSyntax.Markdown,
             newSourcePathOrFile: file,
             shouldUseAngleBrackets: true
           });
           const convertedAgain = await updateReferencesInContent({
             app,
             content: converted,
-            linkStyle: LinkStyle.Markdown,
+            linkSyntax: LinkSyntax.Markdown,
             newSourcePathOrFile: file,
             shouldUseAngleBrackets: true
           });
@@ -162,7 +162,7 @@ describe('links inside headings', () => {
     // A type alias rather than an interface, because the harness input must satisfy an index-signature constraint.
     type SkipLinksInHeadingsInput = Readonly<Record<'shouldSkipReferencesInHeadings', boolean>>;
     return await evalInObsidian<SkipLinksInHeadingsInput, SkipLinksInHeadingsResult>({
-      async callback({ app, lib: { LinkStyle, updateReferencesInFile, waitUntil }, obsidianModule, shouldSkipReferencesInHeadings: shouldSkip }) {
+      async callback({ app, lib: { LinkSyntax, updateReferencesInFile, waitUntil }, obsidianModule, shouldSkipReferencesInHeadings: shouldSkip }) {
         const { resolveSubpath } = obsidianModule;
         const notePath = 'heading-links.md';
         const inboundPath = 'heading-links-inbound.md';
@@ -193,7 +193,7 @@ describe('links inside headings', () => {
 
           await updateReferencesInFile({
             app,
-            linkStyle: LinkStyle.Markdown,
+            linkSyntax: LinkSyntax.Markdown,
             newSourcePathOrFile: noteFile,
             pluginNoticeComponent: null,
             resourceLockComponent: null,
@@ -506,7 +506,7 @@ describe('offset range', () => {
    */
   it('should leave a link outside the range untouched when updateReferencesInFile converts a selection', async () => {
     const { diskAfterEdit } = await evalInObsidian<Record<string, never>, UpdateLinksInFileResult>({
-      async callback({ app, lib: { LinkStyle, updateReferencesInFile } }) {
+      async callback({ app, lib: { LinkSyntax, updateReferencesInFile } }) {
         const targetPath = 'selection-scope.md';
         const alphaPath = 'alpha.md';
         const charliePath = 'charlie.md';
@@ -519,7 +519,7 @@ describe('offset range', () => {
           // `[[alpha]]` spans exactly 0-9; `[[charlie]]` starts at 10 and is therefore wholly outside.
           await updateReferencesInFile({
             app,
-            linkStyle: LinkStyle.Markdown,
+            linkSyntax: LinkSyntax.Markdown,
             newSourcePathOrFile: file,
             offsetRange: { endOffset: '[[alpha]]'.length, startOffset: 0 },
             pluginNoticeComponent: null,

@@ -16,8 +16,8 @@ import {
 import { FOLDER_NOTES_PLUGIN_ID } from './folder-note.ts';
 import {
   generateMarkdownLink,
-  LinkPathStyle,
-  LinkStyle,
+  LinkPathFormat,
+  LinkSyntax,
   updateLink
 } from './link.ts';
 
@@ -39,7 +39,7 @@ const INSIDE_FOLDER_FILES = { 'alpha/bravo/charlie/!.md': '', 'note.md': '' };
 
 interface UpdateParams {
   readonly app?: AppOriginal;
-  readonly linkStyle?: LinkStyle;
+  readonly linkSyntax?: LinkSyntax;
   readonly newTargetPath?: string;
   readonly oldTargetPath?: string;
   readonly original: string;
@@ -48,7 +48,7 @@ interface UpdateParams {
 
 function update(params: UpdateParams): string {
   const {
-    linkStyle,
+    linkSyntax,
     newTargetPath = 'alpha/bravo/charlie/!.md',
     oldTargetPath = 'alpha/bravo/charlie.md',
     original,
@@ -63,9 +63,9 @@ function update(params: UpdateParams): string {
   });
   return updateLink({
     app,
-    linkPathStyle: LinkPathStyle.AbsolutePathInVault,
+    linkPathFormat: LinkPathFormat.AbsolutePathInVault,
     reference,
-    ...(linkStyle && { linkStyle }),
+    ...(linkSyntax && { linkSyntax }),
     newSourcePathOrFile: 'note.md',
     newTargetPathOrFile: newTargetPath,
     oldTargetPathOrFile: oldTargetPath,
@@ -76,28 +76,28 @@ function update(params: UpdateParams): string {
 describe('folder-note link captions', () => {
   describe('updateLink', () => {
     it('should keep the folder\'s name as the caption when a note becomes a folder note', () => {
-      expect(update({ linkStyle: LinkStyle.Markdown, original: '[charlie](alpha/bravo/charlie.md)' }))
+      expect(update({ linkSyntax: LinkSyntax.Markdown, original: '[charlie](alpha/bravo/charlie.md)' }))
         .toBe('[charlie](alpha/bravo/charlie/!.md)');
     });
 
     it('should keep the folder\'s name with the extension when the caption carried one', () => {
-      expect(update({ linkStyle: LinkStyle.Markdown, original: '[charlie.md](alpha/bravo/charlie.md)' }))
+      expect(update({ linkSyntax: LinkSyntax.Markdown, original: '[charlie.md](alpha/bravo/charlie.md)' }))
         .toBe('[charlie.md](alpha/bravo/charlie/!.md)');
     });
 
     it('should give an alias-less wikilink the folder\'s name as its alias', () => {
-      expect(update({ linkStyle: LinkStyle.Wikilink, original: '[[alpha/bravo/charlie]]' }))
+      expect(update({ linkSyntax: LinkSyntax.Wikilink, original: '[[alpha/bravo/charlie]]' }))
         .toBe('[[alpha/bravo/charlie/!|charlie]]');
     });
 
     it('should leave an alias-less wikilink alone when the flag is off', () => {
-      expect(update({ linkStyle: LinkStyle.Wikilink, original: '[[alpha/bravo/charlie]]', shouldUpdateFileNameAlias: false }))
+      expect(update({ linkSyntax: LinkSyntax.Wikilink, original: '[[alpha/bravo/charlie]]', shouldUpdateFileNameAlias: false }))
         .toBe('[[alpha/bravo/charlie/!]]');
     });
 
     it('should not alias an embed or a wikilink with a subpath', () => {
-      expect(update({ linkStyle: LinkStyle.Wikilink, original: '![[alpha/bravo/charlie]]' })).toBe('![[alpha/bravo/charlie/!]]');
-      expect(update({ linkStyle: LinkStyle.Wikilink, original: '[[alpha/bravo/charlie#Heading]]' }))
+      expect(update({ linkSyntax: LinkSyntax.Wikilink, original: '![[alpha/bravo/charlie]]' })).toBe('![[alpha/bravo/charlie/!]]');
+      expect(update({ linkSyntax: LinkSyntax.Wikilink, original: '[[alpha/bravo/charlie#Heading]]' }))
         .toBe('[[alpha/bravo/charlie/!#Heading]]');
     });
 
@@ -105,7 +105,7 @@ describe('folder-note link captions', () => {
       const app = createApp({ 'alpha/bravo/delta/!.md': '', 'note.md': '' }, INSIDE_FOLDER_SETTINGS);
       expect(update({
         app,
-        linkStyle: LinkStyle.Markdown,
+        linkSyntax: LinkSyntax.Markdown,
         newTargetPath: 'alpha/bravo/delta/!.md',
         oldTargetPath: 'alpha/bravo/charlie/!.md',
         original: '[charlie](alpha/bravo/charlie/!.md)'
@@ -119,7 +119,7 @@ describe('folder-note link captions', () => {
       );
       expect(update({
         app,
-        linkStyle: LinkStyle.Markdown,
+        linkSyntax: LinkSyntax.Markdown,
         newTargetPath: 'alpha/bravo/charlie note.md',
         oldTargetPath: 'alpha/bravo/charlie.md',
         original: '[charlie](alpha/bravo/charlie.md)'
@@ -132,8 +132,8 @@ describe('folder-note link captions', () => {
       const app = createApp(INSIDE_FOLDER_FILES, INSIDE_FOLDER_SETTINGS);
       expect(generateMarkdownLink({
         app,
-        linkPathStyle: LinkPathStyle.AbsolutePathInVault,
-        linkStyle: LinkStyle.Markdown,
+        linkPathFormat: LinkPathFormat.AbsolutePathInVault,
+        linkSyntax: LinkSyntax.Markdown,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'alpha/bravo/charlie/!.md'
       })).toBe('[charlie](alpha/bravo/charlie/!.md)');
@@ -143,8 +143,8 @@ describe('folder-note link captions', () => {
       const app = createApp({ 'alpha/bravo/charlie/delta.md': '', 'note.md': '' }, INSIDE_FOLDER_SETTINGS);
       expect(generateMarkdownLink({
         app,
-        linkPathStyle: LinkPathStyle.AbsolutePathInVault,
-        linkStyle: LinkStyle.Markdown,
+        linkPathFormat: LinkPathFormat.AbsolutePathInVault,
+        linkSyntax: LinkSyntax.Markdown,
         sourcePathOrFile: 'note.md',
         targetPathOrFile: 'alpha/bravo/charlie/delta.md'
       })).toBe('[delta](alpha/bravo/charlie/delta.md)');

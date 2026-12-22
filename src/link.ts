@@ -144,9 +144,9 @@ const WIKILINK_ALIAS_UNSAFE_REG_EXP = /\]\]|[\r\n]/;
 const snapshotReferenceIdentityKeyProviders = new WeakMap<BacklinksSnapshot<unknown>, (reference: Reference) => string>();
 
 /**
- * A style of the link path.
+ * A format of the link path.
  */
-export enum LinkPathStyle {
+export enum LinkPathFormat {
   /**
    * Use the absolute path in the vault.
    *
@@ -155,7 +155,7 @@ export enum LinkPathStyle {
   AbsolutePathInVault = 'AbsolutePathInVault',
 
   /**
-   * Use the default link path style defined in Obsidian settings.
+   * Use the default link path format defined in Obsidian settings.
    */
   ObsidianSettingsDefault = 'ObsidianSettingsDefault',
 
@@ -175,28 +175,28 @@ export enum LinkPathStyle {
 }
 
 /**
- * A style of the link.
+ * A syntax of the link: wikilink or Markdown.
  */
-export enum LinkStyle {
+export enum LinkSyntax {
   /**
-   * Force the link to be in markdown format.
+   * Force the link to use the Markdown syntax.
    *
    * @example `[alias](path/to/target.md)`
    */
   Markdown = 'Markdown',
 
   /**
-   * Use the default link style defined in Obsidian settings.
+   * Use the default link syntax defined in Obsidian settings.
    */
   ObsidianSettingsDefault = 'ObsidianSettingsDefault',
 
   /**
-   * Preserve the existing link style.
+   * Preserve the existing link syntax.
    */
   PreserveExisting = 'PreserveExisting',
 
   /**
-   * Force the link to be in wikilink format.
+   * Force the link to use the wikilink syntax.
    *
    * @example `[[path/to/target]]`
    * @example `[[path/to/target|alias]]`
@@ -204,7 +204,7 @@ export enum LinkStyle {
   Wikilink = 'Wikilink'
 }
 
-enum FinalLinkPathStyle {
+enum FinalLinkPathFormat {
   AbsolutePathInVault = 'AbsolutePathInVault',
   RelativePathToTheSource = 'RelativePathToTheNote',
   ShortestPathWhenPossible = 'ShortestPathWhenPossible'
@@ -342,7 +342,7 @@ export interface ConvertLinkParams {
   /**
    * Whether to allow an empty alias for embeds.
    *
-   * Applicable only if the result link style is {@link LinkStyle.Markdown}.
+   * Applicable only if the result link syntax is {@link LinkSyntax.Markdown}.
    *
    * If `true`: `![](foo.png)`.
    *
@@ -353,14 +353,14 @@ export interface ConvertLinkParams {
   readonly isEmptyEmbedAliasAllowed?: boolean;
 
   /**
-   * A style of the link path.
+   * A format of the link path.
    */
-  readonly linkPathStyle?: LinkPathStyle;
+  readonly linkPathFormat?: LinkPathFormat;
 
   /**
-   * A style of the link.
+   * A syntax of the link: wikilink or Markdown.
    */
-  readonly linkStyle?: LinkStyle;
+  readonly linkSyntax?: LinkSyntax;
 
   /**
    * A source file containing the link.
@@ -380,7 +380,7 @@ export interface ConvertLinkParams {
   /**
    * Whether to escape the alias.
    *
-   * Applicable only if the result link style is {@link LinkStyle.Markdown}.
+   * Applicable only if the result link syntax is {@link LinkSyntax.Markdown}.
    *
    * If `true`: `[\*\*alias\*\*](link.md)`.
    *
@@ -413,7 +413,7 @@ export interface ConvertLinkParams {
   /**
    * Indicates if the link should use angle brackets.
    *
-   * Applicable only if {@link linkStyle} is {@link LinkStyle.Markdown}.
+   * Applicable only if {@link linkSyntax} is {@link LinkSyntax.Markdown}.
    *
    * If `true`: `[alias](<path with spaces.md>)`.
    *
@@ -426,7 +426,7 @@ export interface ConvertLinkParams {
   /**
    * Indicates if the link should use a leading dot.
    *
-   * Applicable only if {@link linkPathStyle} is {@link LinkPathStyle.RelativePathToTheSource}.
+   * Applicable only if {@link linkPathFormat} is {@link LinkPathFormat.RelativePathToTheSource}.
    *
    * If `true`: `[[./relative/path/to/target]]`
    *
@@ -439,7 +439,7 @@ export interface ConvertLinkParams {
   /**
    * Indicates if the link should use a leading slash.
    *
-   * Applicable only if {@link linkPathStyle} is {@link LinkPathStyle.AbsolutePathInVault}.
+   * Applicable only if {@link linkPathFormat} is {@link LinkPathFormat.AbsolutePathInVault}.
    *
    * If `true`: `[[/absolute/path/to/target]]`
    *
@@ -825,7 +825,7 @@ export interface GenerateMarkdownLinkParams {
   /**
    * Whether to allow an empty alias for embeds.
    *
-   * Applicable only if the result link style is {@link LinkStyle.Markdown}.
+   * Applicable only if the result link syntax is {@link LinkSyntax.Markdown}.
    *
    * If `true`: `![](foo.png)`.
    *
@@ -858,14 +858,14 @@ export interface GenerateMarkdownLinkParams {
   readonly isSingleSubpathAllowed?: boolean;
 
   /**
-   * A style of the link path.
+   * A format of the link path.
    */
-  readonly linkPathStyle?: LinkPathStyle;
+  readonly linkPathFormat?: LinkPathFormat;
 
   /**
-   * A style of the link.
+   * A syntax of the link: wikilink or Markdown.
    */
-  readonly linkStyle?: LinkStyle;
+  readonly linkSyntax?: LinkSyntax;
 
   /**
    * An original link text.
@@ -873,7 +873,7 @@ export interface GenerateMarkdownLinkParams {
    * If provided, it will be used to infer the values of
    *
    * - {@link hasEmbedSyntax}
-   * - {@link linkStyle}
+   * - {@link linkSyntax}
    * - {@link shouldUseAngleBrackets}
    * - {@link shouldUseLeadingDotForRelativePaths}
    * - {@link shouldUseLeadingSlashForAbsolutePaths}
@@ -885,7 +885,7 @@ export interface GenerateMarkdownLinkParams {
   /**
    * Whether to escape the alias.
    *
-   * Applicable only if the result link style is {@link LinkStyle.Markdown}.
+   * Applicable only if the result link syntax is {@link LinkSyntax.Markdown}.
    *
    * If `true`: `[\*\*alias\*\*](link.md)`.
    *
@@ -911,7 +911,7 @@ export interface GenerateMarkdownLinkParams {
   /**
    * Indicates if the link should use angle brackets.
    *
-   * Applicable only if {@link linkStyle} is {@link LinkStyle.Markdown}.
+   * Applicable only if {@link linkSyntax} is {@link LinkSyntax.Markdown}.
    *
    * If `true`: `[alias](<path with spaces.md>)`.
    *
@@ -924,7 +924,7 @@ export interface GenerateMarkdownLinkParams {
   /**
    * Indicates if the link should use a leading dot.
    *
-   * Applicable only if {@link linkPathStyle} is {@link LinkPathStyle.RelativePathToTheSource}.
+   * Applicable only if {@link linkPathFormat} is {@link LinkPathFormat.RelativePathToTheSource}.
    *
    * If `true`: `[[./relative/path/to/target]]`
    *
@@ -937,7 +937,7 @@ export interface GenerateMarkdownLinkParams {
   /**
    * Indicates if the link should use a leading slash.
    *
-   * Applicable only if {@link linkPathStyle} is {@link LinkPathStyle.AbsolutePathInVault}.
+   * Applicable only if {@link linkPathFormat} is {@link LinkPathFormat.AbsolutePathInVault}.
    *
    * If `true`: `[[/absolute/path/to/target]]`
    *
@@ -1263,7 +1263,7 @@ export interface UpdateLinkParams {
   /**
    * Whether to allow an empty alias for embeds.
    *
-   * Applicable only if the result link style is {@link LinkStyle.Markdown}.
+   * Applicable only if the result link syntax is {@link LinkSyntax.Markdown}.
    *
    * If `true`: `![](foo.png)`.
    *
@@ -1274,14 +1274,14 @@ export interface UpdateLinkParams {
   readonly isEmptyEmbedAliasAllowed?: boolean;
 
   /**
-   * A style of the link path.
+   * A format of the link path.
    */
-  readonly linkPathStyle?: LinkPathStyle;
+  readonly linkPathFormat?: LinkPathFormat;
 
   /**
    * Whether to force markdown links.
    */
-  readonly linkStyle?: LinkStyle;
+  readonly linkSyntax?: LinkSyntax;
 
   /**
    * A source file containing the link.
@@ -1311,7 +1311,7 @@ export interface UpdateLinkParams {
   /**
    * Whether to escape the alias.
    *
-   * Applicable only if the result link style is {@link LinkStyle.Markdown}.
+   * Applicable only if the result link syntax is {@link LinkSyntax.Markdown}.
    *
    * If `true`: `[\*\*alias\*\*](link.md)`.
    *
@@ -1344,7 +1344,7 @@ export interface UpdateLinkParams {
   /**
    * Indicates if the link should use angle brackets.
    *
-   * Applicable only if {@link linkStyle} is {@link LinkStyle.Markdown}.
+   * Applicable only if {@link linkSyntax} is {@link LinkSyntax.Markdown}.
    *
    * If `true`: `[alias](<path with spaces.md>)`.
    *
@@ -1357,7 +1357,7 @@ export interface UpdateLinkParams {
   /**
    * Indicates if the link should use a leading dot.
    *
-   * Applicable only if {@link linkPathStyle} is {@link LinkPathStyle.RelativePathToTheSource}.
+   * Applicable only if {@link linkPathFormat} is {@link LinkPathFormat.RelativePathToTheSource}.
    *
    * If `true`: `[[./relative/path/to/target]]`
    *
@@ -1370,7 +1370,7 @@ export interface UpdateLinkParams {
   /**
    * Indicates if the link should use a leading slash.
    *
-   * Applicable only if {@link linkPathStyle} is {@link LinkPathStyle.AbsolutePathInVault}.
+   * Applicable only if {@link linkPathFormat} is {@link LinkPathFormat.AbsolutePathInVault}.
    *
    * If `true`: `[[/absolute/path/to/target]]`
    *
@@ -1413,7 +1413,7 @@ export interface UpdateReferencesInContentParams {
   /**
    * Whether to allow an empty alias for embeds.
    *
-   * Applicable only if the result link style is {@link LinkStyle.Markdown}.
+   * Applicable only if the result link syntax is {@link LinkSyntax.Markdown}.
    *
    * If `true`: `![](foo.png)`.
    *
@@ -1424,26 +1424,26 @@ export interface UpdateReferencesInContentParams {
   readonly isEmptyEmbedAliasAllowed?: boolean;
 
   /**
-   * A style of the link path.
+   * A format of the link path.
    */
-  readonly linkPathStyle?: LinkPathStyle;
+  readonly linkPathFormat?: LinkPathFormat;
 
   /**
-   * A style of the link.
+   * A syntax of the link: wikilink or Markdown.
    */
-  readonly linkStyle?: LinkStyle;
+  readonly linkSyntax?: LinkSyntax;
 
   /**
-   * Decides the style of one link, overriding {@link linkStyle} for it. Returning `null` keeps
-   * {@link linkStyle}.
+   * Decides the syntax of one link, overriding {@link linkSyntax} for it. Returning `null` keeps
+   * {@link linkSyntax}.
    *
-   * Use it when one style for the whole content is wrong for some of its links. A caller forcing
-   * {@link LinkStyle.Markdown} over a note, for example, keeps a frontmatter wikilink a wikilink, because
+   * Use it when one syntax for the whole content is wrong for some of its links. A caller forcing
+   * {@link LinkSyntax.Markdown} over a note, for example, keeps a frontmatter wikilink a wikilink, because
    * Obsidian reads a property value as a link only in that form.
    *
    * @default `undefined`
    */
-  readonly linkStyleProvider?: (reference: Reference) => LinkStyle | null;
+  readonly linkSyntaxProvider?: (reference: Reference) => LinkSyntax | null;
 
   /**
    * A new source path or file.
@@ -1473,7 +1473,7 @@ export interface UpdateReferencesInContentParams {
   /**
    * Whether to escape the alias.
    *
-   * Applicable only if the result link style is {@link LinkStyle.Markdown}.
+   * Applicable only if the result link syntax is {@link LinkSyntax.Markdown}.
    *
    * If `true`: `[\*\*alias\*\*](link.md)`.
    *
@@ -1535,7 +1535,7 @@ export interface UpdateReferencesInContentParams {
   /**
    * Indicates if the link should use angle brackets.
    *
-   * Applicable only if {@link linkStyle} is {@link LinkStyle.Markdown}.
+   * Applicable only if {@link linkSyntax} is {@link LinkSyntax.Markdown}.
    *
    * If `true`: `[alias](<path with spaces.md>)`.
    *
@@ -1548,7 +1548,7 @@ export interface UpdateReferencesInContentParams {
   /**
    * Indicates if the link should use a leading dot.
    *
-   * Applicable only if {@link linkPathStyle} is {@link LinkPathStyle.RelativePathToTheSource}.
+   * Applicable only if {@link linkPathFormat} is {@link LinkPathFormat.RelativePathToTheSource}.
    *
    * If `true`: `[[./relative/path/to/target]]`
    *
@@ -1561,7 +1561,7 @@ export interface UpdateReferencesInContentParams {
   /**
    * Indicates if the link should use a leading slash.
    *
-   * Applicable only if {@link linkPathStyle} is {@link LinkPathStyle.AbsolutePathInVault}.
+   * Applicable only if {@link linkPathFormat} is {@link LinkPathFormat.AbsolutePathInVault}.
    *
    * If `true`: `[[/absolute/path/to/target]]`
    *
@@ -1594,7 +1594,7 @@ export interface UpdateReferencesInFileParams extends ProcessOptions {
   /**
    * Whether to allow an empty alias for embeds.
    *
-   * Applicable only if the result link style is {@link LinkStyle.Markdown}.
+   * Applicable only if the result link syntax is {@link LinkSyntax.Markdown}.
    *
    * If `true`: `![](foo.png)`.
    *
@@ -1605,26 +1605,26 @@ export interface UpdateReferencesInFileParams extends ProcessOptions {
   readonly isEmptyEmbedAliasAllowed?: boolean;
 
   /**
-   * A style of the link path.
+   * A format of the link path.
    */
-  readonly linkPathStyle?: LinkPathStyle;
+  readonly linkPathFormat?: LinkPathFormat;
 
   /**
-   * A style of the link.
+   * A syntax of the link: wikilink or Markdown.
    */
-  readonly linkStyle?: LinkStyle;
+  readonly linkSyntax?: LinkSyntax;
 
   /**
-   * Decides the style of one link, overriding {@link linkStyle} for it. Returning `null` keeps
-   * {@link linkStyle}.
+   * Decides the syntax of one link, overriding {@link linkSyntax} for it. Returning `null` keeps
+   * {@link linkSyntax}.
    *
-   * Use it when one style for the whole file is wrong for some of its links. A caller forcing
-   * {@link LinkStyle.Markdown} over a note, for example, keeps a frontmatter wikilink a wikilink, because
+   * Use it when one syntax for the whole file is wrong for some of its links. A caller forcing
+   * {@link LinkSyntax.Markdown} over a note, for example, keeps a frontmatter wikilink a wikilink, because
    * Obsidian reads a property value as a link only in that form.
    *
    * @default `undefined`
    */
-  readonly linkStyleProvider?: (reference: Reference) => LinkStyle | null;
+  readonly linkSyntaxProvider?: (reference: Reference) => LinkSyntax | null;
 
   /**
    * A file to update the links in.
@@ -1660,7 +1660,7 @@ export interface UpdateReferencesInFileParams extends ProcessOptions {
   /**
    * Whether to escape the alias.
    *
-   * Applicable only if the result link style is {@link LinkStyle.Markdown}.
+   * Applicable only if the result link syntax is {@link LinkSyntax.Markdown}.
    *
    * If `true`: `[\*\*alias\*\*](link.md)`.
    *
@@ -1722,7 +1722,7 @@ export interface UpdateReferencesInFileParams extends ProcessOptions {
   /**
    * Indicates if the link should use angle brackets.
    *
-   * Applicable only if {@link linkStyle} is {@link LinkStyle.Markdown}.
+   * Applicable only if {@link linkSyntax} is {@link LinkSyntax.Markdown}.
    *
    * If `true`: `[alias](<path with spaces.md>)`.
    *
@@ -1735,7 +1735,7 @@ export interface UpdateReferencesInFileParams extends ProcessOptions {
   /**
    * Indicates if the link should use a leading dot.
    *
-   * Applicable only if {@link linkPathStyle} is {@link LinkPathStyle.RelativePathToTheSource}.
+   * Applicable only if {@link linkPathFormat} is {@link LinkPathFormat.RelativePathToTheSource}.
    *
    * If `true`: `[[./relative/path/to/target]]`
    *
@@ -1748,7 +1748,7 @@ export interface UpdateReferencesInFileParams extends ProcessOptions {
   /**
    * Indicates if the link should use a leading slash.
    *
-   * Applicable only if {@link linkPathStyle} is {@link LinkPathStyle.AbsolutePathInVault}.
+   * Applicable only if {@link linkPathFormat} is {@link LinkPathFormat.AbsolutePathInVault}.
    *
    * If `true`: `[[/absolute/path/to/target]]`
    *
@@ -1993,7 +1993,7 @@ interface LinkConfig {
   readonly isEmbed: boolean;
   readonly isSingleSubpathAllowed: boolean;
   readonly isWikilink: boolean;
-  readonly linkPathStyle: FinalLinkPathStyle;
+  readonly linkPathFormat: FinalLinkPathFormat;
   readonly shouldUseAngleBrackets: boolean;
   readonly shouldUseLeadingDotForRelativePaths: boolean;
   readonly shouldUseLeadingSlashForAbsolutePaths: boolean;
@@ -2070,18 +2070,18 @@ interface ResolveSnapshotReferenceIdentityKeyProviderParams {
 }
 
 /**
- * Params for {@link shouldUseWikilinkStyle}.
+ * Params for {@link shouldUseWikilinkSyntax}.
  */
-interface ShouldUseWikilinkStyleParams {
+interface ShouldUseWikilinkSyntaxParams {
   /**
    * An Obsidian app instance.
    */
   readonly app: App;
 
   /**
-   * A style of the link.
+   * A syntax of the link: wikilink or Markdown.
    */
-  readonly linkStyle?: LinkStyle;
+  readonly linkSyntax?: LinkSyntax;
 
   /**
    * An original link text.
@@ -2154,8 +2154,8 @@ export function convertLink(params: ConvertLinkParams): string {
     ? updateLink(normalizeOptionalProperties<UpdateLinkParams>({
       app: params.app,
       isEmptyEmbedAliasAllowed: params.isEmptyEmbedAliasAllowed,
-      linkPathStyle: params.linkPathStyle,
-      linkStyle: params.linkStyle,
+      linkPathFormat: params.linkPathFormat,
+      linkSyntax: params.linkSyntax,
       newSourcePathOrFile: params.newSourcePathOrFile,
       newTargetPathOrFile: targetFile,
       oldSourcePathOrFile: params.oldSourcePathOrFile,
@@ -2775,8 +2775,8 @@ export function updateLink(params: UpdateLinkParams): string {
   const {
     app,
     isEmptyEmbedAliasAllowed,
-    linkPathStyle,
-    linkStyle,
+    linkPathFormat,
+    linkSyntax,
     newSourcePathOrFile,
     newTargetPathOrFile,
     oldSourcePathOrFile,
@@ -2797,9 +2797,9 @@ export function updateLink(params: UpdateLinkParams): string {
   const newTargetFile = getFile({ app, pathOrFile: newTargetPathOrFile, shouldIncludeNonExisting: true });
   const oldSourcePath = getPath(app, oldSourcePathOrFile ?? newSourcePathOrFile);
   const oldTargetPath = getPath(app, oldTargetPathOrFile);
-  const isWikilink = shouldUseWikilinkStyle(normalizeOptionalProperties<ShouldUseWikilinkStyleParams>({
+  const isWikilink = shouldUseWikilinkSyntax(normalizeOptionalProperties<ShouldUseWikilinkSyntaxParams>({
     app,
-    linkStyle,
+    linkSyntax,
     originalLink: originalLinkText
   }));
 
@@ -2855,8 +2855,8 @@ export function updateLink(params: UpdateLinkParams): string {
     app,
     isEmptyEmbedAliasAllowed,
     isSingleSubpathAllowed: oldSourcePath === oldTargetPath && !!parseLinkResult?.alias,
-    linkPathStyle,
-    linkStyle,
+    linkPathFormat,
+    linkSyntax,
     originalLink: originalLinkText,
     shouldEscapeAlias,
     shouldIncludeAttachmentExtensionToEmbedAlias,
@@ -2883,9 +2883,9 @@ export async function updateReferencesInContent(params: UpdateReferencesInConten
     app,
     content,
     isEmptyEmbedAliasAllowed,
-    linkPathStyle,
-    linkStyle,
-    linkStyleProvider,
+    linkPathFormat,
+    linkSyntax,
+    linkSyntaxProvider,
     newSourcePathOrFile,
     offsetRange,
     oldSourcePathOrFile,
@@ -2912,8 +2912,8 @@ export async function updateReferencesInContent(params: UpdateReferencesInConten
         ? convertLink(normalizeOptionalProperties<ConvertLinkParams>({
           app,
           isEmptyEmbedAliasAllowed,
-          linkPathStyle,
-          linkStyle: linkStyleProvider?.(reference) ?? linkStyle,
+          linkPathFormat,
+          linkSyntax: linkSyntaxProvider?.(reference) ?? linkSyntax,
           newSourcePathOrFile,
           oldSourcePathOrFile,
           reference,
@@ -2942,9 +2942,9 @@ export async function updateReferencesInFile(params: UpdateReferencesInFileParam
   const {
     app,
     isEmptyEmbedAliasAllowed,
-    linkPathStyle,
-    linkStyle,
-    linkStyleProvider,
+    linkPathFormat,
+    linkSyntax,
+    linkSyntaxProvider,
     newSourcePathOrFile,
     offsetRange,
     oldSourcePathOrFile,
@@ -2975,8 +2975,8 @@ export async function updateReferencesInFile(params: UpdateReferencesInFileParam
         ? convertLink(normalizeOptionalProperties<ConvertLinkParams>({
           app,
           isEmptyEmbedAliasAllowed,
-          linkPathStyle,
-          linkStyle: linkStyleProvider?.(reference) ?? linkStyle,
+          linkPathFormat,
+          linkSyntax: linkSyntaxProvider?.(reference) ?? linkSyntax,
           newSourcePathOrFile,
           oldSourcePathOrFile,
           reference,
@@ -3049,31 +3049,31 @@ function generateLinkText(params: GenerateLinkTextParams): string {
     linkText = '';
   } else {
     /* v8 ignore start -- All branches covered but v8 reports switch as partial. */
-    switch (config.linkPathStyle) {
+    switch (config.linkPathFormat) {
       /* v8 ignore stop */
-      case FinalLinkPathStyle.AbsolutePathInVault: {
+      case FinalLinkPathFormat.AbsolutePathInVault: {
         linkText = targetFile.path;
         if (config.shouldUseLeadingSlashForAbsolutePaths && !linkText.startsWith('/')) {
           linkText = `/${linkText}`;
         }
         break;
       }
-      case FinalLinkPathStyle.RelativePathToTheSource: {
+      case FinalLinkPathFormat.RelativePathToTheSource: {
         linkText = relative(dirname(sourcePath), targetFile.path);
         if (config.shouldUseLeadingDotForRelativePaths && !linkText.startsWith('.')) {
           linkText = `./${linkText}`;
         }
         break;
       }
-      case FinalLinkPathStyle.ShortestPathWhenPossible: {
+      case FinalLinkPathFormat.ShortestPathWhenPossible: {
         const shortestName = isMarkdownFile(targetFile) ? targetFile.basename : targetFile.name;
         const matchedFiles = app.metadataCache.getLinkpathDest(shortestName, sourcePath);
         linkText = matchedFiles.length === 1 && matchedFiles[0] === targetFile ? targetFile.name : targetFile.path;
         break;
       }
-      /* v8 ignore start -- All valid FinalLinkPathStyle values are handled above. */
+      /* v8 ignore start -- All valid FinalLinkPathFormat values are handled above. */
       default: {
-        assertNever(config.linkPathStyle);
+        assertNever(config.linkPathFormat);
       }
         /* v8 ignore stop */
     }
@@ -3272,22 +3272,22 @@ function getFileChangesReferences(params: GetFileChangesParams): null | readonly
     : null;
 }
 
-function getFinalLinkPathStyle(app: App, linkPathStyle: LinkPathStyle = LinkPathStyle.ObsidianSettingsDefault): FinalLinkPathStyle {
-  switch (linkPathStyle) {
-    case LinkPathStyle.AbsolutePathInVault: {
-      return FinalLinkPathStyle.AbsolutePathInVault;
+function getFinalLinkPathFormat(app: App, linkPathFormat: LinkPathFormat = LinkPathFormat.ObsidianSettingsDefault): FinalLinkPathFormat {
+  switch (linkPathFormat) {
+    case LinkPathFormat.AbsolutePathInVault: {
+      return FinalLinkPathFormat.AbsolutePathInVault;
     }
-    case LinkPathStyle.ObsidianSettingsDefault: {
-      return resolveFinalLinkPathStyleFromObsidianSettings(app);
+    case LinkPathFormat.ObsidianSettingsDefault: {
+      return resolveFinalLinkPathFormatFromObsidianSettings(app);
     }
-    case LinkPathStyle.RelativePathToTheSource: {
-      return FinalLinkPathStyle.RelativePathToTheSource;
+    case LinkPathFormat.RelativePathToTheSource: {
+      return FinalLinkPathFormat.RelativePathToTheSource;
     }
-    case LinkPathStyle.ShortestPathWhenPossible: {
-      return FinalLinkPathStyle.ShortestPathWhenPossible;
+    case LinkPathFormat.ShortestPathWhenPossible: {
+      return FinalLinkPathFormat.ShortestPathWhenPossible;
     }
     default: {
-      assertNever(linkPathStyle);
+      assertNever(linkPathFormat);
     }
   }
 }
@@ -3297,12 +3297,12 @@ function getLinkConfig(params: GenerateMarkdownLinkParams): LinkConfig {
   return {
     isEmbed: params.isEmbed ?? (!!params.originalLink && hasEmbedSyntax(params.originalLink)),
     isSingleSubpathAllowed: params.isSingleSubpathAllowed ?? true,
-    isWikilink: shouldUseWikilinkStyle(normalizeOptionalProperties<ShouldUseWikilinkStyleParams>({
+    isWikilink: shouldUseWikilinkSyntax(normalizeOptionalProperties<ShouldUseWikilinkSyntaxParams>({
       app,
-      linkStyle: params.linkStyle,
+      linkSyntax: params.linkSyntax,
       originalLink: params.originalLink
     })),
-    linkPathStyle: getFinalLinkPathStyle(app, params.linkPathStyle),
+    linkPathFormat: getFinalLinkPathFormat(app, params.linkPathFormat),
     shouldUseAngleBrackets: params.shouldUseAngleBrackets ?? (params.originalLink ? hasAngleBrackets(params.originalLink) : undefined) ?? false,
     shouldUseLeadingDotForRelativePaths: params.shouldUseLeadingDotForRelativePaths
       ?? (params.originalLink ? hasLeadingDot(params.originalLink) : undefined) ?? false,
@@ -3449,17 +3449,17 @@ function refreshFileNameAlias(params: RefreshFileNameAliasParams): null | string
     : refreshName(alias);
 }
 
-function resolveFinalLinkPathStyleFromObsidianSettings(app: App): FinalLinkPathStyle {
+function resolveFinalLinkPathFormatFromObsidianSettings(app: App): FinalLinkPathFormat {
   const newLinkFormat = getNewLinkFormat(app);
   switch (newLinkFormat) {
     case 'absolute': {
-      return FinalLinkPathStyle.AbsolutePathInVault;
+      return FinalLinkPathFormat.AbsolutePathInVault;
     }
     case 'relative': {
-      return FinalLinkPathStyle.RelativePathToTheSource;
+      return FinalLinkPathFormat.RelativePathToTheSource;
     }
     case 'shortest': {
-      return FinalLinkPathStyle.ShortestPathWhenPossible;
+      return FinalLinkPathFormat.ShortestPathWhenPossible;
     }
     default: {
       assertNever(newLinkFormat);
@@ -3487,24 +3487,24 @@ function shouldEscapeWikilinkDivider(fileChange: FileChange, tablePositions: Tab
   return isContentChange(fileChange) && UNESCAPED_WIKILINK_DIVIDER_REGEXP.test(fileChange.newContent) && tablePositions.some((tablePosition) => tablePosition.start <= fileChange.reference.position.start.offset && fileChange.reference.position.end.offset <= tablePosition.end);
 }
 
-function shouldUseWikilinkStyle(params: ShouldUseWikilinkStyleParams): boolean {
-  const { app, linkStyle, originalLink } = params;
-  const resolvedStyle = linkStyle ?? LinkStyle.PreserveExisting;
-  switch (resolvedStyle) {
-    case LinkStyle.Markdown: {
+function shouldUseWikilinkSyntax(params: ShouldUseWikilinkSyntaxParams): boolean {
+  const { app, linkSyntax, originalLink } = params;
+  const resolvedSyntax = linkSyntax ?? LinkSyntax.PreserveExisting;
+  switch (resolvedSyntax) {
+    case LinkSyntax.Markdown: {
       return false;
     }
-    case LinkStyle.ObsidianSettingsDefault: {
+    case LinkSyntax.ObsidianSettingsDefault: {
       return shouldUseWikilinks(app);
     }
-    case LinkStyle.PreserveExisting: {
+    case LinkSyntax.PreserveExisting: {
       return originalLink === undefined ? shouldUseWikilinks(app) : hasWikilinkSyntax(originalLink);
     }
-    case LinkStyle.Wikilink: {
+    case LinkSyntax.Wikilink: {
       return true;
     }
     default: {
-      assertNever(resolvedStyle);
+      assertNever(resolvedSyntax);
     }
   }
 }
