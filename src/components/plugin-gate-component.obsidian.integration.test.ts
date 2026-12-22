@@ -160,4 +160,112 @@ describe('PluginGateComponent conflicts', () => {
       unloadCountAfterEnable: 1
     });
   });
+
+  it('should show exactly one settings tab of the feature surface after each gate cycle, and none while blocked', async () => {
+    const tabCounts = await evalInObsidian({
+      async callback({ app, lib: { noopAsync, PluginConflictSeverity, PluginGateComponent, PluginNoticeComponent, PluginSettingsTabComponent, waitUntil }, obsidianModule, pluginId }): Promise<number[]> {
+        const parent = new obsidianModule.Component();
+        parent.load();
+        const pluginNoticeComponent = new PluginNoticeComponent({ app, pluginName: 'Gate tab probe' });
+        parent.addChild(pluginNoticeComponent);
+
+        // A real `Plugin`, never loaded, so `Plugin.addSettingTab` would register its removal on a plugin that
+        // never unloads during the test, exactly like a host whose gate cycles while it stays loaded.
+        class ProbePlugin extends obsidianModule.Plugin {}
+        class ProbeSettingTab extends obsidianModule.PluginSettingTab {
+          public override display(): void {
+            this.containerEl.empty();
+          }
+        }
+        const hostPlugin = new ProbePlugin(app, {
+          author: 'obsidian-lib tests',
+          description: 'Gate tab probe',
+          id: 'obsidian-lib-gate-tab-probe',
+          minAppVersion: '1.0.0',
+          name: 'Gate tab probe',
+          version: '1.0.0'
+        });
+        const createdTabs: InstanceType<typeof obsidianModule.PluginSettingTab>[] = [];
+        let surface: InstanceType<typeof obsidianModule.Component> | null = null;
+        let loadCount = 0;
+
+        function isSurfaceDown(): boolean {
+          return surface === null;
+        }
+
+        function hasLoadedMoreThan(times: number): boolean {
+          return loadCount > times;
+        }
+
+        function countSurfaceTabs(): number {
+          return app.setting.pluginTabs.filter((tab) => createdTabs.includes(tab)).length;
+        }
+
+        const gate = new PluginGateComponent({
+          conflicts: [{
+            conflictingVersionRange: '>=0.0.0',
+            pluginId,
+            pluginName: 'Gate conflict probe',
+            reason: 'The integration test declares it.',
+            severity: PluginConflictSeverity.Block
+          }],
+          dependencies: [],
+          loadFeatureSurface: (): Promise<void> => {
+            loadCount++;
+            const tab = new ProbeSettingTab(app, hostPlugin);
+            createdTabs.push(tab);
+            surface = new obsidianModule.Component();
+            surface.addChild(new PluginSettingsTabComponent({ plugin: hostPlugin, pluginSettingsTab: tab }));
+            surface.load();
+            return noopAsync();
+          },
+          plugin: hostPlugin,
+          pluginNoticeComponent,
+          unloadFeatureSurface: (): void => {
+            surface?.unload();
+            surface = null;
+          }
+        });
+
+        const counts: number[] = [];
+        try {
+          gate.load();
+          await gate.loadWithPromises();
+          counts.push(countSurfaceTabs());
+
+          for (let cycle = 1; cycle <= 2; cycle++) {
+            await app.plugins.enablePluginAndSave(pluginId);
+            await waitUntil({
+              message: 'The gate takes the feature surface down once the conflicting plugin is enabled',
+              predicate: isSurfaceDown,
+              timeoutInMilliseconds: 5000
+            });
+            counts.push(countSurfaceTabs());
+
+            await app.plugins.disablePluginAndSave(pluginId);
+            await waitUntil({
+              message: 'The gate brings the feature surface back once the conflicting plugin is disabled',
+              predicate: () => hasLoadedMoreThan(cycle),
+              timeoutInMilliseconds: 5000
+            });
+            counts.push(countSurfaceTabs());
+          }
+
+          return counts;
+        } finally {
+          gate.unload();
+          parent.unload();
+          for (const tab of createdTabs) {
+            app.setting.removeSettingTab(tab);
+          }
+          if (app.plugins.enabledPlugins.has(pluginId)) {
+            await app.plugins.disablePluginAndSave(pluginId);
+          }
+        }
+      },
+      input: { pluginId: CONFLICTING_PLUGIN_ID }
+    });
+
+    expect(tabCounts).toStrictEqual([1, 0, 1, 0, 1]);
+  });
 });
