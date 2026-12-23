@@ -78,7 +78,7 @@ export interface CreateFormulaFunctionParams {
  */
 export interface RegisterFormulaFunctionParams extends CreateFormulaFunctionParams {
   /**
-   * Plugin whose unload removes the registration.
+   * Plugin whose unload removes the registration. For a `PluginBase` plugin, so does the unload of its feature surface.
    */
   readonly plugin: Plugin;
 }

@@ -18,6 +18,7 @@ import {
   SilentError
 } from '@mnaoumov/typescript-lib/error';
 import { noopAsync } from '@mnaoumov/typescript-lib/function';
+import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 import { Plugin } from 'obsidian';
 
@@ -305,6 +306,11 @@ export abstract class PluginBase extends mixinAsyncEvents<PluginEventMap>()(Plug
   // whenever no loaded broadcast is outstanding, which is what keeps the two events paired.
   private lifecycleEventPayload: null | PluginLifecycleEventPayload = null;
 
+  // This plugin, except that a cleanup registered through it always waits for the plugin's own unload. It is what the
+  // library hands to code that registers something universal through a plugin method, which `register` would
+  // otherwise tie to the feature surface that happens to be up at that moment.
+  private readonly pluginLifetimeView = this.createPluginLifetimeView();
+
   // The library's own components, which outlive any dependency.
   private readonly universalWrapperComponent = new ComponentEx();
 
@@ -334,6 +340,16 @@ export abstract class PluginBase extends mixinAsyncEvents<PluginEventMap>()(Plug
    */
   public override addChild<TComponent extends Component>(component: TComponent): TComponent {
     return this.gatedWrapperComponent.addChild(component);
+  }
+
+  /**
+   * Loads the plugin's `styles.css`, which stays until the plugin unloads.
+   *
+   * Obsidian calls this itself, right after the plugin's load. By then the feature surface is up, so {@link register}
+   * would remove the stylesheet when the gate closes, and nothing loads it again when the gate reopens.
+   */
+  public override async loadCSS(): Promise<void> {
+    await super.loadCSS.call(this.pluginLifetimeView);
   }
 
   /**
@@ -428,7 +444,10 @@ export abstract class PluginBase extends mixinAsyncEvents<PluginEventMap>()(Plug
           // Resolved on every call rather than captured here, because `unloadFeatureSurface` REPLACES the
           // wrapper instead of emptying it: each cycle's commands belong to that cycle's wrapper.
           commandLifetimeOwnerProvider: (): ComponentEx => this.gatedWrapperComponent,
-          commandRegistrar: new PluginCommandRegistrar(this),
+          // Through the plugin-lifetime view, because the component owns every removal itself. `Plugin.addCommand`
+          // registers a removal of its own, and the palette switches add a universal command back while the surface
+          // is up, so on the plugin itself the next closing of the gate would take that command away for good.
+          commandRegistrar: new PluginCommandRegistrar(this.pluginLifetimeView),
           menuEventRegistrar: this.addUniversalChild(new MenuEventRegistrarComponent(this.app)),
           pluginName: this.manifest.name
         })
@@ -523,6 +542,29 @@ export abstract class PluginBase extends mixinAsyncEvents<PluginEventMap>()(Plug
   public override onunload(): void {
     this.broadcastUnloaded();
     super.onunload();
+  }
+
+  /**
+   * Registers a cleanup, scoped like {@link addChild}: while the plugin's feature surface is up, the cleanup runs when
+   * that surface unloads, which is on plugin unload and whenever the gate closes. While no surface is up, it runs on
+   * plugin unload.
+   *
+   * Every registration method of `Plugin` and `Component`, such as `registerView`, `registerExtensions`,
+   * `registerEvent`, `addRibbonIcon` and `addStatusBarItem`, hands its cleanup to this one (read from Obsidian
+   * `1.16.2`). So anything {@link onloadImpl} registers on the plugin is gone before {@link onloadImpl} runs again,
+   * whether the plugin calls the method itself or a registrar such as `PluginViewRegistrar` does. Tied to the plugin
+   * instead, the second run would throw on a view type or an extension that is already registered, and add a second
+   * ribbon icon or status bar item.
+   *
+   * @param callback - The cleanup to run.
+   */
+  public override register(callback: () => unknown): void {
+    if (this.gatedWrapperComponent._loaded) {
+      this.gatedWrapperComponent.register(callback);
+      return;
+    }
+
+    super.register(callback);
   }
 
   /**
@@ -828,6 +870,21 @@ export abstract class PluginBase extends mixinAsyncEvents<PluginEventMap>()(Plug
       name: PLUGIN_UNLOADED_EVENT_NAME,
       payload
     });
+  }
+
+  /**
+   * Creates the view of this plugin whose registrations last until the plugin unloads.
+   *
+   * It inherits everything from this instance and replaces {@link register} alone, so it needs no state saying which
+   * registrations are universal. Such a flag could not survive the awaits of {@link loadCSS}.
+   *
+   * @returns The view.
+   */
+  private createPluginLifetimeView(): this {
+    const registerForPluginLifetime = (callback: () => unknown): void => {
+      super.register(callback);
+    };
+    return castTo<this>(Object.create(this, { register: { value: registerForPluginLifetime } }));
   }
 
   /**

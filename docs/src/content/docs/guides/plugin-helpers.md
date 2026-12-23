@@ -73,7 +73,7 @@ export class FooPlugin extends PluginBase {
 
 The most important methods to override:
 
-- `onloadImpl()` - your load logic. Add child components here with `addChild()`; the universal components, such as `pluginNoticeComponent` and `consoleDebugComponent`, are already available.
+- `onloadImpl()` - your load logic. Add child components here with `addChild()`; the universal components, such as `pluginNoticeComponent` and `consoleDebugComponent`, are already available. It runs again whenever the [dependency gate](/obsidian-lib/guides/cross-plugin-apis/) reopens, and everything it registered on the plugin, `registerView()` or `addRibbonIcon()` for example, is removed before that.
 - `getPluginApis()`, `getPluginDependencies()`, `getPluginConflicts()` - declare the APIs the plugin publishes and the plugins it needs or conflicts with. See [Cross-plugin APIs](/obsidian-lib/guides/cross-plugin-apis/).
 - `createTranslationsMap()` - supply the plugin's own translations, each language as an object or as a loader that is called only when that language is shown. See [Translations](/obsidian-lib/guides/translations/).
 

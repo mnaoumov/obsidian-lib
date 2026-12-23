@@ -1,7 +1,9 @@
 import type {
   App as AppOriginal,
+  Command,
   Plugin,
-  PluginManifest
+  PluginManifest,
+  View
 } from 'obsidian';
 import type { Mock } from 'vitest';
 
@@ -33,6 +35,7 @@ import {
 
 import type { BugReportDiagnosticSection } from '../bug-report-diagnostics.ts';
 import type { OpenBugReportCommandHandlerConstructorParams } from '../command-handlers/open-bug-report-command-handler.ts';
+import type { CommandRegistrar } from '../command-registrar.ts';
 import type {
   PluginConflict,
   PluginDependency,
@@ -237,6 +240,14 @@ interface AppSettingHolder {
   setting: unknown;
 }
 
+interface AsyncLoadable {
+  readonly load: () => Promise<void>;
+}
+
+interface CommandRegistrarHolder {
+  readonly commandRegistrar: CommandRegistrar;
+}
+
 interface Deferred {
   readonly promise: Promise<void>;
   readonly resolve: () => void;
@@ -249,6 +260,11 @@ interface OnloadImplHolder {
 interface PublishedPluginApiParams {
   readonly apiVersion: string;
   readonly component: unknown;
+}
+
+interface StylesheetLoader {
+  // eslint-disable-next-line typescript-dev-toolkit/readonly-interface-members -- The test installs and removes the method the mock lacks.
+  loadCSS?: (this: Plugin) => Promise<void>;
 }
 
 let app: AppOriginal;
@@ -1321,6 +1337,108 @@ describe('the dependency gate', () => {
     const gatedRemoveCount = removeCommandSpy.mock.calls.filter(([commandId]) => commandId === 'gated-command').length;
     expect(gatedAddCount).toBe(2);
     expect(gatedRemoveCount).toBe(2);
+  });
+
+  describe('registrations made on the plugin itself', () => {
+    // `Plugin.load` answers a promise at runtime, though `obsidian.d.ts` types it `void`.
+    async function loadPlugin(plugin: PluginBase): Promise<void> {
+      await castTo<AsyncLoadable>(plugin).load();
+    }
+
+    class ViewRegisteringPlugin extends DependentPlugin {
+      public readonly cleanup = vi.fn();
+
+      protected override onloadImpl(): void {
+        super.onloadImpl();
+        this.register(this.cleanup);
+        this.registerView('gated-view', () => castTo<View>({}));
+        this.registerExtensions(['gated-extension'], 'gated-view');
+      }
+    }
+
+    it('should undo them when the gate closes, so the next onloadImpl can make them again', async () => {
+      const plugin = new ViewRegisteringPlugin(app, manifest);
+      await plugin.onload();
+      expect(app.viewRegistry.getTypeByExtension('gated-extension')).toBe('gated-view');
+
+      for (let cycle = 1; cycle <= 2; cycle++) {
+        apiRefValue = null;
+        await fireApiRefChange();
+        expect(plugin.cleanup).toHaveBeenCalledTimes(cycle);
+        expect(app.viewRegistry.getViewCreatorByType('gated-view')).toBeUndefined();
+        expect(app.viewRegistry.getTypeByExtension('gated-extension')).toBeUndefined();
+
+        apiRefValue = {};
+        await fireApiRefChange();
+        expect(app.viewRegistry.getViewCreatorByType('gated-view')).toBeDefined();
+        expect(app.viewRegistry.getTypeByExtension('gated-extension')).toBe('gated-view');
+      }
+    });
+
+    it('should keep a cleanup registered while the surface is down until the plugin unloads', async () => {
+      apiRefValue = null;
+      const plugin = new DependentPlugin(app, manifest);
+      await loadPlugin(plugin);
+      const cleanup = vi.fn();
+      plugin.register(cleanup);
+
+      apiRefValue = {};
+      await fireApiRefChange();
+      apiRefValue = null;
+      await fireApiRefChange();
+      expect(cleanup).not.toHaveBeenCalled();
+
+      plugin.unload();
+      expect(cleanup).toHaveBeenCalledOnce();
+    });
+
+    it('should keep the stylesheet Obsidian loads after the plugin until the plugin unloads', async () => {
+      const cleanup = vi.fn();
+      const pluginPrototype = castTo<StylesheetLoader>(Object.getPrototypeOf(PluginBase.prototype));
+      // The mock models no `loadCSS`. Like Obsidian `1.16.2`'s, this one registers the removal after an await.
+      pluginPrototype.loadCSS = async function loadCSS(this: Plugin): Promise<void> {
+        await noopAsync();
+        this.register(cleanup);
+      };
+      try {
+        const plugin = new DependentPlugin(app, manifest);
+        await loadPlugin(plugin);
+        await plugin.loadCSS();
+
+        apiRefValue = null;
+        await fireApiRefChange();
+        expect(cleanup).not.toHaveBeenCalled();
+
+        plugin.unload();
+        expect(cleanup).toHaveBeenCalledOnce();
+      } finally {
+        delete pluginPrototype.loadCSS;
+      }
+    });
+
+    it('should not remove a universal command added back while the surface is up when the gate closes', async () => {
+      const removal = vi.fn();
+      class CommandCleanupPlugin extends DependentPlugin {
+        // Like Obsidian `1.16.2`'s `Plugin.addCommand`, whose removal the mock does not model.
+        public override addCommand(command: Command): Command {
+          this.register(() => {
+            removal(command.id);
+          });
+          return command;
+        }
+      }
+
+      const plugin = new CommandCleanupPlugin(app, manifest);
+      await loadPlugin(plugin);
+      castTo<CommandRegistrarHolder>(plugin.getCommandHandlerComponent()).commandRegistrar.addCommand({ id: 'universal', name: 'Universal' });
+
+      apiRefValue = null;
+      await fireApiRefChange();
+      expect(removal).not.toHaveBeenCalled();
+
+      plugin.unload();
+      expect(removal).toHaveBeenCalledWith('universal');
+    });
   });
 
   it('should wait for the cleanups of the previous surface before reopening the gate', async () => {
