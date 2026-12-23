@@ -23,10 +23,7 @@ import type {
   ParsedNode
 } from 'yaml';
 
-import {
-  castTo,
-  isDeepEqual
-} from '@mnaoumov/typescript-lib/object-utils';
+import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import { insertAt } from '@mnaoumov/typescript-lib/string';
 import {
   getFrontMatterInfo,
@@ -45,6 +42,7 @@ import {
 
 import {
   checkIsPlainObject,
+  checkIsSameFrontmatter,
   registerFrontmatterFormattingPreserver
 } from './frontmatter.ts';
 
@@ -179,21 +177,6 @@ export function preserveFrontmatterFormatting(content: string, newFrontmatter: o
 }
 
 /**
- * Derives the edit script that turns `oldArray` into `newArray`, reusing as many of the old items as it can.
- *
- * A longest-common-subsequence diff over value equality is what recovers the AUTHOR's operation. Replaying the
- * mutation an array method performed instead — `[a, b, c].splice(1, 1)` writes `[1] = 'c'` then truncates — would
- * overwrite `b`'s node with `c`'s value and delete `c`'s node, so `b`'s comment would end up annotating `c`: exactly
- * the misattribution this module exists to prevent.
- *
- * A removal immediately followed by an insertion of the same shape is folded into a single `merge`, so an item edited
- * in place (`[{ qty: 1 }]` to `[{ qty: 2 }]`) keeps its own node and its comments rather than being rebuilt.
- *
- * @param oldArray - The sequence as the source holds it.
- * @param newArray - The sequence as it is to be written.
- * @returns The steps to apply, in output order.
- */
-/**
  * Hands the comment lines written directly above the first key to that key's item, so a reorder moves them with it.
  *
  * Every later key's own-line comments already sit in its item's `start`. The parser files the first key's comments
@@ -230,6 +213,59 @@ function attachLeadingComments(tokens: CST.Token[], rootToken: CST.BlockMap, new
   firstItem.start.unshift(...castTo<CST.SourceToken[]>(tokens.splice(startIndex, documentIndex - startIndex)));
 }
 
+/**
+ * Hands the comment lines written directly above a nested mapping's first key to that key's item, as
+ * {@link attachLeadingComments} does for the block's own first key and with the same two exceptions.
+ *
+ * The parser files these comments in the separator of the key the mapping belongs to. A comment on that key's own line
+ * annotates the key, not the mapping's first item, so it stays there.
+ *
+ * @param separatorTokens - The separator tokens between the parent key and the mapping, mutated in place.
+ * @param token - The nested mapping, whose first item already carries its own indent.
+ * @param newObject - The mapping to write.
+ */
+function attachNestedLeadingComments(separatorTokens: CST.SourceToken[], token: CST.BlockMap, newObject: GenericObject): void {
+  // A parsed block collection always holds at least one item, or it would not have parsed as a collection at all.
+  const firstItem = castTo<CST.CollectionItem>(token.items[0]);
+  const firstKey = readItemKey(firstItem);
+
+  if (firstKey === null || !Object.hasOwn(newObject, firstKey)) {
+    return;
+  }
+
+  let startIndex = separatorTokens.length;
+
+  while (separatorTokens[startIndex - 1]?.type === 'newline' && separatorTokens[startIndex - COMMENT_LINE_TOKEN_COUNT]?.type === 'comment') {
+    let lineStartIndex = startIndex - COMMENT_LINE_TOKEN_COUNT;
+    if (separatorTokens[lineStartIndex - 1]?.type === 'space') {
+      lineStartIndex--;
+    }
+
+    if (separatorTokens[lineStartIndex - 1]?.type !== 'newline') {
+      break;
+    }
+
+    startIndex = lineStartIndex;
+  }
+
+  firstItem.start.unshift(...separatorTokens.splice(startIndex));
+}
+
+/**
+ * Derives the edit script that turns `oldArray` into `newArray`, reusing as many of the old items as it can.
+ *
+ * A longest-common-subsequence diff over value equality is what recovers the AUTHOR's operation. Replaying the
+ * mutation an array method performed instead — `[a, b, c].splice(1, 1)` writes `[1] = 'c'` then truncates — would
+ * overwrite `b`'s node with `c`'s value and delete `c`'s node, so `b`'s comment would end up annotating `c`: exactly
+ * the misattribution this module exists to prevent.
+ *
+ * A removal immediately followed by an insertion of the same shape is folded into a single `merge`, so an item edited
+ * in place (`[{ qty: 1 }]` to `[{ qty: 2 }]`) keeps its own node and its comments rather than being rebuilt.
+ *
+ * @param oldArray - The sequence as the source holds it.
+ * @param newArray - The sequence as it is to be written.
+ * @returns The steps to apply, in output order.
+ */
 function buildEditScript(oldArray: readonly unknown[], newArray: readonly unknown[]): EditStep[] {
   const rawSteps = buildRawEditScript(oldArray, newArray);
   const steps: EditStep[] = [];
@@ -263,7 +299,7 @@ function buildRawEditScript(oldArray: readonly unknown[], newArray: readonly unk
     for (let newIndex = newLength - 1; newIndex >= 0; newIndex--) {
       const row = castTo<number[]>(commonLengths[oldIndex]);
       const nextRow = castTo<number[]>(commonLengths[oldIndex + 1]);
-      row[newIndex] = isDeepEqual(oldArray[oldIndex], newArray[newIndex])
+      row[newIndex] = checkIsSameFrontmatter(oldArray[oldIndex], newArray[newIndex])
         ? castTo<number>(nextRow[newIndex + 1]) + 1
         : Math.max(castTo<number>(nextRow[newIndex]), castTo<number>(row[newIndex + 1]));
     }
@@ -274,7 +310,7 @@ function buildRawEditScript(oldArray: readonly unknown[], newArray: readonly unk
   let newIndex = 0;
 
   while (oldIndex < oldLength && newIndex < newLength) {
-    if (isDeepEqual(oldArray[oldIndex], newArray[newIndex])) {
+    if (checkIsSameFrontmatter(oldArray[oldIndex], newArray[newIndex])) {
       steps.push({ kind: 'keep', newIndex, oldIndex });
       oldIndex++;
       newIndex++;
@@ -335,9 +371,9 @@ function checkIsMergeable(oldValue: unknown, newValue: unknown): boolean {
  * Checks the spliced block against the one the parse-and-stringify path would have written for the same value.
  *
  * Comparing the two PARSED values rather than the two texts is the whole point: the texts are supposed to differ — that
- * is the formatting this module preserves — while the values must not. Comparing against that path's output rather than
- * against `newFrontmatter` itself is what makes the guarantee exact, since both sides then carry the same round-trip
- * losses, `undefined` values dropped and timestamps read back as dates among them.
+ * is the formatting this module preserves — while the values, their key order included, must not. Comparing against
+ * that path's output rather than against `newFrontmatter` itself is what makes the guarantee exact, since both sides
+ * then carry the same round-trip losses, `undefined` values dropped and timestamps read back as dates among them.
  *
  * @param splicedBody - The spliced block text.
  * @param newFrontmatter - The front matter that was to be written.
@@ -360,7 +396,7 @@ function checkIsSemanticMatch(splicedBody: string, newFrontmatter: object): bool
     /* v8 ignore stop */
   }
 
-  return isDeepEqual(splicedValue, parseYaml(stringifyYaml(newFrontmatter)));
+  return checkIsSameFrontmatter(splicedValue, parseYaml(stringifyYaml(newFrontmatter)));
 }
 
 function createMapItem(key: string, value: unknown, indent: number): CST.CollectionItem | null {
@@ -431,9 +467,30 @@ function didMergeMap(token: CST.BlockMap, oldObject: GenericObject, newObject: G
     return false;
   }
 
-  finalizeItems(mergedItems);
+  finalizeItems(mergedItems, castTo<CST.CollectionItem>(token.items[0]));
   token.items = castTo<CST.BlockMap['items']>(mergedItems);
   return true;
+}
+
+/**
+ * Rebuilds the block map an item holds as its value, once its first item is made as movable as the rest.
+ *
+ * @param item - The collection item whose value the mapping is.
+ * @param token - The block map to rebuild.
+ * @param oldObject - The mapping as the source holds it.
+ * @param newObject - The mapping to write.
+ * @param isSeqItem - Whether the item is a sequence item, which carries no `sep` and no key.
+ * @returns Whether the token now represents `newObject`.
+ */
+function didMergeNestedMap(item: CST.CollectionItem, token: CST.BlockMap, oldObject: GenericObject, newObject: GenericObject, isSeqItem: boolean): boolean {
+  // A map item that has a value always has the separator before it.
+  const precedingTokens = isSeqItem ? item.start : castTo<CST.SourceToken[]>(item.sep);
+  if (!didNormalizeFirstItemIndent(precedingTokens, token)) {
+    return false;
+  }
+
+  attachNestedLeadingComments(precedingTokens, token, newObject);
+  return didMergeMap(token, oldObject, newObject);
 }
 
 /**
@@ -470,7 +527,7 @@ function didMergeSeq(token: CST.BlockSequence, oldArray: readonly unknown[], new
     return false;
   }
 
-  finalizeItems(mergedItems);
+  finalizeItems(mergedItems, castTo<CST.CollectionItem>(token.items[0]));
   token.items = castTo<CST.BlockSequence['items']>(mergedItems);
   return true;
 }
@@ -525,15 +582,20 @@ function emitSeqItem(value: unknown, indent: number, shouldPreferFlow: boolean):
  * Makes the merged items of a collection joinable again, whatever the merge did to their order.
  *
  * An item that was not first can carry the blank line that separated it from its predecessor, which becomes a leading
- * blank line once it IS first, and nothing in the item tokens themselves shows it. Every item already ends in its own
+ * blank line once it IS first, and nothing in the item tokens themselves shows it. When the item that used to be first
+ * is still there, the blank line goes to it, so two groups of keys that trade places stay separated. Every item already ends in its own
  * newline, because Obsidian's front matter block always ends in one, so reordering never joins two items on one line.
  *
  * @param items - The merged items, mutated in place.
+ * @param formerFirstItem - The item that came first in the source.
  */
-function finalizeItems(items: CST.CollectionItem[]): void {
+function finalizeItems(items: CST.CollectionItem[], formerFirstItem: CST.CollectionItem): void {
   const firstItem = castTo<CST.CollectionItem>(items[0]);
-  while (firstItem.start[0]?.type === 'newline') {
-    firstItem.start.shift();
+  const contentIndex = firstItem.start.findIndex((token) => token.type !== 'newline');
+  const blankLineTokens = firstItem.start.splice(0, contentIndex === -1 ? firstItem.start.length : contentIndex);
+
+  if (items.includes(formerFirstItem)) {
+    formerFirstItem.start.unshift(...blankLineTokens);
   }
 }
 
@@ -584,7 +646,7 @@ function liftFragmentItem(fragment: string, indent: number, shouldCarryIndent: b
  * @param isSeqItem - Whether the item is a sequence item, which carries no `sep` and no key.
  */
 function mergeItemValue(item: CST.CollectionItem, oldValue: unknown, newValue: unknown, parentIndent: number, isSeqItem: boolean): void {
-  if (isDeepEqual(oldValue, newValue)) {
+  if (checkIsSameFrontmatter(oldValue, newValue)) {
     // Untouched: its bytes stay exactly as its author wrote them. This is the whole point of the module.
     return;
   }
@@ -594,7 +656,7 @@ function mergeItemValue(item: CST.CollectionItem, oldValue: unknown, newValue: u
 
   if (
     (valueToken?.type === 'block-map' && checkIsPlainObject(oldValue) && checkIsPlainObject(newValue)
-      && didNormalizeFirstItemIndent(precedingTokens, valueToken) && didMergeMap(valueToken, oldValue, newValue)) || (valueToken?.type === 'block-seq' && Array.isArray(oldValue) && Array.isArray(newValue)
+      && didMergeNestedMap(item, valueToken, oldValue, newValue, isSeqItem)) || (valueToken?.type === 'block-seq' && Array.isArray(oldValue) && Array.isArray(newValue)
         && didNormalizeFirstItemIndent(precedingTokens, valueToken) && didMergeSeq(valueToken, oldValue, newValue))
   ) {
     return;

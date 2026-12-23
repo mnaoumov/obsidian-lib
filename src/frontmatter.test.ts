@@ -11,6 +11,7 @@ import {
 
 import {
   checkIsPlainObject,
+  checkIsSameFrontmatter,
   parseFrontmatter,
   registerFrontmatterFormattingPreserver,
   removeEmptyFrontmatterValues,
@@ -206,6 +207,25 @@ describe('registerFrontmatterFormattingPreserver', () => {
     registerFrontmatterFormattingPreserver(() => 'preserved');
     registerFrontmatterFormattingPreserver(null);
     expect(setFrontmatter(CONTENT, { title: 'New' })).toContain('title: New');
+  });
+});
+
+describe('checkIsSameFrontmatter', () => {
+  it('should be true for equal values in the same key order', () => {
+    const date = '2024-01-02';
+    expect(checkIsSameFrontmatter({ a: 1, b: [{ c: 2, d: new Date(date) }] }, { a: 1, b: [{ c: 2, d: new Date(date) }] })).toBe(true);
+  });
+
+  it('should be false for different values', () => {
+    expect(checkIsSameFrontmatter({ a: 1 }, { a: 2 })).toBe(false);
+  });
+
+  it('should be false when only the order of the top-level keys differs', () => {
+    expect(checkIsSameFrontmatter({ a: 1, b: 2 }, Object.fromEntries([['b', 2], ['a', 1]]))).toBe(false);
+  });
+
+  it('should be false when only the key order of a mapping nested in a sequence differs', () => {
+    expect(checkIsSameFrontmatter({ rows: [{ a: 1, b: 2 }] }, { rows: [Object.fromEntries([['b', 2], ['a', 1]])] })).toBe(false);
   });
 });
 

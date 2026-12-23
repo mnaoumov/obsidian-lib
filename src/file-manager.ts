@@ -9,10 +9,7 @@ import type { App } from 'obsidian';
 import type { Promisable } from 'type-fest';
 
 import { retryWithTimeout } from '@mnaoumov/typescript-lib/async';
-import {
-  isDeepEqual,
-  normalizeOptionalProperties
-} from '@mnaoumov/typescript-lib/object-utils';
+import { normalizeOptionalProperties } from '@mnaoumov/typescript-lib/object-utils';
 
 import type { PathOrFile } from './file-system.ts';
 import type { CombinedFrontmatter } from './frontmatter.ts';
@@ -28,6 +25,7 @@ import {
   isMarkdownFile
 } from './file-system.ts';
 import {
+  checkIsSameFrontmatter,
   parseFrontmatter,
   setFrontmatter
 } from './frontmatter.ts';
@@ -228,7 +226,7 @@ export async function processFrontmatter<CustomFrontmatter = unknown>(params: Pr
         return null;
       }
 
-      return isDeepEqual(oldFrontmatter, newFrontmatter) ? content : setFrontmatter(content, newFrontmatter);
+      return checkIsSameFrontmatter(oldFrontmatter, newFrontmatter) ? content : setFrontmatter(content, newFrontmatter);
     },
     pathOrFile,
     ...options

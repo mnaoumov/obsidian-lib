@@ -15,6 +15,7 @@ import {
   preserveFrontmatterFormatting
 } from './frontmatter-formatting.ts';
 import {
+  checkIsSameFrontmatter,
   parseFrontmatter,
   registerFrontmatterFormattingPreserver,
   setFrontmatter
@@ -38,6 +39,13 @@ function moveKeyToEnd(key: string): (frontmatter: GenericObject) => void {
     delete frontmatter[key];
     frontmatter[key] = value;
   };
+}
+
+/**
+ * Moves the key `a` of the `nested` mapping to its end.
+ */
+function moveNestedKeyToEnd(frontmatter: GenericObject): void {
+  moveKeyToEnd('a')(frontmatter['nested'] as GenericObject);
 }
 
 /**
@@ -338,6 +346,51 @@ describe('preserveFrontmatterFormatting', () => {
       })).toBe('# leading\nb: 2\n');
     });
 
+    it('should write a change that only reorders the keys of a nested mapping', () => {
+      expect(spliceMutated('nested:\n  a: "1"   # first\n  # why b\n  b: 2\nkeep: 1\n', moveNestedKeyToEnd))
+        .toBe('nested:\n  # why b\n  b: 2\n  a: "1"   # first\nkeep: 1\n');
+    });
+
+    it('should write a reorder of a nested flow mapping in flow style', () => {
+      expect(spliceMutated('nested: {a: 1, b: 2}\n', moveNestedKeyToEnd)).toBe('nested: {b: 2, a: 1}\n');
+    });
+
+    it('should write a change that only reorders the keys of a mapping in a sequence', () => {
+      expect(spliceMutated('rows:\n  -\n    # why a\n    a: 1 # one\n    b: 2\n  - c: 3   # kept\n', (frontmatter) => {
+        moveKeyToEnd('a')(ensureNonNullable((frontmatter['rows'] as GenericObject[])[0]));
+      })).toBe('rows:\n  -\n    b: 2\n    # why a\n    a: 1 # one\n  - c: 3   # kept\n');
+    });
+
+    it('should move every comment line directly above the first nested key with it', () => {
+      expect(spliceMutated('nested: # about nested\n  # one\n# two\n  a: 1\n  b: 2\n', moveNestedKeyToEnd))
+        .toBe('nested: # about nested\n  b: 2\n  # one\n# two\n  a: 1\n');
+    });
+
+    it('should keep the comment on the line of the parent key when a reorder moves the first nested key', () => {
+      expect(spliceMutated('nested: # about nested\n  a: 1\n  b: 2\n', moveNestedKeyToEnd))
+        .toBe('nested: # about nested\n  b: 2\n  a: 1\n');
+    });
+
+    it('should keep the comments a blank line separates from the first nested key when a reorder moves that key', () => {
+      expect(spliceMutated('nested:\n  # about the mapping\n\n  a: 1\n  b: 2\n', moveNestedKeyToEnd))
+        .toBe('nested:\n  # about the mapping\n\n  b: 2\n  a: 1\n');
+    });
+
+    it('should keep the comments above the first nested key when the write removes that key', () => {
+      expect(spliceMutated('nested:\n  # leading\n  a: 1\n  b: 2\n', (frontmatter) => {
+        delete (frontmatter['nested'] as GenericObject)['a'];
+      })).toBe('nested:\n  # leading\n  b: 2\n');
+    });
+
+    it('should keep two groups of keys separated by their blank line when a reorder swaps them', () => {
+      expect(spliceMutated('a: 1\n\n# why b\nb: 2\n', moveKeyToEnd('a'))).toBe('# why b\nb: 2\n\na: 1\n');
+    });
+
+    it('should keep the blank line between two nested groups when a reorder swaps them', () => {
+      expect(spliceMutated('nested:\n  # why a\n  a: 1\n\n  b: 2\n', moveNestedKeyToEnd))
+        .toBe('nested:\n  b: 2\n\n  # why a\n  a: 1\n');
+    });
+
     it('should replace a scalar with a mapping', () => {
       expect(spliceMutated('title: Hello\nkeep: 1\n', (frontmatter) => {
         frontmatter['title'] = { deep: true };
@@ -482,7 +535,11 @@ describe('the differential fuzz', { timeout: DIFFERENTIAL_FUZZ_TEST_TIMEOUT_IN_M
         return `${line}   # a comment`;
       }
 
-      return roll < 0.2 ? `\n${line}` : line;
+      if (roll < 0.2) {
+        return `\n${line}`;
+      }
+
+      return roll < 0.26 ? `${line.slice(0, line.length - line.trimStart().length)}# an own-line comment\n${line}` : line;
     }).join('\n');
   }
 
@@ -558,7 +615,9 @@ describe('the differential fuzz', { timeout: DIFFERENTIAL_FUZZ_TEST_TIMEOUT_IN_M
         }
 
         preservedCount++;
-        expect(parseFrontmatter(preservedNote)).toStrictEqual(parseFrontmatter(setFrontmatter(note, newFrontmatter)));
+        const rewrittenFrontmatter = parseFrontmatter(setFrontmatter(note, newFrontmatter));
+        expect(parseFrontmatter(preservedNote)).toStrictEqual(rewrittenFrontmatter);
+        expect(checkIsSameFrontmatter(parseFrontmatter(preservedNote), rewrittenFrontmatter)).toBe(true);
         expect(preservedNote.endsWith(CLOSING_DELIMITER_AND_BODY)).toBe(true);
 
         // Only the untouched clone counts as a no-op: a mutation can be a pure REORDER, which is semantically equal

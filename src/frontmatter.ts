@@ -9,6 +9,7 @@ import type { ValueWrapper } from '@mnaoumov/typescript-lib/value-wrapper';
 
 import { filterInPlace } from '@mnaoumov/typescript-lib/array';
 import { printError } from '@mnaoumov/typescript-lib/error';
+import { isDeepEqual } from '@mnaoumov/typescript-lib/object-utils';
 import { insertAt } from '@mnaoumov/typescript-lib/string';
 import {
   getFrontMatterInfo,
@@ -226,6 +227,19 @@ export function checkIsPlainObject(value: unknown): value is GenericObject {
 }
 
 /**
+ * Checks whether two front matter values are the same, the key order of every mapping in them included.
+ *
+ * `isDeepEqual()` ignores key order, so a change that only reorders keys reads as no change through it, while Obsidian's own `processFrontMatter()` writes the new order.
+ *
+ * @param a - The first front matter, or a value inside it.
+ * @param b - The second front matter, or a value inside it.
+ * @returns Whether the values are deeply equal and every mapping in them lists its keys in the same order.
+ */
+export function checkIsSameFrontmatter(a: unknown, b: unknown): boolean {
+  return isDeepEqual(a, b) && checkHasSameKeyOrder(a, b);
+}
+
+/**
  * Parses the front matter of a given content string.
  *
  * @typeParam CustomFrontmatter - The type of the custom front matter.
@@ -294,6 +308,26 @@ export function setFrontmatter(content: string, newFrontmatter: object): string 
       substring: newFrontmatterString
     })
     : `---\n${newFrontmatterString}---\n${content}`;
+}
+
+/**
+ * Compares the key order of two values that are already known to be deeply equal.
+ *
+ * @param a - The first value.
+ * @param b - The second value.
+ * @returns Whether every mapping in the values lists its keys in the same order.
+ */
+function checkHasSameKeyOrder(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.every((item, index) => checkHasSameKeyOrder(item, b[index]));
+  }
+
+  if (!checkIsPlainObject(a) || !checkIsPlainObject(b)) {
+    return true;
+  }
+
+  const bKeys = Object.keys(b);
+  return Object.keys(a).every((key, index) => key === bKeys[index] && checkHasSameKeyOrder(a[key], b[key]));
 }
 
 function getFrontmatterFormattingPreserverWrapper(): ValueWrapper<FrontmatterFormattingPreserver | null> {

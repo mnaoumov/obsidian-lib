@@ -7,7 +7,6 @@ import type {
 } from 'obsidian';
 
 import { noop } from '@mnaoumov/typescript-lib/function';
-import { isDeepEqual } from '@mnaoumov/typescript-lib/object-utils';
 import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 import { resolveValue } from '@mnaoumov/typescript-lib/value-provider';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
@@ -34,6 +33,7 @@ import {
   isMarkdownFile
 } from './file-system.ts';
 import {
+  checkIsSameFrontmatter,
   parseFrontmatter,
   setFrontmatter
 } from './frontmatter.ts';
@@ -42,14 +42,6 @@ import { process } from './vault.ts';
 interface PathHolder {
   readonly path: string;
 }
-
-vi.mock('@mnaoumov/typescript-lib/object-utils', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@mnaoumov/typescript-lib/object-utils')>();
-  return {
-    ...original,
-    isDeepEqual: vi.fn(() => false)
-  };
-});
 
 vi.mock('./file-system.ts', () => ({
   getFile: vi.fn((params: GetFileParams) => {
@@ -61,6 +53,7 @@ vi.mock('./file-system.ts', () => ({
 }));
 
 vi.mock('./frontmatter.ts', () => ({
+  checkIsSameFrontmatter: vi.fn(() => false),
   parseFrontmatter: vi.fn(() => ({})),
   setFrontmatter: vi.fn((_content: string, fm: unknown) => `---\n${ensureNonNullable(JSON.stringify(fm))}\n---\ncontent`)
 }));
@@ -88,7 +81,7 @@ describe('addAlias', () => {
       await resolveValue(newContentProvider, { abortSignal: controller.signal, content: '---\n---\ncontent' });
     });
     vi.mocked(parseFrontmatter).mockReturnValue({});
-    vi.mocked(isDeepEqual).mockReturnValue(false);
+    vi.mocked(checkIsSameFrontmatter).mockReturnValue(false);
   });
 
   it('should do nothing when alias is empty', async () => {
@@ -186,7 +179,7 @@ describe('deleteAlias', () => {
       await resolveValue(newContentProvider, { abortSignal: controller.signal, content: '---\naliases: some-alias\n---\ncontent' });
     });
     vi.mocked(parseFrontmatter).mockReturnValue({ aliases: ['some-alias'] });
-    vi.mocked(isDeepEqual).mockReturnValue(false);
+    vi.mocked(checkIsSameFrontmatter).mockReturnValue(false);
   });
 
   it('should do nothing when alias is empty', async () => {
@@ -247,7 +240,7 @@ describe('processFrontmatter', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(isMarkdownFile).mockReturnValue(true);
-    vi.mocked(isDeepEqual).mockReturnValue(false);
+    vi.mocked(checkIsSameFrontmatter).mockReturnValue(false);
   });
 
   it('should throw when file is not a markdown file', async () => {
@@ -285,7 +278,7 @@ describe('processFrontmatter', () => {
     const content = '---\ntitle: test\n---\ncontent';
     let resultContent: null | string = null;
 
-    vi.mocked(isDeepEqual).mockReturnValue(true);
+    vi.mocked(checkIsSameFrontmatter).mockReturnValue(true);
     vi.mocked(process).mockImplementation(async ({ newContentProvider }) => {
       const controller = new AbortController();
       resultContent = await resolveValue(newContentProvider, { abortSignal: controller.signal, content });
@@ -297,9 +290,31 @@ describe('processFrontmatter', () => {
     expect(setFrontmatter).not.toHaveBeenCalled();
   });
 
+  it('should call setFrontmatter when only the key order changed', async () => {
+    const original = await vi.importActual<typeof import('./frontmatter.ts')>('./frontmatter.ts');
+    vi.mocked(checkIsSameFrontmatter).mockImplementation(original.checkIsSameFrontmatter);
+    vi.mocked(process).mockImplementation(async ({ newContentProvider }) => {
+      const controller = new AbortController();
+      await resolveValue(newContentProvider, { abortSignal: controller.signal, content: '---\na: 1\nb: 2\n---\ncontent' });
+    });
+    vi.mocked(parseFrontmatter).mockImplementation(() => ({ a: 1, b: 2 }));
+
+    await processFrontmatter({
+      app,
+      frontmatterFunction: (frontmatter: GenericObject) => {
+        delete frontmatter['a'];
+        frontmatter['a'] = 1;
+      },
+      pathOrFile: 'note.md',
+      pluginNoticeComponent: null,
+      resourceLockComponent
+    });
+    expect(setFrontmatter).toHaveBeenCalledTimes(1);
+  });
+
   it('should call setFrontmatter when frontmatter changed', async () => {
     const content = '---\ntitle: old\n---\ncontent';
-    vi.mocked(isDeepEqual).mockReturnValue(false);
+    vi.mocked(checkIsSameFrontmatter).mockReturnValue(false);
     vi.mocked(process).mockImplementation(async ({ newContentProvider }) => {
       const controller = new AbortController();
       await resolveValue(newContentProvider, { abortSignal: controller.signal, content });
