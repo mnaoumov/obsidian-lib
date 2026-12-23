@@ -31,6 +31,11 @@ const FOCUS_SETTLE_DELAY_IN_MILLISECONDS = 300;
 const INPUT_POLL_INTERVAL_IN_MILLISECONDS = 50;
 const INPUT_TIMEOUT_IN_MILLISECONDS = 5000;
 
+interface ClickTargetOverrides extends Partial<HTMLElement> {
+  readonly defaultView?: null | Window;
+  readonly getHitElement?: () => Element | null;
+}
+
 interface StubbedWebContents {
   readonly sendInputEvent: ReturnType<typeof vi.fn>;
 }
@@ -51,6 +56,22 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
+
+// A target whose center can be hit-tested. It is connected and on top unless the overrides say otherwise.
+function createClickTarget(rect: DOMRect, overrides: ClickTargetOverrides = {}): HTMLElement {
+  const { defaultView = window, getHitElement, ...elementOverrides } = overrides;
+  const element: HTMLElement = strictProxy<HTMLElement>({
+    classList: createDiv().classList,
+    contains: (other: Node | null): boolean => other === element,
+    getBoundingClientRect: (): DOMRect => rect,
+    getRootNode: (): Node => castTo<Node>({ elementFromPoint: (): Element | null => getHitElement ? getHitElement() : element }),
+    isConnected: true,
+    ownerDocument: createDocument(defaultView),
+    tagName: 'DIV',
+    ...elementOverrides
+  });
+  return element;
+}
 
 function createDocument(defaultView: null | Window): Document {
   return strictProxy<Document>({ defaultView: castTo<Document['defaultView']>(defaultView) });
@@ -78,7 +99,9 @@ function createPopoutWindow(popoutSendInputEvent: ReturnType<typeof vi.fn>): Win
       remote: {
         getCurrentWebContents: (): StubbedWebContents => ({ sendInputEvent: popoutSendInputEvent })
       }
-    })
+    }),
+    innerHeight: 600,
+    innerWidth: 800
   });
 }
 
@@ -117,16 +140,101 @@ describe('clickElement', () => {
   });
 
   it('should click the center of the element with the left button by default', async () => {
-    const element = createElement(createRect({ height: 10, left: 0, top: 0, width: 10 }), () => false);
+    const element = createClickTarget(createRect({ height: 10, left: 0, top: 0, width: 10 }));
     await clickElement({ element });
     expect(sendInputEvent).toHaveBeenNthCalledWith(1, { modifiers: [], type: 'mouseMove', x: 5, y: 5 });
     expect(sendInputEvent).toHaveBeenNthCalledWith(2, { button: 'left', clickCount: 1, modifiers: [], type: 'mouseDown', x: 5, y: 5 });
   });
 
   it('should forward the button and the modifiers', async () => {
-    const element = createElement(createRect({ height: 4, left: 20, top: 30, width: 6 }), () => false);
+    const element = createClickTarget(createRect({ height: 4, left: 20, top: 30, width: 6 }));
     await clickElement({ button: 'middle', element, modifiers: ['Alt'] });
     expect(sendInputEvent).toHaveBeenNthCalledWith(2, { button: 'middle', clickCount: 1, modifiers: ['alt'], type: 'mouseDown', x: 23, y: 32 });
+  });
+
+  describe('center hit test', () => {
+    const RECT = { height: 10, left: 0, top: 0, width: 10 };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    async function getClickError(element: HTMLElement): Promise<string> {
+      const promise = clickElement({ element }).then(() => '').catch((error: unknown) => error instanceof Error ? error.message : String(error));
+      await vi.advanceTimersByTimeAsync(INPUT_TIMEOUT_IN_MILLISECONDS + INPUT_POLL_INTERVAL_IN_MILLISECONDS);
+      return await promise;
+    }
+
+    it('should refuse a center that stays covered, naming the cover', async () => {
+      const cover = createDiv({ cls: ['modal-bg', 'is-shown'] });
+      const message = await getClickError(createClickTarget(createRect(RECT), { getHitElement: () => cover }));
+      expect(message).toBe(
+        '`clickElement` did not click <div>: the point at its center (5, 5) belongs to <div .modal-bg.is-shown>, so the click would land there instead. '
+          + 'Wait until the element is on top, or use `clickMouse` to click that point deliberately. It was still covered after 5000ms.'
+      );
+      expect(sendInputEvent).not.toHaveBeenCalled();
+    });
+
+    it('should refuse a center where nothing is hit', async () => {
+      expect(await getClickError(createClickTarget(createRect(RECT), { getHitElement: () => null }))).toContain('belongs to nothing');
+    });
+
+    it('should wait for a cover to go away, then click', async () => {
+      const cover = createDiv();
+      let isCovered = true;
+      const element: HTMLElement = createClickTarget(createRect(RECT), { getHitElement: () => isCovered ? cover : element });
+      const promise = clickElement({ element });
+      await vi.advanceTimersByTimeAsync(INPUT_POLL_INTERVAL_IN_MILLISECONDS);
+      expect(sendInputEvent).not.toHaveBeenCalled();
+      isCovered = false;
+      await vi.advanceTimersByTimeAsync(INPUT_POLL_INTERVAL_IN_MILLISECONDS);
+      await promise;
+      expect(sendInputEvent).toHaveBeenCalledTimes(3);
+    });
+
+    it('should scroll an off-screen center into view, then click where it landed', async () => {
+      let top = 5000;
+      const scrollIntoView = vi.fn(() => {
+        top = 100;
+      });
+      const element = createClickTarget(createRect(RECT), {
+        getBoundingClientRect: () => createRect({ ...RECT, top }),
+        scrollIntoView
+      });
+      expect(await getClickError(element)).toBe('');
+      expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'center', inline: 'center' });
+      expect(sendInputEvent).toHaveBeenNthCalledWith(1, { modifiers: [], type: 'mouseMove', x: 5, y: 105 });
+    });
+
+    it.each([
+      { left: -20, side: 'left', top: 0 },
+      { left: 0, side: 'top', top: -20 },
+      { left: 5000, side: 'right', top: 0 },
+      { left: 0, side: 'bottom', top: 5000 }
+    ])('should refuse a center that scrolling cannot bring back from past the $side edge', async ({ left, top }) => {
+      const message = await getClickError(createClickTarget(createRect({ ...RECT, left, top }), { scrollIntoView: vi.fn() }));
+      expect(message).toContain(
+        `(${String(left + 5)}, ${String(top + 5)}) is outside its window's ${String(window.innerWidth)}x${String(window.innerHeight)} viewport, even after scrolling it into view`
+      );
+      expect(sendInputEvent).not.toHaveBeenCalled();
+    });
+
+    it('should refuse an element that is not in the document', async () => {
+      expect(await getClickError(createClickTarget(createRect(RECT), { isConnected: false }))).toContain('it is not in the document');
+    });
+
+    it.each([{ height: 0 }, { width: 0 }])('should refuse an element with no box: %o', async (size) => {
+      expect(await getClickError(createClickTarget(createRect({ ...RECT, ...size })))).toContain('it has no box');
+    });
+
+    it('should refuse an element whose box keeps changing', async () => {
+      let top = 0;
+      const element = createClickTarget(createRect(RECT), {
+        getBoundingClientRect: () => createRect({ ...RECT, top: top++ })
+      });
+      expect(await getClickError(element)).toContain('its box kept changing, still after 5000ms');
+      expect(sendInputEvent).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -342,14 +450,14 @@ describe('popout windows', () => {
   });
 
   it('should click an element in the window that owns it', async () => {
-    const element = createElement(createRect({ height: 10, left: 0, top: 0, width: 10 }), () => false, popoutWindow);
+    const element = createClickTarget(createRect({ height: 10, left: 0, top: 0, width: 10 }), { defaultView: popoutWindow });
     await clickElement({ element });
     expect(popoutSendInputEvent).toHaveBeenNthCalledWith(1, { modifiers: [], type: 'mouseMove', x: 5, y: 5 });
     expect(sendInputEvent).not.toHaveBeenCalled();
   });
 
   it('should fall back to the main window for an element whose document has no window', async () => {
-    const element = createElement(createRect({ height: 10, left: 0, top: 0, width: 10 }), () => false, null);
+    const element = createClickTarget(createRect({ height: 10, left: 0, top: 0, width: 10 }), { defaultView: null });
     await clickElement({ element });
     expect(sendInputEvent).toHaveBeenCalledTimes(3);
   });

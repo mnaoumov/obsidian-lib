@@ -64,16 +64,20 @@ describe('LinkPathInputSuggest', () => {
             timeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
           });
 
-          for (const key of 'path-input-suggest-pro') {
+          const query = 'path-input-suggest-pro';
+          for (const key of query) {
             await pressKey({ key });
           }
 
+          // Every key renders the list again, so an item found before the last one is replaced. Take the item
+          // only once the whole query is in and the same element has stayed across two polls.
           let noteItemEl: HTMLElement | undefined;
           await waitUntil({
             message: 'the suggest lists the probe note',
             predicate: () => {
+              const previousNoteItemEl = noteItemEl;
               noteItemEl = getSuggestionItems().find((el) => el.querySelector('.suggestion-title')?.textContent === noteBaseName);
-              return Boolean(noteItemEl);
+              return getInputEl()?.value === query && Boolean(noteItemEl) && noteItemEl === previousNoteItemEl;
             },
             timeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
           });
