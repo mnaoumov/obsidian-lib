@@ -319,6 +319,25 @@ export class FooPlugin extends PluginBase {
 }
 ```
 
+The first Prism registration of a session makes Obsidian load its whole Prism bundle, which took about 135 ms in one desktop trace. A plugin that awaits it in `onload`, as above, shows that time as its own in Obsidian's startup-time list. When only your settings tab reads the grammar, register it after layout ready instead.
+
+## [TemplatesLanguageComponent](https://github.com/mnaoumov/obsidian-lib/blob/main/src/components/templates-language-component.ts)
+
+`TemplatesLanguageComponent` highlights the `{{token}}` / `{{token:format}}` placeholders of your template settings, the syntax of Obsidian's own Templates plugin. Show it in a `SettingEx.addCodeHighlighter()` field with `setLanguage('my-plugin-template')`.
+
+```ts
+import { TemplatesLanguageComponent } from '@mnaoumov/obsidian-lib/components/templates-language-component';
+import { PluginBase } from '@mnaoumov/obsidian-lib/plugin/plugin';
+
+export class FooPlugin extends PluginBase {
+  protected override onloadImpl(): void {
+    this.addChild(new TemplatesLanguageComponent({ app: this.app, language: 'my-plugin-template' }));
+  }
+}
+```
+
+It registers the language after layout ready, so your plugin's `onload` never waits for Prism. A failure to load Prism is reported as an unhandled async error, and unloading the component removes the language.
+
 ## Opening a sidebar view
 
 A "show my view" command usually wants one leaf of its view type: the existing one, wherever the user dragged it, or a new sidebar leaf. Obsidian's own `Workspace.ensureSideLeaf` already does all of it, so this library adds no helper for it. Read from Obsidian `1.15.1`, it takes the first leaf of the type when one exists, wherever it is, and creates one in the requested sidebar only when none does. It loads a deferred view, applies `state` when you pass it, reveals the leaf (expanding a collapsed sidebar, `reveal` defaults to `true`) and focuses it when `active` is set. The core plugins open the file explorer, search, backlinks, outline and tags this way.

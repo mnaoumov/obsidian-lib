@@ -26,21 +26,33 @@
  * What a consumer varies is only its **vocabulary**, which is why this component is parameterized rather
  * than fixed: the language id it registers under, the characters a token name may contain, the shape of the
  * format half, and any extra top-level tokens its own template dialect needs.
+ *
+ * **The language is registered after layout ready, never while the component loads.** The first `loadPrism()` call
+ * of a session loads and evaluates Obsidian's whole Prism bundle (about 135 ms in one desktop trace). A plugin's
+ * `onload` awaits the load of its children, so awaiting it there put that time on the plugin's row of Obsidian's
+ * startup-time list. Only settings-tab fields read the grammar, and the settings cannot open before layout ready.
  */
 
 import type {
   Grammar,
   PrismTokenObject
 } from '@obsidian-typings/obsidian-public-latest';
+import type { App } from 'obsidian';
 
 import type { SyntaxHighlightingComponentGrammarFactoryParams } from './syntax-highlighting-component.ts';
 
+import { CallbackLayoutReadyComponent } from './layout-ready-component.ts';
 import { SyntaxHighlightingComponent } from './syntax-highlighting-component.ts';
 
 /**
  * Parameters for the {@link TemplatesLanguageComponent} constructor.
  */
 export interface TemplatesLanguageComponentConstructorParams {
+  /**
+   * The Obsidian App instance, whose layout the registration waits for.
+   */
+  readonly app: App;
+
   /**
    * Extra top-level entries merged into the built grammar, for a dialect whose templates carry syntax
    * beyond the placeholders themselves — a path separator, say. Omit when there is none.
@@ -141,12 +153,17 @@ const SUFFIX_PATTERN = /\}\}$/;
  * tab, so only the Prism half of {@link SyntaxHighlightingComponent} is used. Registration is undone when
  * the component unloads, as it is for every registration that base makes.
  *
+ * The component loads synchronously and registers the language once the layout is ready, so a plugin's `onload` never
+ * waits for Prism to load. A failed registration is reported as an unhandled async error, and unloading the component
+ * while Prism loads abandons the registration quietly.
+ *
  * @example
  * ```ts
- * this.addChild(new TemplatesLanguageComponent({ language: 'my-plugin-template' }));
+ * this.addChild(new TemplatesLanguageComponent({ app: this.app, language: 'my-plugin-template' }));
  * ```
  */
 export class TemplatesLanguageComponent extends SyntaxHighlightingComponent {
+  private readonly app: App;
   private readonly extraGrammar: Grammar | undefined;
   private readonly formatSource: TemplatesLanguageComponentFormatSource;
   private readonly language: string;
@@ -159,6 +176,7 @@ export class TemplatesLanguageComponent extends SyntaxHighlightingComponent {
    */
   public constructor(params: TemplatesLanguageComponentConstructorParams) {
     super();
+    this.app = params.app;
     this.extraGrammar = params.extraGrammar;
     this.formatSource = params.formatSource ?? DEFAULT_FORMAT_PATTERN;
     this.language = params.language;
@@ -166,17 +184,11 @@ export class TemplatesLanguageComponent extends SyntaxHighlightingComponent {
   }
 
   /**
-   * Registers the language.
-   *
-   * @returns A {@link Promise} that resolves when the language is registered.
+   * Schedules the registration of the language for after layout ready.
    */
-  public override async onloadAsync(): Promise<void> {
-    await this.registerPrismLanguage({
-      // The factory form is used unconditionally.
-      // The base resolves either form, so branching on whether this consumer needs Prism would buy nothing.
-      grammar: (factoryParams) => this.buildGrammar(factoryParams),
-      language: this.language
-    });
+  public override onload(): void {
+    super.onload();
+    this.addChild(new CallbackLayoutReadyComponent(this.app, () => this.registerLanguage()));
   }
 
   /**
@@ -261,6 +273,20 @@ export class TemplatesLanguageComponent extends SyntaxHighlightingComponent {
       },
       pattern: params.pattern
     };
+  }
+
+  /**
+   * Registers the language.
+   *
+   * @returns A {@link Promise} that resolves when the language is registered.
+   */
+  private async registerLanguage(): Promise<void> {
+    await this.registerPrismLanguage({
+      // The factory form is used unconditionally.
+      // The base resolves either form, so branching on whether this consumer needs Prism would buy nothing.
+      grammar: (factoryParams) => this.buildGrammar(factoryParams),
+      language: this.language
+    });
   }
 
   /**
