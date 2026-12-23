@@ -271,7 +271,7 @@ The contract checks the `on` call itself while the validation debug switch is on
 
 ### Emitting from the feature surface
 
-The emitter has to live and die with the published record, so put it in a child component. On a `PluginBase`, `addChild` attaches to the plugin's feature surface, the half that is torn down while a dependency is missing and rebuilt when the dependency comes back. `registerEvent` and `register` called on the plugin itself attach to the plugin. A listener registered that way in `onloadImpl` keeps firing after the surface is gone, and each rebuild adds another.
+The emitter has to live and die with the published record, so put it in a child component. On a `PluginBase`, `addChild` attaches to the plugin's feature surface, the half that is torn down while a dependency is missing and rebuilt when the dependency comes back. `registerEvent`, `register` and every other registration method called on the plugin itself attach to the same surface while it is up. A child component still suits an emitter better, because it keeps the emitter, its listeners and its data in one object with one lifetime.
 
 <!-- snippet-check: context interface LinkIndexEventMap { 'file-indexed': [path: string, linkCount: number]; 'file-removed': [path: string]; } -->
 <!-- snippet-check: context type LinkIndexEventName = keyof LinkIndexEventMap; -->
@@ -570,6 +570,8 @@ The contract version cannot see a provider whose behavior changed while its API 
 An enabled dependency that is still unsatisfied gets an `Update` button in place of the install button. It installs the provider's latest release over the old one through Obsidian's own install path, which reloads the plugin, so your load completes as soon as the update lands. If the provider is already at its latest release, the notice says that no update can help yet. `updateCommunityPlugin` in `@mnaoumov/obsidian-lib/community-plugins` is the same update as a function.
 
 The moment the dependency arrives, your load completes. No restart, no toggle. And if it later goes away, the feature surface is torn down again and the user is told at that instant — which is the point. The failure this prevents is not "a plugin is missing"; it is a user removing an unfamiliar plugin months later and meeting the damage weeks after that, with nothing connecting the two.
+
+`onloadImpl` runs again each time the surface comes back, so whatever it registers has to be gone by then. That is automatic for everything registered on the plugin from `onloadImpl`: children added with `addChild`, command handlers, and every method of Obsidian's `Plugin`, such as `registerView`, `registerExtensions`, `registerEvent`, `addRibbonIcon` and `addStatusBarItem`, called directly or through a registrar such as `PluginViewRegistrar`. Their cleanups run when the surface unloads, not only when the plugin does. What `onloadImpl` changes in any other way needs a `this.register(() => { /* undo it */ })` of its own. Two things stay until the plugin unloads: its `styles.css`, and anything registered while no surface is up.
 
 Three deliberate choices, each with an obvious-looking alternative:
 
