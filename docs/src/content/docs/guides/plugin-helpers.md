@@ -174,16 +174,19 @@ const dataHandler = new PluginDataHandler(plugin, { maxSizeInBytes: 1024 * 1024 
 
 `Infinity` turns the guard off. The limit protects startup and is not an Obsidian Sync quota, which depends on the plan. Keep `data.json` for small settings. If it grows with the vault, move the growing part to the [plugin data stores](/obsidian-lib/guides/plugin-data-stores/).
 
-### Damaged `data.json` and recovery copies
+### Damaged or unreadable `data.json` and recovery copies
 
-Obsidian's `Plugin.loadData` resolves `undefined` both when `data.json` is missing and when it exists but does not parse (truncated by a sync tool, a crash mid-write, a hand edit). A settings component that read the second case as "nothing stored" would save its defaults over the user's settings. So when Obsidian answers `undefined` or `null`, `PluginDataHandler` reads the file itself:
+Obsidian's `Plugin.loadData` resolves with nothing when `data.json` is missing, when it exists but does not parse (truncated by a sync tool, a crash mid-write, a hand edit), and when it exists but cannot be read (locked by another program, a busy vault). A settings component that read the last two cases as "nothing stored" would save its defaults over the user's settings. So when Obsidian answers `undefined` or `null`, `PluginDataHandler` reads the file itself:
 
-- **Missing, or valid JSON.** The handler returns what the file holds, as before.
+- **Missing, or valid JSON.** The handler returns what the file holds. The file counts as missing only when `app.vault.adapter.stat` answers `null`: `exists` answers `false` for a locked file too.
+- **Not readable.** After it retried a file-system timeout, the handler shows a notice that stays on screen and throws `PluginDataReadError`. The file is never touched. The initial load fails, so the plugin does not run, and its settings component refuses every save until a load succeeds. A reload keeps the settings already in memory.
 - **Not valid JSON.** The handler keeps a copy of the raw text in its `recoveryStore`, shows a notice naming the plugin and the path, and throws `PluginDataParseError`. The file is never touched. `PluginSettingsComponentBase` then runs on the defaults in memory (a reload keeps the settings already in memory) and writes nothing until the user changes a setting. When no copy could be kept, the load fails instead, so nothing is ever saved over the only copy.
+
+A reload that finds the file missing, as when a sync tool is replacing it, keeps the settings already in memory too. And a save never replaces content the plugin did not load: when the last load failed or found no file, and a file is there at the time of the save, the handler keeps a copy of it first. It refuses the save when the file cannot be read or no copy can be kept.
 
 The initial load also saves the normalized settings back to `data.json`. When that save would drop or change a stored value (an unknown key from a newer plugin version, a legacy migration), the component keeps a copy of the original record first, and skips the save if the copy cannot be kept. A save that only adds defaults for missing keys loses nothing and keeps no copy.
 
-The default `recoveryStore` is a `LocalSettingsRecoveryStore`: a [`LocalDataStore`](/obsidian-lib/guides/plugin-data-stores/) on this device, so no sync tool carries the copies anywhere, holding the newest five copies per plugin. `getRecoveryCopies()` lists them, newest first, and `restoreRecoveryCopy(id)` writes one back to `data.json` and reloads it, keeping the settings in use as a copy first. Pass `recoveryStore: null` to keep no copies.
+The default `recoveryStore` is a `LocalSettingsRecoveryStore`: a [`LocalDataStore`](/obsidian-lib/guides/plugin-data-stores/) on this device, so no sync tool carries the copies anywhere, holding the newest five copies per plugin. `getRecoveryCopies()` lists them, newest first, and `restoreRecoveryCopy(id)` writes one back to `data.json` and reloads it, keeping the settings in use as a copy first. Pass `recoveryStore: null` to keep no copies; a save over a file that was never loaded is then refused.
 
 ### Reset, export and import
 

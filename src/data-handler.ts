@@ -17,6 +17,13 @@
  * reads the file raw and parses it itself; a file that does not parse is copied into the device-local
  * {@link SettingsRecoveryStore} and reported as a {@link PluginDataParseError}, never as missing.
  *
+ * A file that exists but cannot be READ (locked by a sync tool or an antivirus, a busy vault) is hidden the same way:
+ * `readJson` resolves `undefined`, and `DataAdapter.exists` answers `false` for every failure except a timeout. Only
+ * `DataAdapter.stat` tells the cases apart, answering `null` for `ENOENT` alone and rethrowing the rest (read from
+ * `1.16.2`, both adapters). So the file counts as missing only when `stat` says so, and any other failure is a
+ * {@link PluginDataReadError}. A save over a file whose content was never loaded keeps a recovery copy of it first, and
+ * is refused when it cannot.
+ *
  * Obsidian workaround `load-data-hides-parse-error`, seen in Obsidian `1.15.1`: its canary is in
  * `data-handler.obsidian.integration.test.ts`.
  */
@@ -31,6 +38,7 @@ import type {
 } from './settings-recovery.ts';
 
 import { PluginNoticeComponent } from './components/plugin-notice-component.ts';
+import { retryOnFileSystemTimeout } from './file-system-timeout.ts';
 import { t } from './i18n/i18n.ts';
 import {
   LocalSettingsRecoveryStore,
@@ -105,7 +113,8 @@ export interface PluginDataHandlerConstructorOptions {
    * Where recovery copies of `data.json` are kept. Defaults to a device-local {@link LocalSettingsRecoveryStore}
    * for the plugin. Pass `null` to keep none: an unparseable file is then still reported and never overwritten, so a
    * settings component built on this handler fails its load rather than run on defaults, and a first save that drops
-   * or changes a stored value is written with no copy kept, as before recovery copies existed.
+   * or changes a stored value is written with no copy kept, as before recovery copies existed. A save over a file whose
+   * content was never loaded is refused.
    */
   readonly recoveryStore?: null | SettingsRecoveryStore;
 }
@@ -138,6 +147,31 @@ export interface PluginDataParseErrorConstructorParams {
    * The recovery copy kept of the file, or `null` when none could be kept.
    */
   readonly recoveryCopy: null | SettingsRecoveryCopy;
+}
+
+/**
+ * Parameters for {@link PluginDataReadError}.
+ */
+export interface PluginDataReadErrorConstructorParams {
+  /**
+   * The error the read failed with.
+   */
+  readonly cause: unknown;
+
+  /**
+   * The path of the plugin's `data.json`.
+   */
+  readonly path: string;
+
+  /**
+   * The `manifest.id` of the plugin.
+   */
+  readonly pluginId: string;
+
+  /**
+   * The `manifest.name` of the plugin.
+   */
+  readonly pluginName: string;
 }
 
 /**
@@ -190,6 +224,13 @@ export class PluginDataHandler implements DataHandler {
   protected readonly maxSizeInBytes: number;
 
   /**
+   * Whether a save loses nothing the plugin never saw: what the file held was loaded, copied or written by this handler.
+   */
+  private isStoredContentAccountedFor = false;
+
+  private readErrorNoticeComponent: null | PluginNoticeComponent = null;
+
+  /**
    * Creates a new plugin data handler.
    *
    * @param plugin - The plugin instance.
@@ -215,6 +256,8 @@ export class PluginDataHandler implements DataHandler {
    *
    * @returns The loaded data.
    * @throws {@link PluginDataSizeLimitExceededError} If the existing file is larger than the limit.
+   * @throws {@link PluginDataReadError} If the file could not be read and is not proven missing. The file is left
+   * untouched. A file-system timeout is retried first.
    * @throws {@link PluginDataParseError} If the existing file is not valid JSON. The file is left untouched, and a
    * recovery copy of it is kept first when the handler has a recovery store.
    */
@@ -225,8 +268,12 @@ export class PluginDataHandler implements DataHandler {
     }
     const data: unknown = await this.plugin.loadData();
     if (data !== undefined && data !== null) {
+      this.isStoredContentAccountedFor = true;
       return data;
     }
+
+    // Until proven otherwise below: a file that is missing now may be put back by a sync tool before the first save.
+    this.isStoredContentAccountedFor = false;
 
     const path = this.getDataFilePath();
     if (path === null) {
@@ -239,6 +286,7 @@ export class PluginDataHandler implements DataHandler {
 
     try {
       const parsed: unknown = JSON.parse(rawText);
+      this.isStoredContentAccountedFor = true;
       return parsed;
     } catch (parseError) {
       const error = new PluginDataParseError({
@@ -246,8 +294,9 @@ export class PluginDataHandler implements DataHandler {
         path,
         pluginId: this.plugin.manifest.id,
         pluginName: this.plugin.manifest.name,
-        recoveryCopy: await this.keepRecoveryCopy(path, rawText)
+        recoveryCopy: await this.keepRecoveryCopy(path, rawText, SettingsRecoveryReason.InvalidJson)
       });
+      this.isStoredContentAccountedFor = error.recoveryCopy !== null;
       this.reportParseError(error);
       throw error;
     }
@@ -259,8 +308,13 @@ export class PluginDataHandler implements DataHandler {
    * The data is serialized exactly as Obsidian writes it, and its UTF-8 byte length is checked before anything is
    * written.
    *
+   * When the file exists and its content was never loaded (the last load failed, or found no file and one appeared
+   * since), a recovery copy of it is kept first.
+   *
    * @param data - The data to save.
    * @returns A promise that resolves when the data is saved.
+   * @throws {@link PluginDataReadError} If the existing file was never loaded and still cannot be read.
+   * @throws If the existing file was never loaded and no recovery copy of it can be kept.
    * @throws {@link PluginDataSizeLimitExceededError} If the serialized data is larger than the limit.
    */
   public async saveData(data: unknown): Promise<void> {
@@ -275,7 +329,9 @@ export class PluginDataHandler implements DataHandler {
         }
       }
     }
+    await this.accountForStoredContent();
     await this.plugin.saveData(data);
+    this.isStoredContentAccountedFor = true;
   }
 
   /**
@@ -306,6 +362,43 @@ export class PluginDataHandler implements DataHandler {
     );
   }
 
+  /**
+   * Tells the user that `data.json` could not be read: a notice naming the plugin and the path, which stays until it is
+   * clicked, and the error in the console. A later report replaces the notice of an earlier one.
+   *
+   * @param error - The read error.
+   */
+  protected reportReadError(error: PluginDataReadError): void {
+    console.error(error);
+    this.readErrorNoticeComponent ??= new PluginNoticeComponent({
+      app: this.plugin.app,
+      pluginName: this.plugin.manifest.name
+    });
+    this.readErrorNoticeComponent.showNotice(
+      t(($) => $.obsidianLib.notices.dataFileUnreadable, { path: error.path }),
+      { shouldAutoHide: false }
+    );
+  }
+
+  private async accountForStoredContent(): Promise<void> {
+    const path = this.getDataFilePath();
+    if (this.isStoredContentAccountedFor || path === null) {
+      return;
+    }
+    const rawText = await this.readRawFile(path);
+    if (rawText === null) {
+      return;
+    }
+    const reason = isJson(rawText) ? SettingsRecoveryReason.LossyRewrite : SettingsRecoveryReason.InvalidJson;
+    const copy = await this.keepRecoveryCopy(path, rawText, reason);
+    if (copy === null) {
+      throw new Error(
+        `Plugin "${this.plugin.manifest.name}" (${this.plugin.manifest.id}): Refusing to save "${path}": the file holds data that was never loaded, and no recovery copy of it could be kept. Nothing was written.`
+      );
+    }
+    console.warn(`"${path}" held data that was never loaded. A recovery copy was kept on this device as "${copy.id}" before saving over it.`);
+  }
+
   private createError(operation: PluginDataOperation, sizeInBytes: number): PluginDataSizeLimitExceededError {
     return new PluginDataSizeLimitExceededError({
       maxSizeInBytes: this.maxSizeInBytes,
@@ -334,25 +427,53 @@ export class PluginDataHandler implements DataHandler {
     }
   }
 
-  private async keepRecoveryCopy(path: string, rawText: string): Promise<null | SettingsRecoveryCopy> {
+  private async keepRecoveryCopy(path: string, rawText: string, reason: SettingsRecoveryReason): Promise<null | SettingsRecoveryCopy> {
     if (this.recoveryStore === null) {
       return null;
     }
     try {
-      return await this.recoveryStore.keep({ path, rawText, reason: SettingsRecoveryReason.InvalidJson });
+      return await this.recoveryStore.keep({ path, rawText, reason });
     } catch (error) {
       console.error(new Error(`Could not keep a recovery copy of "${path}"`, { cause: error }));
       return null;
     }
   }
 
+  /**
+   * Reads the raw text of `data.json`.
+   *
+   * @param path - The path of the file.
+   * @returns The text, or `null` when the file is proven missing.
+   */
   private async readRawFile(path: string): Promise<null | string> {
     const adapter = this.plugin.app.vault.adapter;
     try {
-      return await adapter.exists(path) ? await adapter.read(path) : null;
-    } catch {
-      // Unreadable is not unparseable: Obsidian's own answer stands, as before this check.
-      return null;
+      return await retryOnFileSystemTimeout({
+        operationFunction: async () => {
+          // Never `exists`: it answers `false` for a locked or denied file too.
+          const stat = await adapter.stat(path);
+          if (stat === null) {
+            return null;
+          }
+          if (stat.size > this.maxSizeInBytes) {
+            throw this.createError(PluginDataOperation.Load, stat.size);
+          }
+          return await adapter.read(path);
+        },
+        operationName: `Read '${path}'`
+      });
+    } catch (error) {
+      if (error instanceof PluginDataSizeLimitExceededError) {
+        throw error;
+      }
+      const readError = new PluginDataReadError({
+        cause: error,
+        path,
+        pluginId: this.plugin.manifest.id,
+        pluginName: this.plugin.manifest.name
+      });
+      this.reportReadError(readError);
+      throw readError;
     }
   }
 }
@@ -402,6 +523,45 @@ export class PluginDataParseError extends Error {
     this.pluginId = params.pluginId;
     this.pluginName = params.pluginName;
     this.recoveryCopy = params.recoveryCopy;
+  }
+}
+
+/**
+ * Thrown when a plugin's `data.json` could not be read and is not proven missing: locked by another program, denied, or
+ * the vault stayed too busy to answer.
+ *
+ * The file is never touched when this is thrown.
+ */
+export class PluginDataReadError extends Error {
+  /**
+   * The path of the plugin's `data.json`.
+   */
+  public readonly path: string;
+
+  /**
+   * The `manifest.id` of the plugin.
+   */
+  public readonly pluginId: string;
+
+  /**
+   * The `manifest.name` of the plugin.
+   */
+  public readonly pluginName: string;
+
+  /**
+   * Creates a {@link PluginDataReadError}.
+   *
+   * @param params - The parameters for the error.
+   */
+  public constructor(params: PluginDataReadErrorConstructorParams) {
+    super(
+      `Plugin "${params.pluginName}" (${params.pluginId}): "${params.path}" could not be read. The file was left untouched.`,
+      { cause: params.cause }
+    );
+    this.name = 'PluginDataReadError';
+    this.path = params.path;
+    this.pluginId = params.pluginId;
+    this.pluginName = params.pluginName;
   }
 }
 
@@ -465,5 +625,14 @@ export class PluginDataSizeLimitExceededError extends Error {
     this.pluginId = params.pluginId;
     this.pluginName = params.pluginName;
     this.sizeInBytes = params.sizeInBytes;
+  }
+}
+
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
   }
 }

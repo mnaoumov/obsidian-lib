@@ -27,8 +27,10 @@ import {
   PluginDataHandler,
   PluginDataOperation,
   PluginDataParseError,
+  PluginDataReadError,
   PluginDataSizeLimitExceededError
 } from './data-handler.ts';
+import { FILE_SYSTEM_TIMEOUT_MESSAGE } from './file-system-timeout.ts';
 import {
   LocalSettingsRecoveryStore,
   SettingsRecoveryReason
@@ -76,7 +78,7 @@ function createPlugin(params: FakePluginParams = {}): FakePluginResult {
     if (params.statError) {
       return Promise.reject(params.statError);
     }
-    const fileSize = params.fileSize ?? null;
+    const fileSize = params.fileSize ?? params.fileText?.length ?? null;
     return Promise.resolve(fileSize === null ? null : { ctime: 0, mtime: 0, size: fileSize, type: 'file' });
   });
   const fileText = params.fileText ?? null;
@@ -85,7 +87,6 @@ function createPlugin(params: FakePluginParams = {}): FakePluginResult {
       appId: 'vault-id',
       vault: {
         adapter: {
-          exists: vi.fn(() => Promise.resolve(fileText !== null)),
           read: vi.fn(() => fileText === null ? Promise.reject(new Error('ENOENT')) : Promise.resolve(fileText)),
           stat
         }
@@ -304,12 +305,6 @@ describe('PluginDataHandler', () => {
       await expect(new PluginDataHandler(plugin).loadData()).resolves.toStrictEqual({ a: 1 });
     });
 
-    it('should answer as Obsidian did when the file cannot be read', async () => {
-      const { plugin } = createPlugin({ loadedData: undefined });
-      vi.mocked(plugin.app.vault.adapter.exists).mockRejectedValue(new Error('EACCES'));
-      await expect(new PluginDataHandler(plugin).loadData()).resolves.toBeUndefined();
-    });
-
     it('should answer as Obsidian did when the manifest has no folder', async () => {
       const { plugin } = createPlugin({ fileText: '{', loadedData: undefined, manifestFolder: undefined });
       await expect(new PluginDataHandler(plugin).loadData()).resolves.toBeUndefined();
@@ -344,6 +339,163 @@ describe('PluginDataHandler', () => {
       expect(consoleError).toHaveBeenCalledTimes(2);
       expect(showNotice).toHaveBeenNthCalledWith(1, expect.stringMatching(/p\/data\.json.*left untouched\.$/u));
       expect(showNotice).toHaveBeenNthCalledWith(2, expect.stringMatching(/p\/data\.json.*copy of it was kept on this device/u));
+    });
+  });
+
+  describe('unreadable data.json', () => {
+    const PATH = 'config-folder/plugins/foo/data.json';
+
+    class QuietPluginDataHandler extends PluginDataHandler {
+      public readonly reported: PluginDataReadError[] = [];
+
+      protected override reportReadError(error: PluginDataReadError): void {
+        this.reported.push(error);
+      }
+    }
+
+    it('should throw, instead of answering "missing", when the file cannot be read', async () => {
+      const { plugin, written } = createPlugin({ fileText: '{"a": 1}', loadedData: undefined });
+      const cause = new Error('EPERM');
+      vi.mocked(plugin.app.vault.adapter.read).mockRejectedValue(cause);
+      const handler = new QuietPluginDataHandler(plugin);
+
+      const promise = handler.loadData();
+
+      await expect(promise).rejects.toMatchObject({ cause, name: 'PluginDataReadError', path: PATH, pluginId: 'foo', pluginName: 'Foo' });
+      await expect(promise).rejects.toThrow(/Foo.*foo.*data\.json.*could not be read.*left untouched/u);
+      expect(handler.reported).toHaveLength(1);
+      expect(written).toStrictEqual([]);
+    });
+
+    it('should throw, instead of answering "missing", when the file cannot be examined', async () => {
+      const { plugin } = createPlugin({ loadedData: undefined, statError: new Error('EPERM') });
+      await expect(new QuietPluginDataHandler(plugin).loadData()).rejects.toBeInstanceOf(PluginDataReadError);
+    });
+
+    it('should answer as Obsidian did when the file is proven missing', async () => {
+      const { plugin } = createPlugin({ loadedData: undefined });
+      await expect(new QuietPluginDataHandler(plugin).loadData()).resolves.toBeUndefined();
+    });
+
+    it('should read the file again when the busy vault made Obsidian answer undefined', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'warn').mockImplementation(noop);
+      try {
+        const { plugin } = createPlugin({ fileText: '{"a": 1}', loadedData: undefined });
+        vi.mocked(plugin.app.vault.adapter.read).mockRejectedValueOnce(new Error(FILE_SYSTEM_TIMEOUT_MESSAGE));
+        const promise = new QuietPluginDataHandler(plugin).loadData();
+        await vi.advanceTimersByTimeAsync(500);
+        await expect(promise).resolves.toStrictEqual({ a: 1 });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('should throw, instead of answering "missing", when the vault stays busy', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'warn').mockImplementation(noop);
+      try {
+        const { plugin } = createPlugin({ fileText: '{"a": 1}', loadedData: undefined });
+        const cause = new Error(FILE_SYSTEM_TIMEOUT_MESSAGE);
+        vi.mocked(plugin.app.vault.adapter.read).mockRejectedValue(cause);
+        const expectation = expect(new QuietPluginDataHandler(plugin).loadData()).rejects.toMatchObject({ cause, name: 'PluginDataReadError' });
+        await vi.advanceTimersByTimeAsync(7500);
+        await expectation;
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('should refuse an oversized file whose size the first check could not read', async () => {
+      const { plugin, stat } = createPlugin({ fileSize: 101, fileText: '{', loadedData: undefined });
+      stat.mockRejectedValueOnce(new Error('EPERM'));
+      await expect(new QuietPluginDataHandler(plugin, { maxSizeInBytes: 100 }).loadData()).rejects.toBeInstanceOf(PluginDataSizeLimitExceededError);
+      expect(plugin.app.vault.adapter.read).not.toHaveBeenCalled();
+    });
+
+    it('should report the failure in a notice that stays, replacing its own earlier one, and in the console', async () => {
+      const { plugin } = createPlugin({ fileText: '{}', loadedData: undefined });
+      vi.mocked(plugin.app.vault.adapter.read).mockRejectedValue(new Error('EPERM'));
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(noop);
+      const showNotice = vi.spyOn(PluginNoticeComponent.prototype, 'showNotice').mockImplementation(() => castTo<Notice>({}));
+      showNotice.mockClear();
+      const handler = new PluginDataHandler(plugin);
+
+      await expect(handler.loadData()).rejects.toThrow();
+      await expect(handler.loadData()).rejects.toThrow();
+
+      expect(consoleError).toHaveBeenCalledTimes(2);
+      expect(showNotice).toHaveBeenCalledWith(expect.stringMatching(/data\.json could not be read.*left untouched/u), { shouldAutoHide: false });
+      expect(showNotice.mock.contexts[0]).toBe(showNotice.mock.contexts[1]);
+    });
+
+    describe('a save over content that was never loaded', () => {
+      it.each([
+        ['{"follow": false}', SettingsRecoveryReason.LossyRewrite],
+        ['{"follow":', SettingsRecoveryReason.InvalidJson]
+      ])('should keep a copy of %s once, then save', async (rawText, reason) => {
+        const { plugin, written } = createPlugin({ fileText: rawText });
+        const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(noop);
+        const recoveryStore = new MemoryRecoveryStore();
+        const handler = new QuietPluginDataHandler(plugin, { recoveryStore });
+
+        await handler.saveData({ follow: true });
+        await handler.saveData({ follow: 1 });
+
+        expect(recoveryStore.copies).toStrictEqual([expect.objectContaining({ path: PATH, rawText, reason })]);
+        expect(consoleWarn).toHaveBeenCalledOnce();
+        expect(written).toStrictEqual([{ follow: true }, { follow: 1 }]);
+      });
+
+      it('should refuse the save when no copy can be kept', async () => {
+        const { plugin, written } = createPlugin({ fileText: '{"follow": false}' });
+        const handler = new QuietPluginDataHandler(plugin, { recoveryStore: null });
+        await expect(handler.saveData({ follow: true })).rejects.toThrow(/Refusing to save.*never loaded.*Nothing was written/u);
+        expect(written).toStrictEqual([]);
+      });
+
+      it('should refuse the save while the file still cannot be read', async () => {
+        const { plugin, written } = createPlugin({ fileText: '{"follow": false}', loadedData: undefined });
+        vi.mocked(plugin.app.vault.adapter.read).mockRejectedValue(new Error('EPERM'));
+        const handler = new QuietPluginDataHandler(plugin);
+        await expect(handler.loadData()).rejects.toThrow();
+        await expect(handler.saveData({ follow: true })).rejects.toBeInstanceOf(PluginDataReadError);
+        expect(written).toStrictEqual([]);
+      });
+
+      it('should keep a copy of a file that appeared after the load found none', async () => {
+        const { plugin, stat, written } = createPlugin({ fileText: '{"follow": false}', loadedData: null });
+        vi.spyOn(console, 'warn').mockImplementation(noop);
+        stat.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+        const recoveryStore = new MemoryRecoveryStore();
+        const handler = new QuietPluginDataHandler(plugin, { recoveryStore });
+
+        await expect(handler.loadData()).resolves.toBeNull();
+        await handler.saveData({ follow: true });
+
+        expect(recoveryStore.copies).toHaveLength(1);
+        expect(written).toStrictEqual([{ follow: true }]);
+      });
+
+      it('should keep no further copy after a load, or after a load that kept one', async () => {
+        const recoveryStore = new MemoryRecoveryStore();
+        const loaded = createPlugin({ fileText: '{"a": 1}', loadedData: { a: 1 } });
+        const loadedHandler = new QuietPluginDataHandler(loaded.plugin, { recoveryStore });
+        await loadedHandler.loadData();
+        await loadedHandler.saveData({ a: 2 });
+        expect(recoveryStore.copies).toHaveLength(0);
+
+        class QuietParseHandler extends QuietPluginDataHandler {
+          protected override reportParseError(): void {
+            noop();
+          }
+        }
+        const damaged = createPlugin({ fileText: '{', loadedData: undefined });
+        const damagedHandler = new QuietParseHandler(damaged.plugin, { recoveryStore });
+        await expect(damagedHandler.loadData()).rejects.toBeInstanceOf(PluginDataParseError);
+        await damagedHandler.saveData({ a: 2 });
+        expect(recoveryStore.copies).toHaveLength(1);
+      });
     });
   });
 });
