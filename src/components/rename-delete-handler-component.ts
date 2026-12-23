@@ -460,18 +460,20 @@ class DeleteProtectionPatchComponent extends MonkeyAroundComponent {
     this.registerMethodPatch<Vault, 'delete'>({
       $object: Vault.prototype,
       methodName: 'delete',
-      patchHandler: ({ fallback, originalArguments: [file, force], originalMethodBound }) =>
-        this.handleDeletion(file, fallback, async (abstractFile) => {
+      patchHandler: async ({ fallback, originalArguments: [file, force], originalMethodBound }) => {
+        await this.handleDeletion(file, fallback, async (abstractFile) => {
           await originalMethodBound(abstractFile, force);
-        })
+        });
+      }
     });
     this.registerMethodPatch<Vault, 'trash'>({
       $object: Vault.prototype,
       methodName: 'trash',
-      patchHandler: ({ fallback, originalArguments: [file, system], originalMethodBound }) =>
-        this.handleDeletion(file, fallback, async (abstractFile) => {
+      patchHandler: async ({ fallback, originalArguments: [file, system], originalMethodBound }) => {
+        await this.handleDeletion(file, fallback, async (abstractFile) => {
           await originalMethodBound(abstractFile, system);
-        })
+        });
+      }
     });
   }
 
@@ -532,40 +534,43 @@ class DeleteProtectionPatchComponent extends MonkeyAroundComponent {
   /**
    * Decides whether a deletion needs protecting and, if so, replaces it with a protected replay.
    *
+   * @typeParam Result - What the intercepted method resolves to.
    * @param file - The abstract file being deleted.
    * @param fallback - Invokes the intercepted method unchanged.
    * @param deleteAbstractFile - Deletes a single abstract file through the intercepted method's unpatched original.
-   * @returns A {@link Promise} that resolves when the deletion is done.
+   * @returns A {@link Promise} that resolves to the intercepted method's own answer when it ran unchanged, and
+   * otherwise to whether the folder is gone.
    */
-  private handleDeletion(
+  private handleDeletion<Result>(
     file: TAbstractFile,
-    fallback: () => Promise<void>,
+    fallback: () => Promise<Result>,
     deleteAbstractFile: (abstractFile: TAbstractFile) => Promise<void>
-  ): Promise<void> {
+  ): Promise<boolean | Result> {
     return this.shouldConsiderFolder(file) ? this.replayFolderDeletion(file, fallback, deleteAbstractFile) : fallback();
   }
 
   /**
    * Deletes the folder while keeping whatever inside it is still referenced from outside.
    *
+   * @typeParam Result - What the intercepted method resolves to.
    * @param folder - The folder being deleted.
    * @param fallback - Invokes the intercepted method unchanged.
    * @param deleteAbstractFile - Deletes a single abstract file through the intercepted method's unpatched original.
-   * @returns A {@link Promise} that resolves when the deletion is done.
+   * @returns A {@link Promise} that resolves to the intercepted method's own answer when it ran unchanged, and
+   * otherwise to whether the folder is gone.
    */
-  private async replayFolderDeletion(
+  private async replayFolderDeletion<Result>(
     folder: TFolder,
-    fallback: () => Promise<void>,
+    fallback: () => Promise<Result>,
     deleteAbstractFile: (abstractFile: TAbstractFile) => Promise<void>
-  ): Promise<void> {
+  ): Promise<boolean | Result> {
     const settings = this.settingsManager.getSettings();
     const deletedNotePaths = this.collectDeletedNotePaths(folder, settings);
     const stillUsedAttachmentPaths = await this.findStillUsedAttachmentPaths(folder, deletedNotePaths, settings);
 
     if (stillUsedAttachmentPaths.length === 0) {
       getObsidianLibDebugger('RenameDeleteHandler:deleteProtection')(`Nothing to protect in ${folder.path}; deleting it as usual.`);
-      await fallback();
-      return;
+      return await fallback();
     }
 
     getObsidianLibDebugger('RenameDeleteHandler:deleteProtection')(
@@ -596,6 +601,12 @@ class DeleteProtectionPatchComponent extends MonkeyAroundComponent {
     } finally {
       this.replayedFolderPaths.delete(folder.path);
     }
+
+    /*
+     * `FileManager.trashFile` answers whether the folder was removed, and Obsidian's own delete flow stops on
+     * anything but `true`. Asked of the disk, because a failed move to the system trash does not throw.
+     */
+    return !await this.app.vault.exists(folder.path);
   }
 
   private rescueStillUsedFile(rescueParams: RescueStillUsedFileParams): Promise<boolean> {

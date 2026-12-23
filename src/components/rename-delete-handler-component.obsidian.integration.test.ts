@@ -91,6 +91,7 @@ interface FolderDeletionResult {
   readonly hasSourceFolder: boolean;
   readonly hasSourceNote: boolean;
   readonly hasUnsharedAttachment: boolean;
+  readonly trashFileResult: boolean | null;
 }
 
 /**
@@ -791,9 +792,10 @@ describe('rename-delete-handler', () => {
                 throw new Error(`${SRC_FOLDER} not found`);
               }
 
+              let trashFileResult: boolean | null = null;
               switch (primitive) {
                 case 'trashFile': {
-                  await app.fileManager.trashFile(srcFolder);
+                  trashFileResult = await app.fileManager.trashFile(srcFolder);
                   break;
                 }
                 case 'vaultDelete': {
@@ -818,7 +820,8 @@ describe('rename-delete-handler', () => {
                 hasSharedAttachment: app.vault.getAbstractFileByPath(SHARED_ATTACHMENT) !== null,
                 hasSourceFolder: app.vault.getAbstractFileByPath(SRC_FOLDER) !== null,
                 hasSourceNote: app.vault.getAbstractFileByPath(SRC_NOTE) !== null,
-                hasUnsharedAttachment: app.vault.getAbstractFileByPath(UNSHARED_ATTACHMENT) !== null
+                hasUnsharedAttachment: app.vault.getAbstractFileByPath(UNSHARED_ATTACHMENT) !== null,
+                trashFileResult
               };
             } finally {
               // Unload first: while the handler is loaded its patch would protect the shared attachment from this cleanup too.
@@ -843,6 +846,9 @@ describe('rename-delete-handler', () => {
         // ...while everything nothing else references is deleted as it always was.
         expect(result.hasSourceNote).toBe(false);
         expect(result.hasUnsharedAttachment).toBe(false);
+
+        // The folder stayed, so Obsidian is told that it was not removed.
+        expect(result.trashFileResult).toBe(deletionPrimitive === 'trashFile' ? false : null);
       }
     );
 
@@ -891,7 +897,7 @@ describe('rename-delete-handler', () => {
               throw new Error(`${SRC_FOLDER} not found`);
             }
 
-            await app.fileManager.trashFile(srcFolder);
+            const trashFileResult = await app.fileManager.trashFile(srcFolder);
 
             return {
               hasAttachmentFolder: app.vault.getAbstractFileByPath(ATTACHMENT_FOLDER) !== null,
@@ -899,7 +905,8 @@ describe('rename-delete-handler', () => {
               hasSharedAttachment: false,
               hasSourceFolder: app.vault.getAbstractFileByPath(SRC_FOLDER) !== null,
               hasSourceNote: app.vault.getAbstractFileByPath(SRC_NOTE) !== null,
-              hasUnsharedAttachment: app.vault.getAbstractFileByPath(UNSHARED_ATTACHMENT) !== null
+              hasUnsharedAttachment: app.vault.getAbstractFileByPath(UNSHARED_ATTACHMENT) !== null,
+              trashFileResult
             };
           } finally {
             handlerComponent.unload();
@@ -916,6 +923,8 @@ describe('rename-delete-handler', () => {
       expect(result.hasAttachmentFolder).toBe(false);
       expect(result.hasSourceNote).toBe(false);
       expect(result.hasUnsharedAttachment).toBe(false);
+      // Obsidian's own delete flow stops when this is not `true`.
+      expect(result.trashFileResult).toBe(true);
     });
   });
 
@@ -980,7 +989,7 @@ describe('rename-delete-handler', () => {
             const noticeObserver = new MutationObserver((mutations) => {
               for (const mutation of mutations) {
                 for (const addedNode of mutation.addedNodes) {
-                  if (!addedNode.instanceOf(HTMLElement)) {
+                  if (!(addedNode instanceof HTMLElement)) {
                     continue;
                   }
 
@@ -1140,7 +1149,7 @@ describe('rename-delete-handler', () => {
           const noticeObserver = new MutationObserver((mutations) => {
             for (const mutation of mutations) {
               for (const addedNode of mutation.addedNodes) {
-                if (!addedNode.instanceOf(HTMLElement)) {
+                if (!(addedNode instanceof HTMLElement)) {
                   continue;
                 }
 
