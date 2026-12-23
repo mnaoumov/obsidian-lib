@@ -11,7 +11,9 @@ import type { CustomArrayDict } from '@obsidian-typings/obsidian-public-latest';
 import type {
   App,
   CachedMetadata,
+  Pos,
   Reference,
+  ReferenceCache,
   TAbstractFile
 } from 'obsidian';
 
@@ -319,6 +321,13 @@ interface AdvancedMetadataCacheBacklinksApi {
    *   module is off.
    */
   readonly getBacklinksForFileSafe: (pathOrFile: PathOrFile) => Promise<CustomArrayDict<Reference> | null>;
+}
+
+/**
+ * A position in a canvas metadata entry built by `Advanced Canvas`, which adds the id of the node the reference is in.
+ */
+interface CanvasEntryPos extends Pos {
+  readonly nodeId: string;
 }
 
 /**
@@ -700,7 +709,7 @@ export function getReferences(params: GetReferencesParams): Reference[] {
     const previousReference = ensureNonNullable(references[index - 1]);
 
     if (isReferenceCache(reference) && isReferenceCache(previousReference)) {
-      return reference.position.start.offset !== previousReference.position.start.offset;
+      return !isSameReferenceCache(reference, previousReference);
     }
 
     if (isFrontmatterLinkCache(reference) && isFrontmatterLinkCache(previousReference)) {
@@ -893,6 +902,11 @@ function findAdvancedMetadataCacheBacklinksApi(): AdvancedMetadataCacheBacklinks
   });
 }
 
+function getNodeId(position: CanvasEntryPos | Pos): null | string {
+  // An `in` check first, because reading a missing member of a consumer's test double can throw.
+  return 'nodeId' in position ? position.nodeId : null;
+}
+
 function getRegisteredFilesCounts(): Map<string, number> {
   return getObsidianLibState('registeredFilesCounts', new Map<string, number>()).value;
 }
@@ -909,6 +923,27 @@ function isNullableBacklinksDict(value: unknown): value is CustomArrayDict<Refer
       && Reflect.get(value, 'data') instanceof Map
       && typeof Reflect.get(value, 'get') === 'function'
       && typeof Reflect.get(value, 'keys') === 'function');
+}
+
+/**
+ * Checks whether two references are one and the same reference reported twice.
+ *
+ * A start offset alone does not tell them apart outside a note: `Advanced Canvas` gives every link of a canvas's
+ * text nodes start offset 0, stores the node index as the end offset and adds the node id to the position. Links of
+ * one text node share even all of that, so the link and its original text are compared too.
+ *
+ * @param reference - The reference.
+ * @param otherReference - The other reference.
+ * @returns Whether the references are the same.
+ */
+function isSameReferenceCache(reference: ReferenceCache, otherReference: ReferenceCache): boolean {
+  const position = reference.position;
+  const otherPosition = otherReference.position;
+  return position.start.offset === otherPosition.start.offset
+    && position.end.offset === otherPosition.end.offset
+    && reference.link === otherReference.link
+    && reference.original === otherReference.original
+    && getNodeId(position) === getNodeId(otherPosition);
 }
 
 function parseExternalBodyLinks(content: string, cache: CachedMetadata): ParseLinkReference[] {
