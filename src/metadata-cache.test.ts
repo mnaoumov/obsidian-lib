@@ -235,6 +235,23 @@ function createMockApp(): App {
   });
 }
 
+/**
+ * Makes a reference in the shape `Advanced Canvas` 7.1.4 gives the links of a canvas text node.
+ *
+ * @param link - The link target.
+ * @param nodeId - The id of the canvas node.
+ * @param nodeIndex - The index of the canvas node, which that plugin stores as the end offset.
+ * @returns The reference.
+ */
+function makeCanvasEntryReferenceCache(link: string, nodeId: string, nodeIndex: number): ReferenceCache {
+  const position = {
+    end: { col: 1, line: 0, offset: nodeIndex },
+    nodeId,
+    start: { col: 1, line: 0, offset: 0 }
+  };
+  return { link, original: `[[${link}]]`, position };
+}
+
 function makeFrontmatterLink(original: string, key: string): FrontmatterLinkCache {
   return strictProxy<FrontmatterLinkCacheEx>({
     displayText: original,
@@ -344,6 +361,48 @@ describe('getReferences', () => {
     const cache: CachedMetadata = { links: [reference1, reference2] };
     const result = getReferences({ cache });
     expect(result).toHaveLength(2);
+  });
+
+  it('should keep canvas references that share a start offset but belong to different nodes', () => {
+    const reference1 = makeCanvasEntryReferenceCache('note1', 'node1', 0);
+    const reference2 = makeCanvasEntryReferenceCache('note2', 'node2', 1);
+    const result = getReferences({ cache: { links: [reference1, reference2] } });
+    expect(result).toEqual([reference1, reference2]);
+  });
+
+  it('should keep the same link of two canvas nodes', () => {
+    const reference1 = makeCanvasEntryReferenceCache('note', 'node1', 0);
+    const reference2 = makeCanvasEntryReferenceCache('note', 'node2', 1);
+    const result = getReferences({ cache: { links: [reference1, reference2] } });
+    expect(result).toEqual([reference1, reference2]);
+  });
+
+  it('should keep the same link of two canvas nodes that differ only in the node id', () => {
+    const reference1 = makeCanvasEntryReferenceCache('note', 'node1', 0);
+    const reference2 = makeCanvasEntryReferenceCache('note', 'node2', 0);
+    const result = getReferences({ cache: { links: [reference1, reference2] } });
+    expect(result).toEqual([reference1, reference2]);
+  });
+
+  it('should keep different links of one canvas node, which share their whole position', () => {
+    const reference1 = makeCanvasEntryReferenceCache('note1', 'node1', 0);
+    const reference2 = makeCanvasEntryReferenceCache('note2', 'node1', 0);
+    const result = getReferences({ cache: { links: [reference1, reference2] } });
+    expect(result).toEqual([reference1, reference2]);
+  });
+
+  it('should keep a link and an embed of the same note in one canvas node', () => {
+    const link = makeCanvasEntryReferenceCache('note', 'node1', 0);
+    const embed: ReferenceCache = { ...link, original: '![[note]]' };
+    const result = getReferences({ cache: { embeds: [embed], links: [link] } });
+    expect(result).toEqual([link, embed]);
+  });
+
+  it('should deduplicate canvas references that are the same in every part', () => {
+    const reference1 = makeCanvasEntryReferenceCache('note', 'node1', 0);
+    const reference2 = makeCanvasEntryReferenceCache('note', 'node1', 0);
+    const result = getReferences({ cache: { links: [reference1, reference2] } });
+    expect(result).toEqual([reference1]);
   });
 
   it('should deduplicate frontmatter links with same key and no offsets', () => {
