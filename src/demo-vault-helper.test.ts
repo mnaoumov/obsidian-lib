@@ -240,9 +240,9 @@ function createApp(options: CreateAppOptions = {}): AppMock {
     manifests[DEMOED_PLUGIN_ID] = strictProxy<PluginManifest>({ id: DEMOED_PLUGIN_ID, name: DEMOED_PLUGIN_NAME });
   }
   // Like Obsidian's own, a successful install registers the plugin's manifest.
-  const installPlugin = vi.fn<App['plugins']['installPlugin']>().mockImplementation((_repo, _version, manifest) => {
+  const checkInstallPlugin = vi.fn<App['plugins']['installPlugin']>().mockImplementation((_repo, _version, manifest) => {
     manifests[manifest.id] = manifest;
-    return noopAsync();
+    return Promise.resolve(true);
   });
 
   // Empty, with the same null-prototype treatment as `manifests`: the bootstrap configures CodeScript
@@ -266,7 +266,7 @@ function createApp(options: CreateAppOptions = {}): AppMock {
       disablePluginAndSave,
       enabledPlugins,
       enablePluginAndSave: checkEnablePluginAndSave,
-      installPlugin,
+      installPlugin: checkInstallPlugin,
       manifests,
       plugins
     }),
@@ -285,7 +285,7 @@ function createApp(options: CreateAppOptions = {}): AppMock {
     app,
     disablePluginAndSave,
     enablePluginAndSave: checkEnablePluginAndSave,
-    installPlugin,
+    installPlugin: checkInstallPlugin,
     localStorage,
     saveLocalStorage,
     settingClose

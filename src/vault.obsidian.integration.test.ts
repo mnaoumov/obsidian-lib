@@ -37,13 +37,13 @@ describe('deleteEmptyFolder', () => {
         const hierarchyParentPath = `${rootPath}/parent`;
         const hierarchyChildPath = `${hierarchyParentPath}/child`;
 
-        const originalTrashFile = app.fileManager.trashFile.bind(app.fileManager);
+        const checkOriginalTrashFile = app.fileManager.trashFile.bind(app.fileManager);
         let trashFileCallCount = 0;
         // Obsidian-typings declares several trashFile overloads, which no single arrow function can be assigned to.
         Object.assign(app.fileManager, {
-          trashFile: async (file: Parameters<typeof originalTrashFile>[0]): ReturnType<typeof originalTrashFile> => {
+          trashFile: async (file: Parameters<typeof checkOriginalTrashFile>[0]): ReturnType<typeof checkOriginalTrashFile> => {
             trashFileCallCount++;
-            await originalTrashFile(file);
+            return await checkOriginalTrashFile(file);
           }
         });
 
@@ -69,7 +69,7 @@ describe('deleteEmptyFolder', () => {
           };
         } finally {
           // Not an assignment, which require-atomic-updates reads as racing the awaits above: nothing else patches it here.
-          Object.assign(app.fileManager, { trashFile: originalTrashFile });
+          Object.assign(app.fileManager, { trashFile: checkOriginalTrashFile });
           await adapter.rmdir(rootPath, true);
         }
       }

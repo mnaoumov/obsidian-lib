@@ -62,13 +62,6 @@
       "check": null,
       "manualCheck": "Re-evaluate the inherited override against npm audit and Webdriver's dependency ranges. Remove when all parents admit the patched version."
     },
-    "dprint": {
-      "section": "devDependencies",
-      "why": "Holds dprint on 0.66.3, the release @mnaoumov/typescript-dev-toolkit holds (its 15.5.0 still depends on dprint 0.66.3), so this repository formats exactly as the toolkit does. The hold began with GHSA-fxr8-mv7q-6p94 (critical, 2026-12-21), malware in the @dprint/darwin-x64 0.67.1 binary; that advisory names 0.67.1 only, and 0.67.2 (2026-12-21) is outside it, so what keeps the pin now is the toolkit holding the same version.",
-      "check": "npm view @mnaoumov/typescript-dev-toolkit@latest dependencies.dprint",
-      "expect": "0.66.3",
-      "manualCheck": "When the toolkit moves its dprint, move this pin to the same version (check that no advisory covers it: npm audit passes), then re-run npm run format:check."
-    },
     "eslint-plugin-tsdoc": {
       "section": "overrides",
       "why": "A nested override, { \"minimatch\": \"^11.0.8\" }, clearing GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (minimatch <11.0.8) for the copy under eslint-plugin-tsdoc alone. eslint-plugin-tsdoc 0.5.4 pins @typescript-eslint/utils ~8.56.0, whose typescript-estree keeps minimatch 10 and calls only minimatch(filePath, pattern, { dot: true }), which minimatch 11 keeps. Scoped rather than global because other packages in the tree need minimatch 3 or 5, which the advisories do not cover.",
@@ -94,13 +87,6 @@
       "why": "https://github.com/advisories/GHSA-238p-pmpm-9mq7 is fixed in 0.18.2; micromark-extension-math still requests the vulnerable ^0.16.0 line. Used by development markdown linting.",
       "check": "npm view micromark-extension-math@latest dependencies.katex",
       "expect": "^0.16.0"
-    },
-    "obsidian-integration-testing": {
-      "section": "devDependencies",
-      "why": "The dev copy cannot float to 19 yet: @mnaoumov/obsidian-dev-toolkit peers @mnaoumov/obsidian-lib up to ^13, so npm installs the published 13.1.0 copy beside this source tree, and its peerOptional obsidian-integration-testing ^18.1.0 refuses 19.0.0 (ERESOLVE, 2026-12-10). This package's own peer already admits ^19.0.0, since 19.0.0 changed no library API.",
-      "check": "node -p \"require('./node_modules/@mnaoumov/obsidian-lib/package.json').peerDependencies['obsidian-integration-testing']\"",
-      "expect": "^18.1.0",
-      "manualCheck": "Float to ^19.0.0 once the obsidian-lib copy npm installs for the toolkit admits 19 (after the toolkit admits obsidian-lib 14), then run the gate and the desktop integration suite."
     },
     "parse5": {
       "section": "overrides",
@@ -128,13 +114,6 @@
       "why": "Keep transitive TOML parsers on a patched release; https://github.com/advisories/GHSA-r4xh-jqrq-34v2 affects versions through 1.8.0.",
       "check": null,
       "manualCheck": "Check all parent TOML parser ranges against npm audit; remove the override when every parent admits a patched release."
-    },
-    "ts-morph": {
-      "section": "devDependencies",
-      "why": "@mnaoumov/typescript-dev-toolkit 15.5.0 declares peerOptional ts-morph ^28.0.0, which excludes 29.x, so the caret range floated by the dependency sweep would not resolve (2026-12-22).",
-      "check": "npm view @mnaoumov/typescript-dev-toolkit@latest peerDependencies.ts-morph",
-      "expect": "^28.0.0",
-      "manualCheck": "Float back to a caret range once @mnaoumov/typescript-dev-toolkit admits ts-morph 29, then run the build."
     },
     "typedoc": {
       "section": "overrides",

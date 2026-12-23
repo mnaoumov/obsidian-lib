@@ -198,7 +198,7 @@ describe('PluginGateComponent conflicts', () => {
         }
 
         function countSurfaceTabs(): number {
-          return app.setting.pluginTabs.filter((tab) => createdTabs.includes(tab)).length;
+          return app.setting.pluginTabs.filter((tab) => createdTabs.some((createdTab) => createdTab === tab)).length;
         }
 
         const gate = new PluginGateComponent({
