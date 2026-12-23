@@ -28,7 +28,7 @@ A `FormData` body is encoded as `multipart/form-data` and gets the `Content-Type
 
 The URL is checked before anything is sent: one that does not parse, or whose protocol is not `http:` or `https:` (an `app://` resource URL, a missing scheme), rejects at once with a `TypeError`, where `requestUrl` would never settle.
 
-An abort or a timeout rejects the promise at once with the signal's reason, a `TimeoutError` `DOMException` for the timeout. `requestUrl` itself cannot be cancelled, so the request still runs to its end in the background and its result is dropped. Use `requestUrlStream` on desktop when the request itself has to stop.
+An abort or a timeout rejects the promise at once with the signal's reason, a `TimeoutError` `DOMException` for the timeout. `requestUrl` itself cannot be cancelled, so the request still runs to its end in the background and its result is dropped. When the request itself has to stop, see [Cancel a request for real](#cancel-a-request-for-real).
 
 ## `RequestUrlError`
 
@@ -72,7 +72,7 @@ for (;;) {
 
 On desktop the request goes through `node:http` / `node:https`: the body arrives as the server sends it, an abort really closes the connection, and redirects are followed the way `fetch` follows them. Node does not read the system proxy settings or certificate store, so on a machine that reaches the internet only through a proxy, or that intercepts TLS with its own root certificate, use `requestUrlEx` instead.
 
-On mobile there is no way to stream, so it falls back to `requestUrl` and the whole body arrives as one chunk. Code written against the stream works on both.
+On mobile it goes through `requestUrl` and the whole body arrives as one chunk, unless [`shouldTryFetchFirst`](#cancel-a-request-for-real) is on and the server allows Obsidian's origin. Code written against the stream works either way.
 
 ## `createRequestUrlFetch`
 
@@ -88,4 +88,48 @@ const client = new ApiClient({
 });
 ```
 
-`shouldStream: true` builds each response on `requestUrlStream`, which an SDK that streams its answers needs; leave it off to buffer each response through `requestUrlEx`. `timeoutInMilliseconds` applies to every request, on top of the request's own signal.
+`shouldStream: true` builds each response on `requestUrlStream`, which an SDK that streams its answers needs; leave it off to buffer each response through `requestUrlEx`. `timeoutInMilliseconds` applies to every request, on top of the request's own signal, and `shouldTryFetchFirst` works as described below.
+
+## Cancel a request for real
+
+An abort or a timeout always rejects your promise at once. Whether the request itself stops, so that the server can stop working on it, depends on what carries it:
+
+| Helper | Desktop | Mobile |
+| --- | --- | --- |
+| `requestUrlEx` | runs on | runs on |
+| `requestUrlEx` with `shouldTryFetchFirst` | stops, if the server allows the origin | stops, if the server allows the origin |
+| `requestUrlStream` | stops | runs on |
+| `requestUrlStream` with `shouldTryFetchFirst` | stops | stops, if the server allows the origin |
+
+`createRequestUrlFetch` follows the `requestUrlStream` rows with `shouldStream: true`, and the `requestUrlEx` rows without it.
+
+`shouldTryFetchFirst: true` sends the request through the web view's own `fetch`, and through `requestUrl` only when `fetch` fails. It suits a server you or the user control, such as a model running on the local network:
+
+```ts
+import { requestUrlStream } from '@mnaoumov/obsidian-lib/request-url';
+
+const abortController = new AbortController();
+
+const response = await requestUrlStream({
+  abortSignal: abortController.signal,
+  body: JSON.stringify({ model: 'my-model', prompt: 'Hello' }),
+  contentType: 'application/json',
+  method: 'POST',
+  shouldTryFetchFirst: true,
+  url: 'http://192.168.1.10:11434/api/generate'
+});
+
+// Closes the connection.
+abortController.abort();
+```
+
+The server has to allow Obsidian's origin through CORS. The origin is `app://obsidian.md` on desktop and `http://localhost` on Android, both read from the `Origin` header a test server received. On iOS, Obsidian's own scripts load from `capacitor://localhost`, so expect that origin there, but it was not measured: log `window.location.origin` on the device to be sure. Ollama allows the first two by default, and takes more in its `OLLAMA_ORIGINS` environment variable (read from its source in December 2026). LM Studio refuses every origin until its "Enable CORS" switch is on (its documentation, same month).
+
+It is off by default because it has a price:
+
+- `fetch` does not say why it failed, so every failure is tried again through `requestUrl`. Against a server that does not allow the origin, each request costs one more round trip.
+- A `POST` that a browser sends without asking the server first (a form, plain text, or no content type) skips `fetch`, because the server could act on it before `fetch` fails, and the second try would repeat it. Send JSON with `contentType: 'application/json'` to have it tried through `fetch`.
+- Any other request can still arrive twice if the connection breaks before the response starts.
+- `fetch` hides response headers that the server does not list in `Access-Control-Expose-Headers`, and ignores request headers a web page may not set, such as `User-Agent`.
+
+When the server does not allow the origin and the request has to go through `requestUrl`, nothing on the client can stop it. Call the server's own cancel endpoint if it has one, or ask for less work per request, for example a limit on the tokens a model generates. A short `timeoutInMilliseconds` frees your plugin, not the server.
