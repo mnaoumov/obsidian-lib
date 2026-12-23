@@ -46,7 +46,10 @@ import {
   setTooltip
 } from 'obsidian';
 
-import type { CommandHandlerComponent } from '../command-handlers/command-handler-component.ts';
+import type {
+  CommandHandlerComponent,
+  PaletteCommandInfo
+} from '../command-handlers/command-handler-component.ts';
 import type { CommandSwitches } from '../command-handlers/command-switches.ts';
 import type {
   PluginSettingsComponentBase,
@@ -498,11 +501,11 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
 
   private _isOpen = false;
   private changelogNoticeController: ChangelogNoticeController | null = null;
+  private commandsSubscription: DisposableEx | null = null;
   private commandSwitchesController: CommandSwitchesController | null = null;
   private readonly component: PluginSettingsTabEventsComponent<PluginSettings>;
   private currentRenderComponent: ComponentEx | null = null;
-  private menuCommandsSubscription: DisposableEx | null = null;
-  private readonly refreshMenuCommandsDebounced: Debouncer<[], void>;
+  private readonly refreshCommandsDebounced: Debouncer<[], void>;
   private readonly saveSettingsDebounced: Debouncer<[], void>;
 
   private get pluginSettings(): ReadonlyPluginSettings<PluginSettings> {
@@ -523,7 +526,7 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
       this.saveSettingsDebounceTimeoutInMilliseconds
     );
     // No delay: the timer only turns a batch of commands registered or removed together into one refresh.
-    this.refreshMenuCommandsDebounced = debounce(() => {
+    this.refreshCommandsDebounced = debounce(() => {
       this.refresh();
     }, 0);
     this.component = new PluginSettingsTabEventsComponent<PluginSettings>({
@@ -571,8 +574,8 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
       defaultShouldAddCommandsToSubmenu: params.defaultShouldAddCommandsToSubmenu,
       pluginSettingsComponent: castTo<PluginSettingsComponentBase<object>>(this.pluginSettingsComponent)
     });
-    this.menuCommandsSubscription = this.commandSwitchesController.onMenuCommandsChanged(() => {
-      this.refreshMenuCommandsDebounced();
+    this.commandsSubscription = this.commandSwitchesController.onCommandsChanged(() => {
+      this.refreshCommandsDebounced();
     });
     return this.commandSwitchesController;
   }
@@ -806,9 +809,9 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
    */
   public detachCommandSwitches(): void {
     this.commandSwitchesController = null;
-    this.menuCommandsSubscription?.dispose();
-    this.menuCommandsSubscription = null;
-    this.refreshMenuCommandsDebounced.cancel();
+    this.commandsSubscription?.dispose();
+    this.commandsSubscription = null;
+    this.refreshCommandsDebounced.cancel();
   }
 
   /**
@@ -1130,6 +1133,11 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
             });
           });
           setting.addButton((button) => {
+            button.setButtonText(t(($) => $.obsidianLib.commandSwitches.hideAllInPalette)).onClick(() => {
+              this.saveCommandSwitchesAndRefresh(() => controller.hideAllInPalette());
+            });
+          });
+          setting.addButton((button) => {
             button.setButtonText(t(($) => $.obsidianLib.commandSwitches.reset)).onClick(() => {
               this.saveCommandSwitchesAndRefresh(() => controller.reset());
             });
@@ -1149,6 +1157,21 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
         }
       }))
     ];
+  }
+
+  private commandSwitchesSections(controller: CommandSwitchesController): LibrarySection[] {
+    const paletteCommands = controller.getPaletteCommands();
+    return [
+      { heading: t(($) => $.obsidianLib.commandSwitches.heading), rows: this.commandSwitchesRows(controller) },
+      {
+        heading: t(($) => $.obsidianLib.commandSwitches.paletteHeading),
+        rows: this.paletteCommandRows(controller, paletteCommands.filter((paletteCommand) => !paletteCommand.isCommunityCommand))
+      },
+      {
+        heading: t(($) => $.obsidianLib.commandSwitches.communityPaletteHeading),
+        rows: this.paletteCommandRows(controller, paletteCommands.filter((paletteCommand) => paletteCommand.isCommunityCommand))
+      }
+    ].filter((section) => section.rows.length > 0);
   }
 
   private async copyRecoveryCopyText(copy: SettingsRecoveryCopy): Promise<void> {
@@ -1201,7 +1224,7 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
   private getLibrarySections(): LibrarySection[] {
     const sections: LibrarySection[] = [];
     if (this.commandSwitchesController) {
-      sections.push({ heading: t(($) => $.obsidianLib.commandSwitches.heading), rows: this.commandSwitchesRows(this.commandSwitchesController) });
+      sections.push(...this.commandSwitchesSections(this.commandSwitchesController));
     }
     if (this.changelogNoticeController) {
       sections.push({ heading: t(($) => $.obsidianLib.changelogNotice.heading), rows: this.changelogNoticeRows(this.changelogNoticeController) });
@@ -1279,6 +1302,21 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
     }
 
     this.refresh();
+  }
+
+  private paletteCommandRows(controller: CommandSwitchesController, paletteCommands: readonly PaletteCommandInfo[]): LibrarySectionRow[] {
+    return paletteCommands.map((paletteCommand) => ({
+      desc: t(($) => $.obsidianLib.commandSwitches.paletteCommandDescription),
+      name: paletteCommand.name,
+      render: (setting): void => {
+        setting.addToggle((toggle) => {
+          toggle.setValue(controller.isCommandShownInPalette(paletteCommand.id));
+          toggle.onChange((isShown) => {
+            invokeAsyncSafely(() => controller.setCommandShownInPalette(paletteCommand.id, isShown));
+          });
+        });
+      }
+    }));
   }
 
   // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- Mirrors Obsidian's `SettingDefinitionRender.render`, whose cleanup function is optional.

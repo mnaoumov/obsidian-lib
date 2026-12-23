@@ -188,6 +188,12 @@ export type SettingsValidator<PluginSettings extends object, PropertyName extend
 ) => Promisable<MaybeReturn<null | string>>;
 
 interface PluginSettingsComponentBaseEventMap<PluginSettings extends object> {
+  /**
+   * The record this library keeps in `data.json` changed: read from the file, written by
+   * {@link PluginSettingsComponentBase.setLibraryRecordValue}, imported or reset. Neither of the other events covers
+   * a change to that record alone. On a load it comes before `loadSettings`, while the settings are still being read.
+   */
+  readonly libraryRecordChange: [];
   readonly loadSettings: [
     loadedState: ReadonlyPluginSettingsState<PluginSettings>,
     isInitialLoad: boolean
@@ -466,7 +472,7 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
       const rawRecord = (data ?? {}) as GenericObject;
       // Read from the raw record, before the transformer runs: its SkipPrivatePropertyTransformer drops every
       // _-prefixed key, which is also what keeps this record out of the settings and the unknown-key list.
-      this.libraryRecord = parseLibraryRecord(rawRecord[LIBRARY_RECORD_KEY]);
+      await this.changeLibraryRecord(parseLibraryRecord(rawRecord[LIBRARY_RECORD_KEY]));
       const parsedSettings = await this.rawRecordToSettings(rawRecord);
       const validationResult = await this.validate(parsedSettings);
 
@@ -749,7 +755,7 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
     if (value !== undefined) {
       libraryRecord[key] = value;
     }
-    this.libraryRecord = libraryRecord;
+    await this.changeLibraryRecord(libraryRecord);
     if (this.propertyNames.length === 0) {
       return;
     }
@@ -889,6 +895,14 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
    */
   protected registerValidators(): void {
     noop();
+  }
+
+  private async changeLibraryRecord(libraryRecord: GenericObject): Promise<void> {
+    const hasChanged = !isDeepEqual(this.libraryRecord, libraryRecord);
+    this.libraryRecord = libraryRecord;
+    if (hasChanged) {
+      await this.asyncEvents.triggerAsync('libraryRecordChange');
+    }
   }
 
   private async cloneSettings(settings: PluginSettings): Promise<PluginSettings> {
@@ -1041,7 +1055,7 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
         settings[propertyName] = newSettings[propertyName];
       }
     });
-    this.libraryRecord = newLibraryRecord;
+    await this.changeLibraryRecord(newLibraryRecord);
     // `saveToFile` writes only when a setting changed, so a change to the library record alone is written here.
     if (!isDeepEqual(oldLibraryRecord, newLibraryRecord) && isDeepEqual(this.lastSavedState.inputValues, this.currentState.inputValues)) {
       await this.saveToFileImpl();

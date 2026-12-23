@@ -141,8 +141,8 @@ describe('PluginSettingsTabBase command switch rows', () => {
             createHandler(2)
           ]);
           await waitUntil({
-            message: 'the closed tab keeps a definition per command',
-            predicate: () => countDefinitions() === 2,
+            message: 'the closed tab keeps a menu and a palette definition per command',
+            predicate: () => countDefinitions() === 4,
             timeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
           });
           app.setting.open();
@@ -152,7 +152,7 @@ describe('PluginSettingsTabBase command switch rows', () => {
 
           // The tab is open now, so its rendered rows follow without reopening it.
           const openRegistration = await commandHandlerComponent.registerCommandHandlers(() => [createHandler(3)]);
-          await waitForRowCount(3);
+          await waitForRowCount(6);
           const rowCountWhenRegisteredWhileOpen = countRows();
 
           closedRegistration.dispose();
@@ -211,10 +211,16 @@ describe('PluginSettingsTabBase command switch rows', () => {
     });
 
     expect(result.rowCountInitially).toBe(0);
-    expect(result.rowCountAfterRegister).toBe(2);
+    // Each command has a row for the menus and one for the palette.
+    expect(result.rowCountAfterRegister).toBe(4);
     // Obsidian's `addCommand` prefixes the command's name with the plugin name in place; the row must not repeat it.
-    expect(result.rowNamesAfterRegister).toEqual(['Late switch command 1', 'Late switch command 2']);
-    expect(result.rowCountWhenRegisteredWhileOpen).toBe(3);
+    expect(result.rowNamesAfterRegister).toEqual([
+      'Late switch command 1',
+      'Late switch command 2',
+      'Late switch command 1',
+      'Late switch command 2'
+    ]);
+    expect(result.rowCountWhenRegisteredWhileOpen).toBe(6);
     expect(result.rowCountAfterDispose).toBe(0);
   });
 });

@@ -11,6 +11,7 @@ import {
   CallbackDisposable,
   dispose
 } from '@mnaoumov/typescript-lib/disposable';
+import { noop } from '@mnaoumov/typescript-lib/function';
 import { assertNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import {
@@ -30,6 +31,7 @@ import type {
   CommandHandlerConstructorParams,
   CommandHandlerRegistrationContext
 } from './command-handler.ts';
+import type { CommandSwitches } from './command-switches.ts';
 
 import { ComponentEx } from '../components/component-ex.ts';
 import { CommandHandlerComponent } from './command-handler-component.ts';
@@ -502,6 +504,12 @@ describe('CommandHandlerComponent', () => {
   });
 });
 
+class CommunityCommandHandler extends TestHandler {
+  public override isCommunityCommand(): boolean {
+    return true;
+  }
+}
+
 class MenuCommandHandler extends TestHandler {
   public override isMenuCommand(): boolean {
     return true;
@@ -545,24 +553,149 @@ describe('CommandHandlerComponent command switches', () => {
     expect(component.getMenuCommands()).toEqual([{ id: 'menu-a', name: 'Menu A' }]);
   });
 
-  it('should call back when a menu command is registered or removed, until disposed', async () => {
+  it('should list every command for the palette, once per id, marking the community ones', async () => {
+    const component = createComponent(createMockCommandRegistrar());
+    component.load();
+
+    const registration = await component.registerCommandHandlers(() => [
+      new MenuCommandHandler({ icon: 'i', id: 'menu-a', name: 'Menu A' }),
+      new TestHandler({ icon: 'i', id: 'palette-only', name: 'Palette only' }),
+      new TestHandler({ icon: 'i', id: 'palette-only', name: 'Palette only again' }),
+      new CommunityCommandHandler({ icon: 'i', id: 'community', name: 'Community' })
+    ]);
+
+    expect(component.getPaletteCommands()).toEqual([
+      { id: 'menu-a', isCommunityCommand: false, name: 'Menu A' },
+      { id: 'palette-only', isCommunityCommand: false, name: 'Palette only' },
+      { id: 'community', isCommunityCommand: true, name: 'Community' }
+    ]);
+
+    dispose(registration);
+    expect(component.getPaletteCommands()).toEqual([]);
+  });
+
+  describe('palette switches', () => {
+    interface PaletteFixture {
+      readonly commandRegistrar: CommandRegistrar;
+      readonly component: CommandHandlerComponent;
+      readonly hiddenIds: Set<string>;
+      readonly names: Map<string, string>;
+      readonly notify: () => void;
+      readonly switches: CommandSwitches;
+    }
+
+    function createPaletteFixture(): PaletteFixture {
+      const names = new Map<string, string>();
+      const hiddenIds = new Set<string>();
+      const callbacks = new Set<() => void>();
+      const commandRegistrar = createMockCommandRegistrar();
+      // Mirror Obsidian: the command object it is given is prefixed in place.
+      vi.mocked(commandRegistrar.addCommand).mockImplementation((command: Command) => {
+        const id = command.id;
+        command.id = `my-plugin:${command.id}`;
+        command.name = `My plugin: ${command.name}`;
+        names.set(id, command.name);
+      });
+      vi.mocked(commandRegistrar.removeCommand).mockImplementation((id: string) => {
+        names.delete(id);
+      });
+      const component = createComponent(commandRegistrar);
+      component.load();
+      return {
+        commandRegistrar,
+        component,
+        hiddenIds,
+        names,
+        notify: (): void => {
+          for (const callback of callbacks) {
+            callback();
+          }
+        },
+        switches: {
+          isCommandShownInMenus: () => true,
+          isCommandShownInPalette: (id): boolean => !hiddenIds.has(id),
+          onChanged: (callback): DisposableEx => {
+            callbacks.add(callback);
+            return new CallbackDisposable({
+              callback: (): void => {
+                callbacks.delete(callback);
+              }
+            });
+          },
+          shouldAddCommandsToSubmenu: true
+        }
+      };
+    }
+
+    it('should remove a hidden command on attach, and add it again under its plain name once shown', async () => {
+      const { commandRegistrar, component, hiddenIds, names, notify, switches } = createPaletteFixture();
+      await component.registerCommandHandlers(() => [
+        new TestHandler({ icon: 'i', id: 'a', name: 'A' }),
+        new TestHandler({ icon: 'i', id: 'b', name: 'B' })
+      ]);
+
+      hiddenIds.add('a');
+      component.setCommandSwitches(switches);
+      expect([...names.keys()]).toEqual(['b']);
+      expect(component.getPaletteCommands().map((command) => command.id)).toEqual(['a', 'b']);
+
+      hiddenIds.delete('a');
+      notify();
+      expect(names.get('a')).toBe('My plugin: A');
+
+      vi.mocked(commandRegistrar.addCommand).mockClear();
+      notify();
+      expect(commandRegistrar.addCommand).not.toHaveBeenCalled();
+    });
+
+    it('should never add a command registered while hidden, nor remove it on dispose', async () => {
+      const { commandRegistrar, component, hiddenIds, switches } = createPaletteFixture();
+      hiddenIds.add('a');
+      component.setCommandSwitches(switches);
+
+      const registration = await component.registerCommandHandlers(() => [new TestHandler({ icon: 'i', id: 'a', name: 'A' })]);
+      expect(component.getPaletteCommands()).toHaveLength(1);
+      dispose(registration);
+
+      expect(commandRegistrar.addCommand).not.toHaveBeenCalled();
+      expect(commandRegistrar.removeCommand).not.toHaveBeenCalled();
+      expect(component.getPaletteCommands()).toEqual([]);
+    });
+
+    it('should leave the palette as it is on detach, and stop following the switches', async () => {
+      const { component, hiddenIds, names, notify, switches } = createPaletteFixture();
+      await component.registerCommandHandlers(() => [new TestHandler({ icon: 'i', id: 'a', name: 'A' })]);
+      hiddenIds.add('a');
+      component.setCommandSwitches(switches);
+
+      component.setCommandSwitches(null);
+      hiddenIds.delete('a');
+      notify();
+      expect([...names.keys()]).toEqual([]);
+
+      component.setCommandSwitches(switches);
+      expect([...names.keys()]).toEqual(['a']);
+    });
+  });
+
+  it('should call back when any command is registered or removed, until disposed', async () => {
     const component = createComponent(createMockCommandRegistrar());
     component.load();
     const callback = vi.fn();
-    const subscription = component.onMenuCommandsChanged(callback);
+    const subscription = component.onCommandsChanged(callback);
 
     await component.registerCommandHandlers(() => [new TestHandler({ icon: 'i', id: 'palette-only', name: 'Palette only' })]);
-    expect(callback).not.toHaveBeenCalled();
-
-    const registration = await component.registerCommandHandlers(() => [new MenuCommandHandler({ icon: 'i', id: 'menu-a', name: 'Menu A' })]);
     expect(callback).toHaveBeenCalledTimes(1);
 
-    dispose(registration);
+    const registration = await component.registerCommandHandlers(() => [new MenuCommandHandler({ icon: 'i', id: 'menu-a', name: 'Menu A' })]);
     expect(callback).toHaveBeenCalledTimes(2);
+
+    dispose(registration);
+    expect(callback).toHaveBeenCalledTimes(3);
 
     dispose(subscription);
     await component.registerCommandHandlers(() => [new MenuCommandHandler({ icon: 'i', id: 'menu-b', name: 'Menu B' })]);
-    expect(callback).toHaveBeenCalledTimes(2);
+    expect(callback).toHaveBeenCalledTimes(3);
   });
 
   it('should hand every handler the switches attached at the time of asking', async () => {
@@ -575,7 +708,7 @@ describe('CommandHandlerComponent command switches', () => {
     assertNonNullable(provider);
     expect(provider()).toBeNull();
 
-    const switches = { isCommandShownInMenus: (): boolean => true, shouldAddCommandsToSubmenu: true };
+    const switches: CommandSwitches = { isCommandShownInMenus: () => true, isCommandShownInPalette: () => true, onChanged: () => new CallbackDisposable({ callback: noop }), shouldAddCommandsToSubmenu: true };
     component.setCommandSwitches(switches);
     expect(provider()).toBe(switches);
 

@@ -1,8 +1,11 @@
+import type { DisposableEx } from '@mnaoumov/typescript-lib/disposable';
 import type {
   Plugin,
   PluginSettingTab
 } from 'obsidian';
 
+import { CallbackDisposable } from '@mnaoumov/typescript-lib/disposable';
+import { noop } from '@mnaoumov/typescript-lib/function';
 import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import {
@@ -110,7 +113,7 @@ describe('PluginSettingsTabComponent', () => {
     return tab;
   }
 
-  const switches = { isCommandShownInMenus: (): boolean => true, shouldAddCommandsToSubmenu: true };
+  const switches = { isCommandShownInMenus: (): boolean => true, isCommandShownInPalette: (): boolean => true, onChanged: (): DisposableEx => new CallbackDisposable({ callback: noop }), shouldAddCommandsToSubmenu: true };
   const changelogNoticeController = strictProxy<ChangelogNoticeController>({});
 
   function createCommandHandlerComponent(): CommandHandlerComponent {

@@ -4,8 +4,11 @@
  * Tests for {@link CommandHandler}.
  */
 
+import type { DisposableEx } from '@mnaoumov/typescript-lib/disposable';
 import type { Command } from 'obsidian';
 
+import { CallbackDisposable } from '@mnaoumov/typescript-lib/disposable';
+import { noop } from '@mnaoumov/typescript-lib/function';
 import {
   describe,
   expect,
@@ -118,7 +121,7 @@ describe('CommandHandler', () => {
     await handler.onRegistered({ ...createContext(), commandSwitchesProvider: () => switches });
 
     const isCommandShownInMenus = vi.fn(() => false);
-    switches = { isCommandShownInMenus, shouldAddCommandsToSubmenu: false };
+    switches = { isCommandShownInMenus, isCommandShownInPalette: (): boolean => true, onChanged: (): DisposableEx => new CallbackDisposable({ callback: noop }), shouldAddCommandsToSubmenu: false };
     expect(handler.exposeIsShownInMenus()).toBe(false);
     expect(isCommandShownInMenus).toHaveBeenCalledWith('my-cmd');
     expect(handler.exposeSwitchesSubmenu()).toBe(false);

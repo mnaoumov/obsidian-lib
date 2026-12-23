@@ -3,15 +3,60 @@ title: Community Commands
 description: Give users commands for bug reports, feature requests and GitHub discussions.
 ---
 
-Register these handlers to give users three direct routes to your plugin's community. They open a browser page; the user reviews and submits the report or discussion on GitHub.
+Give users three direct routes to your plugin's community. A plugin built on `PluginBase` names its GitHub repository and gets all three commands. They open a browser page; the user reviews and submits the report or discussion on GitHub.
 
 1. [OpenBugReportCommandHandler](/obsidian-lib/api/command-handlers/open-bug-report-command-handler/OpenBugReportCommandHandler/) adds `Report a bug` (`report-bug`, `bug` icon), prefilling the plugin version and bug-report environment, plus any [diagnostics](#bug-report-diagnostics) the user agrees to include.
 2. [OpenFeatureRequestCommandHandler](/obsidian-lib/api/command-handlers/open-feature-request-command-handler/OpenFeatureRequestCommandHandler/) adds `Request a feature` (`request-feature`, `lightbulb` icon), prefilling only the plugin version.
 3. [OpenDiscussionCommandHandler](/obsidian-lib/api/command-handlers/open-discussion-command-handler/OpenDiscussionCommandHandler/) adds `Start a discussion` (`start-discussion`, `messages-square` icon), selecting a discussion category.
 
-## Register the commands
+## Turn them on in a `PluginBase` plugin
 
-Use `buildCommand()` with Obsidian's `addCommand`, or return the handlers from your existing `CommandHandlerComponent` registration factory.
+Override `getGitHubRepo()`. Nothing else is needed, and nothing is registered while it answers `null`, the default.
+
+```ts
+import type { BugReportDiagnosticSection } from '@mnaoumov/obsidian-lib/bug-report-diagnostics';
+
+import { BugReportLogBuffer } from '@mnaoumov/obsidian-lib/bug-report-diagnostics';
+import { PluginBase } from '@mnaoumov/obsidian-lib/plugin/plugin';
+
+export class AlphaPlugin extends PluginBase {
+  private readonly bugReportLog = new BugReportLogBuffer({ maxEntries: 100 });
+
+  protected override getBugReportDiagnostics(): BugReportDiagnosticSection[] {
+    return [this.bugReportLog.toSection()];
+  }
+
+  protected override getGitHubRepo(): string {
+    return 'owner/repo';
+  }
+
+  protected override hasDiscussions(): boolean {
+    return false; // The repository has Discussions switched off.
+  }
+
+  protected override onloadImpl(): void {
+    this.bugReportLog.add('Loaded');
+  }
+}
+```
+
+| Method | Default | Meaning |
+| --- | --- | --- |
+| `getGitHubRepo()` | `null` | The repository, as `owner/name`. `null` registers none of the commands. |
+| `hasBugReportForm()` | `true` | Whether the repository has the bug form. `false` leaves out `Report a bug`. |
+| `hasFeatureRequestForm()` | `true` | Whether the repository has the feature form. `false` leaves out `Request a feature`. |
+| `hasDiscussions()` | `true` | Whether the repository has Discussions with a `q-a` category. `false` leaves out `Start a discussion`. |
+| `getBugReportDiagnostics()` | `[]` | The optional [diagnostics](#bug-report-diagnostics) of a bug report, asked for each time the command runs. |
+
+The first four are read once, before `onloadImpl` runs, and the commands stay for as long as the plugin is enabled. So a plugin that is blocked by a missing dependency, or whose `onloadImpl` threw, still offers `Report a bug`; `getBugReportDiagnostics()` is not called then, because what it reads may not exist, and the report carries the environment alone.
+
+A plugin that already registers one of these handlers itself drops that registration when it overrides `getGitHubRepo()`, or it would register the same command id twice. A plugin that needs another option, such as a different discussion category, turns that one command off and registers its own handler as below.
+
+The user can take each of the commands out of the command palette with the [command switches](/obsidian-lib/guides/command-switches/), which list them in a section of their own.
+
+## Register the commands yourself
+
+Without `PluginBase`, use `buildCommand()` with Obsidian's `addCommand`, or return the handlers from your existing `CommandHandlerComponent` registration factory.
 
 ```ts
 import { OpenBugReportCommandHandler } from '@mnaoumov/obsidian-lib/command-handlers/open-bug-report-command-handler';
@@ -62,7 +107,7 @@ The [feature command tests](https://github.com/mnaoumov/obsidian-lib/blob/main/s
 
 ## Bug-report diagnostics
 
-A bug report can also carry logs and the plugin's own settings, but only ones the user has seen and agreed to send. Pass `getDiagnostics` to `OpenBugReportCommandHandler`. It is called each time the command runs and returns [BugReportDiagnosticSection](/obsidian-lib/api/bug-report-diagnostics/BugReportDiagnosticSection/) objects. When it returns any, a review modal opens before the browser does. It shows a switch per section and a preview of the exact text the form will receive. A section marked `isPotentiallyPrivate` starts switched off, and Cancel opens nothing. Without `getDiagnostics` the command behaves as before: the form opens with the environment only.
+A bug report can also carry logs and the plugin's own settings, but only ones the user has seen and agreed to send. Override `getBugReportDiagnostics()` in a `PluginBase` plugin, or pass `getDiagnostics` to `OpenBugReportCommandHandler`. It is called each time the command runs and returns [BugReportDiagnosticSection](/obsidian-lib/api/bug-report-diagnostics/BugReportDiagnosticSection/) objects. When it returns any, a review modal opens before the browser does. It shows a switch per section and a preview of the exact text the form will receive. A section marked `isPotentiallyPrivate` starts switched off, and Cancel opens nothing. Without `getDiagnostics` the command behaves as before: the form opens with the environment only.
 
 ```ts
 import { BugReportLogBuffer, createSettingsDiagnosticSection } from '@mnaoumov/obsidian-lib/bug-report-diagnostics';

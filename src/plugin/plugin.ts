@@ -21,6 +21,8 @@ import { noopAsync } from '@mnaoumov/typescript-lib/function';
 import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 import { Plugin } from 'obsidian';
 
+import type { BugReportDiagnosticSection } from '../bug-report-diagnostics.ts';
+import type { CommandHandler } from '../command-handlers/command-handler.ts';
 import type {
   DeclaredPluginDependency,
   PluginConflict
@@ -35,6 +37,9 @@ import type { PluginLifecycleEventPayload } from './plugin-lifecycle-events.ts';
 
 import { AppActiveFileProvider } from '../active-file-provider.ts';
 import { CommandHandlerComponent } from '../command-handlers/command-handler-component.ts';
+import { OpenBugReportCommandHandler } from '../command-handlers/open-bug-report-command-handler.ts';
+import { OpenDiscussionCommandHandler } from '../command-handlers/open-discussion-command-handler.ts';
+import { OpenFeatureRequestCommandHandler } from '../command-handlers/open-feature-request-command-handler.ts';
 import { UnlockActiveNoteCommandHandler } from '../command-handlers/unlock-active-note-command-handler.ts';
 import { PluginCommandRegistrar } from '../command-registrar.ts';
 import { PluginEnableRefusedError } from '../community-plugins.ts';
@@ -438,6 +443,7 @@ export abstract class PluginBase extends mixinAsyncEvents<PluginEventMap>()(Plug
           resourceLockComponent: this.resourceLockComponent
         })
       ], { lifetimeOwner: this.commandHandlerComponent });
+      await this.registerCommunityCommands();
 
       this.pluginSettingsComponent = this.addUniversalChild(
         new PluginSettingsComponentBase<object>({
@@ -571,6 +577,36 @@ export abstract class PluginBase extends mixinAsyncEvents<PluginEventMap>()(Plug
   }
 
   /**
+   * Provides the optional diagnostics `Report a bug` offers to include, such as a `BugReportLogBuffer`'s section or
+   * the plugin's own redacted settings.
+   *
+   * Override in subclass to supply some. The default supplies none. Called each time the command runs, and only while
+   * the plugin's feature surface is up, so it may read anything {@link onloadImpl} created. A plugin that is blocked,
+   * or failed to load, reports its bug with the environment alone. The user reviews every section before it is sent.
+   *
+   * @returns The diagnostic sections.
+   */
+  protected getBugReportDiagnostics(): Promisable<readonly BugReportDiagnosticSection[]> {
+    return [];
+  }
+
+  /**
+   * Provides the plugin's GitHub repository, which turns on the community commands: `Report a bug`,
+   * `Request a feature` and `Start a discussion`.
+   *
+   * Override in subclass to return it. The default `null` registers none of them. A plugin whose repository cannot
+   * serve one of the commands turns that one off with {@link hasBugReportForm}, {@link hasFeatureRequestForm} or
+   * {@link hasDiscussions}. All four are read once, before {@link onloadImpl} runs.
+   *
+   * See {@link https://mnaoumov.dev/obsidian-lib/guides/community-commands/}.
+   *
+   * @returns The repository, as `owner/name`, or `null`.
+   */
+  protected getGitHubRepo(): null | string {
+    return null;
+  }
+
+  /**
    * Provides the icon shown on the plugin's parent entry in `Notebook Navigator`'s context menus.
    *
    * Override in subclass to brand that entry; the default leaves it without an icon. The entry is
@@ -648,6 +684,39 @@ export abstract class PluginBase extends mixinAsyncEvents<PluginEventMap>()(Plug
    */
   protected getPluginDependencies(): DeclaredPluginDependency[] {
     return [];
+  }
+
+  /**
+   * Says whether the plugin's repository has the bug-report issue form `Report a bug` opens.
+   *
+   * Override in subclass to return `false` and leave that command out. Read only when {@link getGitHubRepo} answers.
+   *
+   * @returns Whether the repository has the form. `true` by default.
+   */
+  protected hasBugReportForm(): boolean {
+    return true;
+  }
+
+  /**
+   * Says whether the plugin's repository has Discussions enabled, with the `q-a` category `Start a discussion` opens.
+   *
+   * Override in subclass to return `false` and leave that command out. Read only when {@link getGitHubRepo} answers.
+   *
+   * @returns Whether the repository has Discussions. `true` by default.
+   */
+  protected hasDiscussions(): boolean {
+    return true;
+  }
+
+  /**
+   * Says whether the plugin's repository has the feature-request issue form `Request a feature` opens.
+   *
+   * Override in subclass to return `false` and leave that command out. Read only when {@link getGitHubRepo} answers.
+   *
+   * @returns Whether the repository has the form. `true` by default.
+   */
+  protected hasFeatureRequestForm(): boolean {
+    return true;
   }
 
   /**
@@ -847,6 +916,38 @@ export abstract class PluginBase extends mixinAsyncEvents<PluginEventMap>()(Plug
     }
 
     this.broadcastLoaded();
+  }
+
+  /**
+   * Registers the community commands the plugin's repository can serve.
+   *
+   * Owned by the command component, like the unlock command and unlike a subclass's own: a plugin that is blocked, or
+   * whose `onloadImpl` failed, is one whose user may well want to report a bug.
+   */
+  private async registerCommunityCommands(): Promise<void> {
+    const gitHubRepo = this.getGitHubRepo();
+    if (gitHubRepo === null) {
+      return;
+    }
+
+    const hasBugReportForm = this.hasBugReportForm();
+    const hasFeatureRequestForm = this.hasFeatureRequestForm();
+    const hasDiscussions = this.hasDiscussions();
+    const params = { app: this.app, gitHubRepo, pluginId: this.manifest.id };
+
+    await this.commandHandlerComponent.registerCommandHandlers((): CommandHandler[] => [
+      ...(hasBugReportForm
+        ? [
+          new OpenBugReportCommandHandler({
+            ...params,
+            // The payload is set exactly while the feature surface is up, which is what the hook may read.
+            getDiagnostics: () => this.lifecycleEventPayload ? this.getBugReportDiagnostics() : []
+          })
+        ]
+        : []),
+      ...(hasFeatureRequestForm ? [new OpenFeatureRequestCommandHandler(params)] : []),
+      ...(hasDiscussions ? [new OpenDiscussionCommandHandler({ gitHubRepo, isDiscussionsEnabled: true })] : [])
+    ], { lifetimeOwner: this.commandHandlerComponent });
   }
 
   private setComponent<TKey extends keyof PluginBaseComponents>(key: TKey, value: NonNullable<PluginBaseComponents[TKey]>): void {

@@ -6,9 +6,12 @@
 
 import type { DisposableEx } from '@mnaoumov/typescript-lib/disposable';
 
+import { CallbackDisposable } from '@mnaoumov/typescript-lib/disposable';
+
 import type {
   CommandHandlerComponent,
-  MenuCommandInfo
+  MenuCommandInfo,
+  PaletteCommandInfo
 } from '../command-handlers/command-handler-component.ts';
 import type {
   CommandSwitches,
@@ -84,7 +87,16 @@ export class CommandSwitchesController implements CommandSwitches {
   }
 
   /**
-   * Takes every listed command out of the context menus.
+   * The commands the switches list for the command palette, in registration order.
+   *
+   * @returns The commands.
+   */
+  public getPaletteCommands(): readonly PaletteCommandInfo[] {
+    return this.commandHandlerComponent.getPaletteCommands();
+  }
+
+  /**
+   * Takes every listed command out of the context menus. The command palette keeps them.
    *
    * @returns A {@link Promise} that resolves when the switches are saved.
    */
@@ -94,6 +106,19 @@ export class CommandSwitchesController implements CommandSwitches {
       hiddenCommandIds.add(menuCommand.id);
     }
     await this.save({ ...this.record, hiddenCommandIds: [...hiddenCommandIds] });
+  }
+
+  /**
+   * Takes every listed command out of the command palette, which stops their hotkeys too. The context menus keep them.
+   *
+   * @returns A {@link Promise} that resolves when the switches are saved.
+   */
+  public async hideAllInPalette(): Promise<void> {
+    const hiddenPaletteCommandIds = new Set(this.record.hiddenPaletteCommandIds);
+    for (const paletteCommand of this.getPaletteCommands()) {
+      hiddenPaletteCommandIds.add(paletteCommand.id);
+    }
+    await this.save({ ...this.record, hiddenPaletteCommandIds: [...hiddenPaletteCommandIds] });
   }
 
   /**
@@ -107,17 +132,42 @@ export class CommandSwitchesController implements CommandSwitches {
   }
 
   /**
-   * Calls back each time the list {@link getMenuCommands} answers with changed.
+   * Whether the user's switches let a command into the command palette.
    *
-   * @param callback - Called after the list changed, once per command.
-   * @returns A {@link DisposableEx} that stops the calls.
+   * @param commandId - The command id, without the plugin-id prefix.
+   * @returns Whether the command palette may offer the command.
    */
-  public onMenuCommandsChanged(callback: () => void): DisposableEx {
-    return this.commandHandlerComponent.onMenuCommandsChanged(callback);
+  public isCommandShownInPalette(commandId: string): boolean {
+    return !(this.record.hiddenPaletteCommandIds ?? []).includes(commandId);
   }
 
   /**
-   * Puts every switch back on its default: every command shown, and the plugin's submenu default.
+   * Calls back each time the stored switches may have changed.
+   *
+   * @param callback - Called after the record holding the switches changed.
+   * @returns A {@link DisposableEx} that stops the calls.
+   */
+  public onChanged(callback: () => void): DisposableEx {
+    const eventRef = this.pluginSettingsComponent.on('libraryRecordChange', callback);
+    return new CallbackDisposable({
+      callback: (): void => {
+        eventRef.asyncEventSource.offref(eventRef);
+      }
+    });
+  }
+
+  /**
+   * Calls back each time the lists {@link getMenuCommands} and {@link getPaletteCommands} answer with changed.
+   *
+   * @param callback - Called after the lists changed, once per command.
+   * @returns A {@link DisposableEx} that stops the calls.
+   */
+  public onCommandsChanged(callback: () => void): DisposableEx {
+    return this.commandHandlerComponent.onCommandsChanged(callback);
+  }
+
+  /**
+   * Puts every switch back on its default: every command shown in the menus and the palette, and the plugin's submenu default.
    *
    * @returns A {@link Promise} that resolves when the switches are saved.
    */
@@ -138,6 +188,21 @@ export class CommandSwitchesController implements CommandSwitches {
       hiddenCommandIds.push(commandId);
     }
     await this.save({ ...this.record, hiddenCommandIds });
+  }
+
+  /**
+   * Shows or hides one command in the command palette.
+   *
+   * @param commandId - The command id, without the plugin-id prefix.
+   * @param isShown - Whether the command palette may offer the command.
+   * @returns A {@link Promise} that resolves when the switches are saved.
+   */
+  public async setCommandShownInPalette(commandId: string, isShown: boolean): Promise<void> {
+    const hiddenPaletteCommandIds = (this.record.hiddenPaletteCommandIds ?? []).filter((id) => id !== commandId);
+    if (!isShown) {
+      hiddenPaletteCommandIds.push(commandId);
+    }
+    await this.save({ ...this.record, hiddenPaletteCommandIds });
   }
 
   /**

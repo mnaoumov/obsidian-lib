@@ -1647,13 +1647,13 @@ describe('PluginSettingsTabBase command switches', () => {
     });
     const tab = new DeclarativeSettingsTab({ plugin: createMockPlugin(app), pluginSettingsComponent });
     tab.attachCommandSwitches({
-      commandHandlerComponent: castTo<CommandHandlerComponent>({ getMenuCommands: () => [{ id: 'a', name: 'A' }], onMenuCommandsChanged: () => ({ dispose: noop }) }),
+      commandHandlerComponent: castTo<CommandHandlerComponent>({ getMenuCommands: () => [{ id: 'a', name: 'A' }], getPaletteCommands: () => [{ id: 'a', isCommunityCommand: false, name: 'A' }, { id: 'c', isCommunityCommand: true, name: 'C' }], onCommandsChanged: () => ({ dispose: noop }) }),
       defaultShouldAddCommandsToSubmenu: true
     });
     return { record: () => record, tab };
   }
 
-  it('should refresh once per batch of menu command changes, and not after detach', () => {
+  it('should refresh once per batch of command changes, and not after detach', () => {
     vi.useFakeTimers();
     try {
       let notify: () => void = noop;
@@ -1663,7 +1663,8 @@ describe('PluginSettingsTabBase command switches', () => {
       tab.attachCommandSwitches({
         commandHandlerComponent: castTo<CommandHandlerComponent>({
           getMenuCommands: () => [],
-          onMenuCommandsChanged: (callback: () => void) => {
+          getPaletteCommands: () => [],
+          onCommandsChanged: (callback: () => void) => {
             notify = callback;
             return { dispose };
           }
@@ -1693,19 +1694,47 @@ describe('PluginSettingsTabBase command switches', () => {
     return setting;
   }
 
-  it('should append the section after the consumer definitions and remove it on detach', () => {
+  it('should append the sections after the consumer definitions and remove them on detach', () => {
     const { tab } = createSwitchesFixture();
     const row = tab.settingEx({ name: 'Name', render: noop });
     tab.definitionItems = [row];
 
     const definitions = tab.getSettingDefinitions();
-    expect(definitions).toHaveLength(2);
-    const group = castTo<SettingDefinitionGroup>(definitions[1]);
-    expect(group.type).toBe('group');
-    expect(group.items).toHaveLength(3);
+    expect(definitions).toHaveLength(4);
+    const groups = castTo<SettingDefinitionGroup[]>(definitions.slice(1));
+    expect(groups.map((group) => group.type)).toEqual(['group', 'group', 'group']);
+    expect(groups.map((group) => group.items?.length)).toEqual([3, 1, 1]);
 
     tab.detachCommandSwitches();
     expect(tab.getSettingDefinitions()).toEqual([row]);
+  });
+
+  it('should add no palette section while there is no command to list in it', () => {
+    const tab = createDeclarativeTab();
+    tab.attachCommandSwitches({
+      commandHandlerComponent: castTo<CommandHandlerComponent>({
+        getMenuCommands: () => [],
+        getPaletteCommands: () => [],
+        onCommandsChanged: () => ({ dispose: noop })
+      }),
+      defaultShouldAddCommandsToSubmenu: true
+    });
+    tab.definitionItems = [tab.settingEx({ name: 'Name', render: noop })];
+    expect(tab.getSettingDefinitions()).toHaveLength(2);
+  });
+
+  it('should save the palette switch of a command and of a community command', async () => {
+    const { record, tab } = createSwitchesFixture();
+    tab.definitionItems = [tab.settingEx({ name: 'Name', render: noop })];
+    const [, , paletteGroup, communityGroup] = castTo<SettingDefinitionGroup[]>(tab.getSettingDefinitions());
+
+    castTo<ToggleComponentApi>(renderRow(paletteGroup?.items?.[0]).components[0]).setValue(false);
+    await waitForAllAsyncOperations();
+    expect(record()).toEqual({ hiddenPaletteCommandIds: ['a'] });
+
+    castTo<ToggleComponentApi>(renderRow(communityGroup?.items?.[0]).components[0]).setValue(false);
+    await waitForAllAsyncOperations();
+    expect(record()).toEqual({ hiddenPaletteCommandIds: ['a', 'c'] });
   });
 
   it('should leave an imperative tab on its legacy path', () => {
@@ -1729,7 +1758,7 @@ describe('PluginSettingsTabBase command switches', () => {
     await waitForAllAsyncOperations();
     expect(record()).toEqual({ hiddenCommandIds: ['a'], shouldAddCommandsToSubmenu: false });
 
-    const [hideAllButton, resetButton] = castTo<ButtonComponent[]>(renderRow(items[1]).components);
+    const [hideAllButton, hideAllInPaletteButton, resetButton] = castTo<ButtonComponent[]>(renderRow(items[1]).components);
     resetButton?.simulateClick__();
     await waitForAllAsyncOperations();
     expect(record()).toBeUndefined();
@@ -1737,7 +1766,11 @@ describe('PluginSettingsTabBase command switches', () => {
     hideAllButton?.simulateClick__();
     await waitForAllAsyncOperations();
     expect(record()).toEqual({ hiddenCommandIds: ['a'] });
-    expect(refresh).toHaveBeenCalledTimes(2);
+
+    hideAllInPaletteButton?.simulateClick__();
+    await waitForAllAsyncOperations();
+    expect(record()).toEqual({ hiddenCommandIds: ['a'], hiddenPaletteCommandIds: ['a', 'c'] });
+    expect(refresh).toHaveBeenCalledTimes(3);
   });
 
   it('should render the section after the legacy rows of an imperative tab', () => {
@@ -1750,11 +1783,11 @@ describe('PluginSettingsTabBase command switches', () => {
     const rowCountWithout = tab.containerEl.childElementCount;
 
     tab.attachCommandSwitches({
-      commandHandlerComponent: castTo<CommandHandlerComponent>({ getMenuCommands: () => [{ id: 'a', name: 'A' }], onMenuCommandsChanged: () => ({ dispose: noop }) }),
+      commandHandlerComponent: castTo<CommandHandlerComponent>({ getMenuCommands: () => [{ id: 'a', name: 'A' }], getPaletteCommands: () => [{ id: 'a', isCommunityCommand: false, name: 'A' }, { id: 'c', isCommunityCommand: true, name: 'C' }], onCommandsChanged: () => ({ dispose: noop }) }),
       defaultShouldAddCommandsToSubmenu: false
     });
     tab.display();
-    expect(tab.containerEl.childElementCount).toBe(rowCountWithout + 4);
+    expect(tab.containerEl.childElementCount).toBe(rowCountWithout + 8);
   });
 });
 

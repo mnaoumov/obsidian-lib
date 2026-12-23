@@ -11,6 +11,7 @@ import type {
   TFile as TFileOriginal
 } from 'obsidian';
 
+import { CallbackDisposable } from '@mnaoumov/typescript-lib/disposable';
 import {
   noop,
   noopAsync
@@ -919,7 +920,7 @@ describe('AbstractFileCommandHandler', () => {
   });
 
   describe('command switches', () => {
-    const hiddenSwitches: CommandSwitches = { isCommandShownInMenus: () => false, shouldAddCommandsToSubmenu: false };
+    const hiddenSwitches: CommandSwitches = { isCommandShownInMenus: () => false, isCommandShownInPalette: () => true, onChanged: () => new CallbackDisposable({ callback: noop }), shouldAddCommandsToSubmenu: false };
 
     it('should add no file or files menu item for a hidden command', async () => {
       const handler = new TestAbstractFileHandler(createParams());
@@ -938,7 +939,7 @@ describe('AbstractFileCommandHandler', () => {
       const handler = new TestAbstractFileHandler(createParams({ shouldAddCommandToSubmenu: false }));
       handler.shouldAddToMenuFunction.mockReturnValue(true);
       const { context, fileMenuHandlers } = createMockContext();
-      await handler.onRegistered({ ...context, commandSwitchesProvider: (): CommandSwitches => ({ isCommandShownInMenus: () => true, shouldAddCommandsToSubmenu: true }) });
+      await handler.onRegistered({ ...context, commandSwitchesProvider: (): CommandSwitches => ({ isCommandShownInMenus: () => true, isCommandShownInPalette: () => true, onChanged: () => new CallbackDisposable({ callback: noop }), shouldAddCommandsToSubmenu: true }) });
 
       const setSectionSubmenu = vi.fn();
       fileMenuHandlers[0]?.(strictProxy<MenuOriginal>({ addItem: vi.fn(), setSectionSubmenu }), createMockFile(), 'file-explorer');

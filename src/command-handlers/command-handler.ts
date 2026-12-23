@@ -141,6 +141,16 @@ export abstract class CommandHandler {
   public abstract buildCommand(): Command;
 
   /**
+   * Whether the command leads to the plugin's community (a bug report, a feature request, a discussion), and so gets
+   * its row among the command switches in a group of its own.
+   *
+   * @returns Whether the command is a community command. `false` by default.
+   */
+  public isCommunityCommand(): boolean {
+    return false;
+  }
+
+  /**
    * Whether the command can appear in a context menu, and so gets a show/hide row among the command switches.
    *
    * `false` here; the editor and file handlers answer whether a subclass overrides one of their menu hooks,
