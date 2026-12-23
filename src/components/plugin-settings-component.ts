@@ -252,6 +252,20 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
   public readonly defaultSettings: ReadonlyDeep<PluginSettings>;
 
   /**
+   * Whether the initial load found no stored settings at all: the plugin runs here for the first time, or its
+   * `data.json` was deleted.
+   *
+   * It keeps its value for the life of the component, although the initial load itself writes the default record. A
+   * `data.json` that exists but does not parse is not a first install. Until {@link whenLoadedFromFile} resolves it
+   * is `false`.
+   *
+   * @returns Whether nothing was stored.
+   */
+  public get isFirstInstall(): boolean {
+    return this.isFirstInstallValue;
+  }
+
+  /**
    * Gets the readonly effective settings (validated, with defaults substituted for invalid values).
    *
    * @returns The readonly effective settings.
@@ -285,6 +299,7 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
   private readonly asyncEvents = new AsyncEvents<PluginSettingsComponentBaseEventMap<PluginSettings>>();
   private currentState: PluginSettingsState<PluginSettings>;
 
+  private isFirstInstallValue = false;
   private isLoadedFromFile = false;
 
   private lastSavedState: PluginSettingsState<PluginSettings>;
@@ -457,6 +472,9 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
     }
     // Taken before anything below can mutate the record: what the file held, for a recovery copy.
     const originalJson = JSON.stringify(data, undefined, JSON_INDENT);
+    if (isInitialLoad) {
+      this.isFirstInstallValue = data === undefined || data === null;
+    }
     this.lastSavedState = this.createDefaultState();
     this.currentState = this.createDefaultState();
 

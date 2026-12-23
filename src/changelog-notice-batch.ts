@@ -8,6 +8,9 @@
  * timer fires renders the notice for everyone. The queue is a cross-copy wire format: plain objects and plain
  * functions only, fields only ever added, and a change of meaning moves to a new key.
  *
+ * One plugin has one entry. When it queues both a plain changelog entry and one announcing its release notes
+ * (`release-notes-component.ts`), the release notes entry stays, whichever was queued first.
+ *
  * The notice lists the plugins by name, then id, never in the order they loaded. The queue is kept in that order too,
  * so an older copy whose timer fires lists them the same way.
  */
@@ -33,6 +36,14 @@ import { getObsidianLibState } from './obsidian-lib-state.ts';
  */
 export interface ChangelogNoticeBatchEntry {
   /**
+   * Whether the entry announces the plugin's own release notes, which {@link openChangelog} then opens. Such an entry
+   * is never replaced by a plain changelog entry of the same plugin.
+   *
+   * @default `false`
+   */
+  readonly hasReleaseNotes?: boolean;
+
+  /**
    * Sets the plugin's `Show changelog on` setting to never.
    *
    * @returns A {@link Promise} that resolves when the setting is saved.
@@ -40,14 +51,15 @@ export interface ChangelogNoticeBatchEntry {
   readonly neverShowAgain: () => Promise<void>;
 
   /**
-   * Opens the plugin's changelog in the browser.
+   * Opens what the `What's new` button promises: the plugin's changelog in the browser, or its release notes.
    *
-   * @returns A {@link Promise} that resolves once the browser was asked to open it.
+   * @returns A {@link Promise} that resolves once it was opened, or once the release notes were closed.
    */
   readonly openChangelog: () => Promise<void>;
 
   /**
-   * The plugin id, which identifies the entry: a plugin queued again replaces its earlier entry.
+   * The plugin id, which identifies the entry: a plugin queued again replaces its earlier entry, unless only the
+   * earlier one has {@link hasReleaseNotes}.
    */
   readonly pluginId: string;
 
@@ -152,6 +164,9 @@ export function flushChangelogNotices(): Notice | null {
 /**
  * Queues one plugin's changelog notice, replacing its earlier entry, and restarts the batch delay.
  *
+ * An earlier entry that announces the plugin's release notes is kept instead when the new one does not, because its
+ * `What's new` leads to the changelog too.
+ *
  * @param entry - The entry.
  * @returns A function that takes the entry out of the queue again, for a plugin that unloads before the notice
  * is shown.
@@ -162,8 +177,9 @@ export function queueChangelogNotice(entry: ChangelogNoticeBatchEntry): () => vo
   if (timeoutId !== null) {
     window.clearTimeout(timeoutId);
   }
+  const releaseNotesEntry = entry.hasReleaseNotes ? undefined : entries.find((queuedEntry) => queuedEntry.pluginId === entry.pluginId && queuedEntry.hasReleaseNotes === true);
   stateWrapper.value = {
-    entries: sortEntries([...entries.filter((queuedEntry) => queuedEntry.pluginId !== entry.pluginId), entry]),
+    entries: sortEntries([...entries.filter((queuedEntry) => queuedEntry.pluginId !== entry.pluginId), releaseNotesEntry ?? entry]),
     timeoutId: window.setTimeout(() => {
       flushChangelogNotices();
     }, CHANGELOG_NOTICE_BATCH_DELAY_IN_MILLISECONDS)

@@ -152,6 +152,20 @@ describe('PluginSettingsComponentBase', () => {
     expect(dataHandler.data).toStrictEqual({ count: 0, name: 'default' });
   });
 
+  it.each([
+    ['nothing is stored', undefined, true],
+    ['null is stored', null, true],
+    ['an empty record is stored', {}, false]
+  ])('should tell a first install when %s, and keep the answer after its own save', async (_title, data, isFirstInstall) => {
+    const component = createComponent(new MockDataHandler(data));
+    expect(component.isFirstInstall).toBe(false);
+    await component.loadWithPromises();
+    expect(component.isFirstInstall).toBe(isFirstInstall);
+
+    await component.loadFromFile(false);
+    expect(component.isFirstInstall).toBe(isFirstInstall);
+  });
+
   it('should not rewrite the default record it wrote itself', async () => {
     const dataHandler = new MockDataHandler(null);
     const component = createComponent(dataHandler);
@@ -791,6 +805,7 @@ describe('PluginSettingsComponentBase recovery', () => {
     await component.whenLoadedFromFile();
 
     expect(component.settings).toEqual({ count: 0, name: 'default' });
+    expect(component.isFirstInstall).toBe(false);
     expect(dataHandler.saveData).not.toHaveBeenCalled();
     expect(loaded).toHaveBeenCalledWith(expect.anything(), true);
 

@@ -18,11 +18,10 @@ import type { ChangelogNoticeController } from '../plugin/changelog-notice-contr
 
 import { queueChangelogNotice } from '../changelog-notice-batch.ts';
 import {
-  getGitHubChangelogUrl,
+  getChangelogUrl,
   shouldShowChangelog,
   ShowChangelogOn
 } from '../changelog-notice.ts';
-import { getCommunityPluginRepo } from '../community-plugins.ts';
 import { ComponentEx } from './component-ex.ts';
 import { CallbackLayoutReadyComponent } from './layout-ready-component.ts';
 
@@ -82,8 +81,8 @@ export class ChangelogNoticeComponent extends ComponentEx {
    */
   protected readonly manifest: PluginManifest;
 
-  private readonly changelogUrlProvider: ((version: string) => null | string) | null;
-  private readonly gitHubRepo: null | string;
+  private readonly changelogUrlProvider: ((version: string) => null | string) | undefined;
+  private readonly gitHubRepo: string | undefined;
 
   /**
    * Creates the component.
@@ -95,8 +94,8 @@ export class ChangelogNoticeComponent extends ComponentEx {
     this.app = params.app;
     this.changelogNoticeController = params.changelogNoticeController;
     this.manifest = params.manifest;
-    this.changelogUrlProvider = params.changelogUrlProvider ?? null;
-    this.gitHubRepo = params.gitHubRepo ?? null;
+    this.changelogUrlProvider = params.changelogUrlProvider;
+    this.gitHubRepo = params.gitHubRepo;
   }
 
   /**
@@ -154,13 +153,11 @@ export class ChangelogNoticeComponent extends ComponentEx {
    * @returns A {@link Promise} that resolves to the URL.
    */
   protected async getChangelogUrl(version: string): Promise<string> {
-    const providedUrl = this.changelogUrlProvider?.(version) ?? null;
-    if (providedUrl !== null) {
-      return providedUrl;
-    }
-
-    // Offline, or with the plugin list unreachable, the community page is still a useful answer.
-    const gitHubRepo = this.gitHubRepo ?? await getCommunityPluginRepo(this.manifest.id).catch(() => null);
-    return gitHubRepo === null ? `obsidian://show-plugin?id=${encodeURIComponent(this.manifest.id)}` : getGitHubChangelogUrl({ gitHubRepo, version });
+    return await getChangelogUrl({
+      changelogUrlProvider: this.changelogUrlProvider,
+      gitHubRepo: this.gitHubRepo,
+      pluginId: this.manifest.id,
+      version
+    });
   }
 }

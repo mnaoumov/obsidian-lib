@@ -13,6 +13,8 @@ import {
   validateStrict
 } from 'compare-versions';
 
+import { getCommunityPluginRepo } from './community-plugins.ts';
+
 /**
  * Which plugin updates show a changelog notice.
  */
@@ -55,6 +57,33 @@ export interface ChangelogNoticeRecord {
    * The user's choice, absent while the plugin's default applies.
    */
   readonly showChangelogOn?: ShowChangelogOn;
+}
+
+/**
+ * Parameters for {@link getChangelogUrl}.
+ */
+export interface GetChangelogUrlParams {
+  /**
+   * Builds the link for a plugin whose changelog lives elsewhere, such as its documentation site. Returning `null`
+   * falls back to `CHANGELOG.md` on GitHub.
+   */
+  readonly changelogUrlProvider?: ((version: string) => null | string) | undefined;
+
+  /**
+   * The plugin's `owner/name` GitHub repository. Without it, the repository is looked up in Obsidian's community
+   * plugin list.
+   */
+  readonly gitHubRepo?: string | undefined;
+
+  /**
+   * The plugin id.
+   */
+  readonly pluginId: string;
+
+  /**
+   * The version whose changelog section the link opens.
+   */
+  readonly version: string;
 }
 
 /**
@@ -105,6 +134,25 @@ const SHOW_CHANGELOG_ON_VALUES: ReadonlySet<string> = new Set<string>([
   ShowChangelogOn.MajorUpdates,
   ShowChangelogOn.Never
 ]);
+
+/**
+ * Builds the link to the changelog of a plugin version: the caller's provider, else `CHANGELOG.md` on GitHub, else
+ * the plugin's page in Obsidian's community plugin browser.
+ *
+ * @param params - The parameters.
+ * @returns A {@link Promise} that resolves to the URL.
+ */
+export async function getChangelogUrl(params: GetChangelogUrlParams): Promise<string> {
+  const { changelogUrlProvider, pluginId, version } = params;
+  const providedUrl = changelogUrlProvider?.(version) ?? null;
+  if (providedUrl !== null) {
+    return providedUrl;
+  }
+
+  // Offline, or with the plugin list unreachable, the community page is still a useful answer.
+  const gitHubRepo = params.gitHubRepo ?? await getCommunityPluginRepo(pluginId).catch(() => null);
+  return gitHubRepo === null ? `obsidian://show-plugin?id=${encodeURIComponent(pluginId)}` : getGitHubChangelogUrl({ gitHubRepo, version });
+}
 
 /**
  * Returns the anchor GitHub gives a `## <version>` heading of a rendered Markdown file.
