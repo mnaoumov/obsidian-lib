@@ -62,6 +62,27 @@ export interface MenuCommandInfo {
   readonly name: string;
 }
 
+/**
+ * A command registered through {@link CommandHandlerComponent}, as the command switches list it for the command
+ * palette.
+ */
+export interface PaletteCommandInfo {
+  /**
+   * The command id, without the plugin-id prefix Obsidian adds.
+   */
+  readonly id: string;
+
+  /**
+   * Whether the command leads to the plugin's community. See {@link CommandHandler.isCommunityCommand}.
+   */
+  readonly isCommunityCommand: boolean;
+
+  /**
+   * The command name, as the command palette shows it after the plugin name.
+   */
+  readonly name: string;
+}
+
 interface CommandHandlerComponentConstructorParams {
   readonly activeFileProvider: ActiveFileProvider;
   readonly additionalMenuEventRegistrars?: readonly MenuEventRegistrar[] | undefined;
@@ -110,6 +131,21 @@ interface CommandHandlerComponentRegisterMenuEventHandlersParams {
  * @returns The component that should own the registration's teardown.
  */
 type CommandLifetimeOwnerProvider = () => ComponentEx;
+
+/**
+ * A command registered through {@link CommandHandlerComponent} and not yet disposed.
+ */
+interface RegisteredCommand {
+  readonly commandHandler: CommandHandler;
+  readonly id: string;
+
+  /**
+   * Whether Obsidian has the command. `false` while the user's switches keep it out of the palette.
+   */
+  // eslint-disable-next-line typescript-dev-toolkit/readonly-interface-members -- Follows the command in and out of Obsidian's registry.
+  isAdded: boolean;
+  readonly name: string;
+}
 
 /**
  * A per-command {@link MenuEventRegistrar} that delegates to a shared registrar while collecting the
@@ -205,9 +241,10 @@ export class CommandHandlerComponent extends ComponentEx {
   protected readonly pluginName: string;
 
   private readonly commandLifetimeOwnerProvider: CommandLifetimeOwnerProvider;
+  private readonly commandsChangedCallbacks = new Set<() => void>();
   private commandSwitches: CommandSwitches | null = null;
-  private readonly menuCommands: MenuCommandInfo[] = [];
-  private readonly menuCommandsChangedCallbacks = new Set<() => void>();
+  private commandSwitchesSubscription: DisposableEx | null = null;
+  private readonly registeredCommands: RegisteredCommand[] = [];
 
   /**
    * Creates a new command handler component.
@@ -232,33 +269,40 @@ export class CommandHandlerComponent extends ComponentEx {
    * @returns The menu commands.
    */
   public getMenuCommands(): readonly MenuCommandInfo[] {
-    const ids = new Set<string>();
-    return this.menuCommands.filter((menuCommand) => {
-      if (ids.has(menuCommand.id)) {
-        return false;
-      }
-      ids.add(menuCommand.id);
-      return true;
-    });
+    return this.getUniqueCommands((commandHandler) => commandHandler.isMenuCommand()).map(({ id, name }) => ({ id, name }));
   }
 
   /**
-   * Calls back each time a context-menu command is registered through this component or removed, so whatever lists
-   * {@link getMenuCommands} can be rebuilt. A batch calls back once per command, so a costly rebuild coalesces them.
+   * Every command registered through this component and still registered, in registration order, including the ones
+   * the user's switches keep out of the command palette.
+   *
+   * What the command switches list a palette row for. A command registered twice under one id is listed once.
+   *
+   * @returns The commands.
+   */
+  public getPaletteCommands(): readonly PaletteCommandInfo[] {
+    return this.getUniqueCommands(() => true).map(({ commandHandler, id, name }) => ({ id, isCommunityCommand: commandHandler.isCommunityCommand(), name }));
+  }
+
+  /**
+   * Calls back each time a command is registered through this component or removed, so whatever lists
+   * {@link getMenuCommands} or {@link getPaletteCommands} can be rebuilt. A batch calls back once per command, so a
+   * costly rebuild coalesces them. A command the user's switches show or hide stays on both lists and calls back
+   * nothing.
    *
    * @param callback - Called after the list changed.
    * @returns A {@link DisposableEx} that stops the calls.
    */
-  public onMenuCommandsChanged(callback: () => void): DisposableEx {
+  public onCommandsChanged(callback: () => void): DisposableEx {
     // Wrapped, so one callback subscribed twice is called twice and each disposable ends its own subscription.
     function subscription(): void {
       callback();
     }
 
-    this.menuCommandsChangedCallbacks.add(subscription);
+    this.commandsChangedCallbacks.add(subscription);
     return new CallbackDisposable({
       callback: (): void => {
-        this.menuCommandsChangedCallbacks.delete(subscription);
+        this.commandsChangedCallbacks.delete(subscription);
       }
     });
   }
@@ -296,14 +340,13 @@ export class CommandHandlerComponent extends ComponentEx {
       // `this.manifest.id`), while `Plugin.removeCommand` re-prefixes — so removal needs the original id.
       // Reading `command.id` after `addCommand` would double-prefix it, so the command is never removed.
       // It prefixes `command.name` with the plugin name the same way, which the command switches would then repeat.
-      const commandId = command.id;
-      const commandName = command.name;
-      this.commandRegistrar.addCommand(command);
-      const menuCommand: MenuCommandInfo | null = commandHandler.isMenuCommand() ? { id: commandId, name: commandName } : null;
-      if (menuCommand) {
-        this.menuCommands.push(menuCommand);
-        this.notifyMenuCommandsChanged();
+      const registeredCommand: RegisteredCommand = { commandHandler, id: command.id, isAdded: false, name: command.name };
+      if (this.shouldAddToPalette(registeredCommand)) {
+        this.commandRegistrar.addCommand(command);
+        registeredCommand.isAdded = true;
       }
+      this.registeredCommands.push(registeredCommand);
+      this.notifyCommandsChanged();
 
       // Each command gets its own registration context with a per-command menu-event scope, so disposing one
       // command tears down its own menu events without affecting the others.
@@ -311,14 +354,12 @@ export class CommandHandlerComponent extends ComponentEx {
 
       const disposable = new CallbackDisposable({
         callback: (): void => {
-          this.commandRegistrar.removeCommand(commandId);
-          menuEventScope.dispose();
-          if (!menuCommand) {
-            return;
+          if (registeredCommand.isAdded) {
+            this.commandRegistrar.removeCommand(registeredCommand.id);
           }
-
-          this.menuCommands.splice(this.menuCommands.indexOf(menuCommand), 1);
-          this.notifyMenuCommandsChanged();
+          menuEventScope.dispose();
+          this.registeredCommands.splice(this.registeredCommands.indexOf(registeredCommand), 1);
+          this.notifyCommandsChanged();
         }
       });
       // Tie removal to the lifetime owner's unload, so a command never outlives what it calls into.
@@ -341,16 +382,58 @@ export class CommandHandlerComponent extends ComponentEx {
    * Attaches the user's command switches, which every handler registered through this component reads each time
    * a menu is built, or detaches them with `null`. Handlers registered before the call see it too.
    *
+   * Attaching also takes the commands the user hid out of the command palette, and keeps following the switches from
+   * then on. Detaching leaves the palette as it is, because the switches are detached while the plugin's surface goes
+   * down, and bringing hidden commands back for that moment would serve nobody.
+   *
    * `PluginSettingsTabComponent` calls it on load and unload; nothing else should.
    *
    * @param commandSwitches - The switches, or `null` to detach them.
    */
   public setCommandSwitches(commandSwitches: CommandSwitches | null): void {
+    this.commandSwitchesSubscription?.dispose();
+    this.commandSwitchesSubscription = null;
     this.commandSwitches = commandSwitches;
+    if (!commandSwitches) {
+      return;
+    }
+
+    this.commandSwitchesSubscription = commandSwitches.onChanged(() => {
+      this.applyPaletteSwitches();
+    });
+    this.applyPaletteSwitches();
   }
 
-  private notifyMenuCommandsChanged(): void {
-    for (const callback of this.menuCommandsChangedCallbacks) {
+  private applyPaletteSwitches(): void {
+    for (const registeredCommand of this.registeredCommands) {
+      const shouldAdd = this.shouldAddToPalette(registeredCommand);
+      if (shouldAdd === registeredCommand.isAdded) {
+        continue;
+      }
+
+      registeredCommand.isAdded = shouldAdd;
+      if (shouldAdd) {
+        // Built anew: `Plugin.addCommand` prefixed the id and the name of the object it was given before.
+        this.commandRegistrar.addCommand(registeredCommand.commandHandler.buildCommand());
+      } else {
+        this.commandRegistrar.removeCommand(registeredCommand.id);
+      }
+    }
+  }
+
+  private getUniqueCommands(shouldInclude: (commandHandler: CommandHandler) => boolean): RegisteredCommand[] {
+    const ids = new Set<string>();
+    return this.registeredCommands.filter((registeredCommand) => {
+      if (ids.has(registeredCommand.id) || !shouldInclude(registeredCommand.commandHandler)) {
+        return false;
+      }
+      ids.add(registeredCommand.id);
+      return true;
+    });
+  }
+
+  private notifyCommandsChanged(): void {
+    for (const callback of this.commandsChangedCallbacks) {
       callback();
     }
   }
@@ -373,5 +456,9 @@ export class CommandHandlerComponent extends ComponentEx {
     };
     await params.commandHandler.onRegistered(context);
     return menuEventScope;
+  }
+
+  private shouldAddToPalette(registeredCommand: RegisteredCommand): boolean {
+    return this.commandSwitches?.isCommandShownInPalette(registeredCommand.id) ?? true;
   }
 }

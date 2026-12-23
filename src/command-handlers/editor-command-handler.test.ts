@@ -12,6 +12,7 @@ import type {
   Menu as MenuOriginal
 } from 'obsidian';
 
+import { CallbackDisposable } from '@mnaoumov/typescript-lib/disposable';
 import {
   noop,
   noopAsync
@@ -289,19 +290,19 @@ describe('EditorCommandHandler', () => {
     }
 
     it('should let the command switches win over the constructor value', async () => {
-      const switches: CommandSwitches = { isCommandShownInMenus: () => true, shouldAddCommandsToSubmenu: true };
+      const switches: CommandSwitches = { isCommandShownInMenus: () => true, isCommandShownInPalette: () => true, onChanged: () => new CallbackDisposable({ callback: noop }), shouldAddCommandsToSubmenu: true };
       expect(await renderSubmenuCallsWithSwitches(new TestEditorHandler(createParams({ editorMenuSection: 's', shouldAddCommandToSubmenu: false })), switches))
         .toHaveLength(1);
     });
 
     it('should let a registration that forces the flag off win over the command switches', async () => {
-      const switches: CommandSwitches = { isCommandShownInMenus: () => true, shouldAddCommandsToSubmenu: true };
+      const switches: CommandSwitches = { isCommandShownInMenus: () => true, isCommandShownInPalette: () => true, onChanged: () => new CallbackDisposable({ callback: noop }), shouldAddCommandsToSubmenu: true };
       expect(await renderSubmenuCallsWithSwitches(new TestEditorHandler(createParams({ editorMenuSection: 's' })), switches, false)).toHaveLength(0);
     });
   });
 
   describe('command switches', () => {
-    const hiddenSwitches: CommandSwitches = { isCommandShownInMenus: () => false, shouldAddCommandsToSubmenu: false };
+    const hiddenSwitches: CommandSwitches = { isCommandShownInMenus: () => false, isCommandShownInPalette: () => true, onChanged: () => new CallbackDisposable({ callback: noop }), shouldAddCommandsToSubmenu: false };
 
     it('should add no editor menu item for a hidden command', async () => {
       const handler = new TestEditorHandler(createParams());

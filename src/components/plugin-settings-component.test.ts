@@ -1079,6 +1079,28 @@ describe('PluginSettingsComponentBase library record', () => {
     expect(dataHandler.data).toEqual({ count: 1, name: 'n' });
   });
 
+  it('should announce a library record change however it arrives, and only when the record changed', async () => {
+    const dataHandler = new MockDataHandler({ __obsidianLib: { commandSwitches: { hiddenCommandIds: ['a'] } }, count: 1, name: 'n' });
+    const component = createComponent(dataHandler);
+    const onChange = vi.fn();
+    component.on('libraryRecordChange', onChange);
+
+    await component.loadWithPromises();
+    expect(onChange).toHaveBeenCalledTimes(1);
+
+    await component.setLibraryRecordValue('commandSwitches', { hiddenCommandIds: ['a'] });
+    expect(onChange).toHaveBeenCalledTimes(1);
+
+    await component.setLibraryRecordValue('commandSwitches', { hiddenCommandIds: ['b'] });
+    expect(onChange).toHaveBeenCalledTimes(2);
+
+    await component.importFromJson(JSON.stringify({ __obsidianLib: { commandSwitches: { hiddenCommandIds: ['c'] } }, count: 1, name: 'n' }));
+    expect(onChange).toHaveBeenCalledTimes(3);
+
+    await component.resetToDefaults();
+    expect(onChange).toHaveBeenCalledTimes(4);
+  });
+
   it('should keep the entry in memory only on a component with no settings properties', async () => {
     const dataHandler = new MockDataHandler({ count: 1 });
     const component = new PluginSettingsComponentBase<object>({

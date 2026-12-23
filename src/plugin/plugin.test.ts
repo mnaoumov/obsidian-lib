@@ -10,8 +10,12 @@ import {
   printError,
   SilentError
 } from '@mnaoumov/typescript-lib/error';
-import { noopAsync } from '@mnaoumov/typescript-lib/function';
+import {
+  noop,
+  noopAsync
+} from '@mnaoumov/typescript-lib/function';
 import { castTo } from '@mnaoumov/typescript-lib/object-utils';
+import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 import { waitForAllAsyncOperations } from '@mnaoumov/typescript-test-toolkit/async-operation-tracking';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import { Component } from 'obsidian';
@@ -27,6 +31,8 @@ import {
   vi
 } from 'vitest';
 
+import type { BugReportDiagnosticSection } from '../bug-report-diagnostics.ts';
+import type { OpenBugReportCommandHandlerConstructorParams } from '../command-handlers/open-bug-report-command-handler.ts';
 import type {
   PluginConflict,
   PluginDependency,
@@ -36,7 +42,9 @@ import type { TranslationsMap } from '../i18n/i18n.ts';
 import type { PluginApiDeclaration } from './plugin-api.ts';
 import type { PluginLifecycleEventPayload } from './plugin-lifecycle-events.ts';
 
+import { CommandHandlerComponent } from '../command-handlers/command-handler-component.ts';
 import { FileCommandHandler } from '../command-handlers/file-command-handler.ts';
+import { OpenBugReportCommandHandler } from '../command-handlers/open-bug-report-command-handler.ts';
 import { PluginEnableRefusedError } from '../community-plugins.ts';
 import { ComponentEx } from '../components/component-ex.ts';
 import { PluginConflictSeverity } from '../components/plugin-gate-component.ts';
@@ -408,6 +416,112 @@ describe('PluginBase', () => {
     await plugin.onload();
     expect(plugin.getCommandHandlerComponent()).toBeDefined();
     expect(addCommandSpy).toHaveBeenCalledWith(expect.objectContaining({ id: 'unlock-active-note' }));
+  });
+
+  describe('community commands', () => {
+    const COMMUNITY_COMMAND_IDS = ['report-bug', 'request-feature', 'start-discussion'];
+
+    class CommunityPlugin extends TestPlugin {
+      protected override getGitHubRepo(): null | string {
+        return 'owner/repo';
+      }
+    }
+
+    async function loadCommunityCommandIds(plugin: TestPlugin): Promise<string[]> {
+      const ids: string[] = [];
+      vi.spyOn(plugin, 'addCommand').mockImplementation((command) => {
+        ids.push(command.id);
+        return command;
+      });
+      await plugin.onload();
+      return ids.filter((id) => COMMUNITY_COMMAND_IDS.includes(id));
+    }
+
+    it('should register none without a repository', async () => {
+      expect(await loadCommunityCommandIds(new TestPlugin(app, manifest))).toEqual([]);
+    });
+
+    it('should register all three once the plugin names its repository', async () => {
+      const plugin = new CommunityPlugin(app, manifest);
+      expect(await loadCommunityCommandIds(plugin)).toEqual(COMMUNITY_COMMAND_IDS);
+      expect(plugin.getCommandHandlerComponent().getPaletteCommands().filter((command) => command.isCommunityCommand).map((command) => command.id)).toEqual(
+        COMMUNITY_COMMAND_IDS
+      );
+    });
+
+    it('should leave out the bug command without a bug form', async () => {
+      class NoBugFormPlugin extends CommunityPlugin {
+        protected override hasBugReportForm(): boolean {
+          return false;
+        }
+      }
+      expect(await loadCommunityCommandIds(new NoBugFormPlugin(app, manifest))).toEqual(['request-feature', 'start-discussion']);
+    });
+
+    it('should leave out the feature command without a feature form', async () => {
+      class NoFeatureFormPlugin extends CommunityPlugin {
+        protected override hasFeatureRequestForm(): boolean {
+          return false;
+        }
+      }
+      expect(await loadCommunityCommandIds(new NoFeatureFormPlugin(app, manifest))).toEqual(['report-bug', 'start-discussion']);
+    });
+
+    it('should leave out the discussion command without Discussions', async () => {
+      class NoDiscussionsPlugin extends CommunityPlugin {
+        protected override hasDiscussions(): boolean {
+          return false;
+        }
+      }
+      expect(await loadCommunityCommandIds(new NoDiscussionsPlugin(app, manifest))).toEqual(['report-bug', 'request-feature']);
+    });
+
+    describe('bug report diagnostics', () => {
+      const SECTION: BugReportDiagnosticSection = { content: 'log line', id: 'log', isPotentiallyPrivate: false, title: 'Log' };
+
+      class DiagnosticsPlugin extends CommunityPlugin {
+        protected override getBugReportDiagnostics(): BugReportDiagnosticSection[] {
+          return [SECTION];
+        }
+      }
+
+      class FailingPlugin extends DiagnosticsPlugin {
+        protected override onloadImpl(): void {
+          throw new Error('Load failed');
+        }
+      }
+
+      async function getSuppliedDiagnostics(plugin: TestPlugin): Promise<unknown> {
+        let getDiagnostics: OpenBugReportCommandHandlerConstructorParams['getDiagnostics'];
+        const registerSpy = vi.spyOn(CommandHandlerComponent.prototype, 'registerCommandHandlers');
+        try {
+          await plugin.onload().catch(noop);
+          for (const [factory] of registerSpy.mock.calls) {
+            for (const commandHandler of factory()) {
+              if (commandHandler instanceof OpenBugReportCommandHandler) {
+                getDiagnostics = castTo<OpenBugReportCommandHandlerConstructorParams>(commandHandler).getDiagnostics;
+              }
+            }
+          }
+        } finally {
+          registerSpy.mockRestore();
+        }
+        return ensureNonNullable(getDiagnostics)();
+      }
+
+      it('should supply the sections the plugin provides while its surface is up', async () => {
+        expect(await getSuppliedDiagnostics(new DiagnosticsPlugin(app, manifest))).toEqual([SECTION]);
+      });
+
+      it('should supply none by default', async () => {
+        expect(await getSuppliedDiagnostics(new CommunityPlugin(app, manifest))).toEqual([]);
+      });
+
+      it('should not ask a plugin whose load failed, though its bug command is there', async () => {
+        vi.spyOn(console, 'error').mockImplementation(noop);
+        expect(await getSuppliedDiagnostics(new FailingPlugin(app, manifest))).toEqual([]);
+      });
+    });
   });
 
   it('should initialize i18n with the default translations map on load', async () => {

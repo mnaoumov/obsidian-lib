@@ -70,11 +70,15 @@ export const en = {
       title: 'Code block builder'
     },
     commandSwitches: {
-      allCommandsDescription: 'Hide all takes every command below out of the context menus; they still run from the command palette and their hotkeys. Reset shows every command again and puts the submenu setting back on its default.',
+      allCommandsDescription: 'Hide all in menus takes every command below out of the context menus. Hide all in palette takes every command below out of the command palette, and stops their hotkeys. Reset shows every command again and puts the submenu setting back on its default.',
       allCommandsName: 'All commands',
-      commandDescription: 'Whether the context menus offer this command. It still runs from the command palette and its hotkeys either way.',
+      commandDescription: 'Whether the context menus offer this command. The command palette and its hotkeys do not depend on this switch.',
+      communityPaletteHeading: 'Community commands in the command palette',
       heading: 'Commands and menus',
-      hideAll: 'Hide all',
+      hideAll: 'Hide all in menus',
+      hideAllInPalette: 'Hide all in palette',
+      paletteCommandDescription: 'Show in command palette. While hidden, the command\'s hotkeys do nothing; they work again once it is shown.',
+      paletteHeading: 'Commands in the command palette',
       reset: 'Reset',
       submenuDescription: 'Whether the commands this plugin adds to a context menu (the editor menu, the margin menu, and the file and folder menus) are grouped under one entry that opens them as a submenu. With it off, every command is listed in the menu itself.',
       submenuName: 'Group commands into a submenu'

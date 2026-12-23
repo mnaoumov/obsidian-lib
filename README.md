@@ -24,7 +24,7 @@ Keep plugin state with the workspace layout, so each saved workspace restores it
 
 Share one loaded component per key among several panels, and unload it after the last one closes, with [shared component pools](https://mnaoumov.dev/obsidian-lib/guides/shared-component-pools/).
 
-Let users group a plugin's context-menu commands under one submenu and show or hide each of them, from a settings section the tab adds by itself, with [command switches](https://mnaoumov.dev/obsidian-lib/guides/command-switches/).
+Let users group a plugin's context-menu commands under one submenu, show or hide each of them, and take any command out of the command palette, from a settings section the tab adds by itself, with [command switches](https://mnaoumov.dev/obsidian-lib/guides/command-switches/).
 
 Show a badge, a color and a tooltip on File Explorer items, merged with the decorations of other plugins, with [file decorations](https://mnaoumov.dev/obsidian-lib/guides/file-decorations/).
 

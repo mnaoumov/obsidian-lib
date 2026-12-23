@@ -20,8 +20,9 @@ describe('parseCommandSwitchesRecord', () => {
   });
 
   it('should keep the well-formed fields', () => {
-    expect(parseCommandSwitchesRecord({ hiddenCommandIds: ['a', 'b'], shouldAddCommandsToSubmenu: false })).toEqual({
+    expect(parseCommandSwitchesRecord({ hiddenCommandIds: ['a', 'b'], hiddenPaletteCommandIds: ['c'], shouldAddCommandsToSubmenu: false })).toEqual({
       hiddenCommandIds: ['a', 'b'],
+      hiddenPaletteCommandIds: ['c'],
       shouldAddCommandsToSubmenu: false
     });
   });
@@ -30,5 +31,8 @@ describe('parseCommandSwitchesRecord', () => {
     expect(parseCommandSwitchesRecord({ hiddenCommandIds: 'a', shouldAddCommandsToSubmenu: 'yes' })).toEqual({});
     expect(parseCommandSwitchesRecord({ hiddenCommandIds: ['a', 1] })).toEqual({ hiddenCommandIds: ['a'] });
     expect(parseCommandSwitchesRecord({ hiddenCommandIds: [] })).toEqual({});
+    expect(parseCommandSwitchesRecord({ hiddenPaletteCommandIds: 'a' })).toEqual({});
+    expect(parseCommandSwitchesRecord({ hiddenPaletteCommandIds: [1, 'a'] })).toEqual({ hiddenPaletteCommandIds: ['a'] });
+    expect(parseCommandSwitchesRecord({ hiddenPaletteCommandIds: [] })).toEqual({});
   });
 });

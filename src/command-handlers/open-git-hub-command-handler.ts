@@ -49,6 +49,15 @@ export abstract class OpenGitHubCommandHandler extends GlobalCommandHandler {
   }
 
   /**
+   * Whether the command leads to the plugin's community.
+   *
+   * @returns `true`: it opens the plugin's own repository.
+   */
+  public override isCommunityCommand(): boolean {
+    return true;
+  }
+
+  /**
    * Builds the destination URL.
    *
    * @returns The link.
