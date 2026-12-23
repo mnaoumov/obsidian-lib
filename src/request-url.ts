@@ -12,6 +12,10 @@
  * where it goes through `node:http` / `node:https`; that module is imported dynamically, so this one stays
  * cross-platform-loadable. On mobile the streamed variant falls back to `requestUrl` and delivers the whole body as a
  * single chunk.
+ *
+ * Where the server allows Obsidian's origin (CORS), `shouldTryFetchFirst` sends the request through the web view's own
+ * `fetch`, which really cancels and streams on every platform, and falls back to `requestUrl` when `fetch` fails. It is
+ * opt-in because `fetch` reports a CORS refusal and a network failure alike, so the fallback costs a second request.
  */
 
 import type {
@@ -36,10 +40,17 @@ import {
  */
 export interface CreateRequestUrlFetchOptions {
   /**
-   * Whether to stream the response body through {@link requestUrlStream} rather than buffer it. Streaming is real on
-   * desktop only; on mobile the body still arrives as one chunk. Defaults to `false`.
+   * Whether to stream the response body through {@link requestUrlStream} rather than buffer it. On mobile the body
+   * still arrives as one chunk, unless {@link CreateRequestUrlFetchOptions.shouldTryFetchFirst} is on and the server
+   * allows Obsidian's origin. Defaults to `false`.
    */
   readonly shouldStream?: boolean;
+
+  /**
+   * Whether to try the web view's own `fetch` before `requestUrl`. See {@link RequestUrlExParams.shouldTryFetchFirst}.
+   * Defaults to `false`.
+   */
+  readonly shouldTryFetchFirst?: boolean;
 
   /**
    * The timeout in milliseconds applied to every request, on top of the request's own `signal`.
@@ -154,6 +165,21 @@ export interface RequestUrlExParams {
   readonly shouldThrowOnHttpError?: boolean | undefined;
 
   /**
+   * Whether to send the request through the web view's own `fetch` first, and through `requestUrl` only when `fetch`
+   * fails. Defaults to `false`.
+   *
+   * With `fetch`, an abort or a timeout closes the connection, and {@link requestUrlStream} streams on mobile too. It
+   * works only where the server allows Obsidian's origin (CORS). Elsewhere every request costs one more round trip.
+   *
+   * A `POST` that a browser sends without asking the server first (a form, plain text, or no content type) goes straight
+   * to `requestUrl`, because `fetch` could fail after the server has acted on it, and the fallback would send it twice.
+   * Any other request can still arrive twice when the connection breaks before the response starts.
+   *
+   * {@link requestUrlStream} ignores it on desktop, where it already cancels and streams.
+   */
+  readonly shouldTryFetchFirst?: boolean | undefined;
+
+  /**
    * The timeout in milliseconds. The promise rejects with a `TimeoutError` {@link DOMException} once it elapses.
    */
   readonly timeoutInMilliseconds?: number | undefined;
@@ -221,6 +247,8 @@ const NULL_BODY_STATUSES = new Set([
 ]);
 const SUPPORTED_PROTOCOLS = new Set(['http:', 'https:']);
 const CONTENT_TYPE_HEADER = 'content-type';
+// The request content types a browser sends across origins without a CORS preflight.
+const PREFLIGHT_FREE_CONTENT_TYPES = new Set(['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain']);
 const HEX_RADIX = 16;
 const BOUNDARY_RANDOM_PART_COUNT = 2;
 const RANDOM_PART_START = 2;
@@ -315,6 +343,7 @@ export function createRequestUrlFetch(options: CreateRequestUrlFetchOptions = {}
       headers,
       method,
       shouldThrowOnHttpError: false,
+      shouldTryFetchFirst: options.shouldTryFetchFirst,
       timeoutInMilliseconds: options.timeoutInMilliseconds,
       url
     };
@@ -373,19 +402,18 @@ export async function encodeRequestUrlRequest(params: EncodeRequestUrlRequestPar
  * Requests a URL through {@link requestUrl}, with an abort signal, a timeout, richer bodies, a protocol check and a
  * {@link RequestUrlError} for an HTTP error status.
  *
+ * An abort or a timeout rejects at once, but the underlying `requestUrl` runs on. Only a request that
+ * {@link RequestUrlExParams.shouldTryFetchFirst} sends through `fetch` really stops.
+ *
  * @param params - The request.
  * @returns The response.
  */
 export async function requestUrlEx(params: RequestUrlExParams): Promise<RequestUrlResponse> {
   const request = await encodeRequestUrlRequest(params);
-  const obsidianRequest: RequestUrlParam = normalizeOptionalProperties<RequestUrlParam>({
-    body: request.body,
-    headers: { ...request.headers },
-    method: request.method,
-    throw: false,
-    url: request.url
-  });
-  const response = await raceWithAbort(Promise.resolve(requestUrl(obsidianRequest)), request.abortSignal);
+  const fetchResponse = params.shouldTryFetchFirst ? await tryFetch(request) : null;
+  const response = fetchResponse
+    ? await bufferFetchResponse(fetchResponse, request.abortSignal)
+    : await requestThroughObsidian(request);
   if ((params.shouldThrowOnHttpError ?? true) && response.status >= HTTP_ERROR_STATUS_MIN) {
     throw new RequestUrlError({
       headers: response.headers,
@@ -402,8 +430,9 @@ export async function requestUrlEx(params: RequestUrlExParams): Promise<RequestU
  * Requests a URL and returns its body as a stream.
  *
  * On desktop the request goes through `node:http` / `node:https`, so the body streams as it arrives, an abort really
- * cancels the request, and redirects are followed. On mobile it falls back to {@link requestUrl}, and the whole body
- * arrives as a single chunk.
+ * cancels the request, and redirects are followed. On mobile {@link RequestUrlExParams.shouldTryFetchFirst} gives the
+ * same through `fetch` where the server allows Obsidian's origin; otherwise the request goes through
+ * {@link requestUrl}, and the whole body arrives as a single chunk.
  *
  * @param params - The request.
  * @returns The response, with a streamed body.
@@ -415,20 +444,23 @@ export async function requestUrlStream(params: RequestUrlStreamParams): Promise<
     const { openDesktopRequestUrlStream } = await import('./desktop-request-url-stream.ts');
     response = await openDesktopRequestUrlStream(request);
   } else {
-    const bufferedResponse = await requestUrlEx({
-      abortSignal: request.abortSignal,
-      body: request.body,
-      headers: request.headers,
-      method: request.method,
-      shouldThrowOnHttpError: false,
-      url: request.url
-    });
-    response = {
-      body: createSingleChunkStream(bufferedResponse.arrayBuffer),
-      headers: bufferedResponse.headers,
-      status: bufferedResponse.status,
-      url: request.url
-    };
+    const fetchResponse = params.shouldTryFetchFirst ? await tryFetch(request) : null;
+    if (fetchResponse) {
+      response = {
+        body: fetchResponse.body ?? createSingleChunkStream(new ArrayBuffer(0)),
+        headers: toHeaderRecord(fetchResponse.headers),
+        status: fetchResponse.status,
+        url: fetchResponse.url
+      };
+    } else {
+      const bufferedResponse = await requestThroughObsidian(request);
+      response = {
+        body: createSingleChunkStream(bufferedResponse.arrayBuffer),
+        headers: bufferedResponse.headers,
+        status: bufferedResponse.status,
+        url: request.url
+      };
+    }
   }
 
   if ((params.shouldThrowOnHttpError ?? true) && response.status >= HTTP_ERROR_STATUS_MIN) {
@@ -455,6 +487,43 @@ function assertHttpUrl(url: string): string {
     throw new TypeError(`Unsupported protocol ${parsedUrl.protocol} in ${url}: only http: and https: URLs can be requested`);
   }
   return url;
+}
+
+async function bufferFetchResponse(response: Response, abortSignal: AbortSignal): Promise<RequestUrlResponse> {
+  let arrayBuffer: ArrayBuffer;
+  try {
+    arrayBuffer = await response.arrayBuffer();
+  } catch (error) {
+    abortSignal.throwIfAborted();
+    throw error;
+  }
+  const text = new TextDecoder().decode(arrayBuffer);
+  return {
+    arrayBuffer,
+    headers: toHeaderRecord(response.headers),
+    // Parsed on access, so a body that is not JSON throws only for a caller that asks for it.
+    get json(): unknown {
+      return JSON.parse(text);
+    },
+    status: response.status,
+    text
+  };
+}
+
+/*
+ * `fetch` does not say why it failed. A read is safe to repeat, and CORS refuses any other request at its preflight,
+ * before it is sent, unless it is one of the `POST`s a browser sends with no preflight.
+ */
+function canRetryAfterFetch(request: EncodedRequestUrlRequest): boolean {
+  if (request.method !== 'POST') {
+    return true;
+  }
+  const contentType = new Headers(request.headers).get(CONTENT_TYPE_HEADER);
+  if (contentType === null) {
+    return false;
+  }
+  const mimeType = contentType.replace(/;.*$/s, '').trim().toLowerCase();
+  return !PREFLIGHT_FREE_CONTENT_TYPES.has(mimeType);
 }
 
 function concatBytes(chunks: readonly Uint8Array[]): ArrayBuffer {
@@ -578,7 +647,18 @@ async function readStream(stream: ReadableStream<Uint8Array>): Promise<ArrayBuff
   return concatBytes(chunks);
 }
 
-function toHeaderRecord(requestHeaders: Headers | undefined, initHeaders: HeadersInit | undefined): Record<string, string> {
+async function requestThroughObsidian(request: EncodedRequestUrlRequest): Promise<RequestUrlResponse> {
+  const obsidianRequest: RequestUrlParam = normalizeOptionalProperties<RequestUrlParam>({
+    body: request.body,
+    headers: { ...request.headers },
+    method: request.method,
+    throw: false,
+    url: request.url
+  });
+  return await raceWithAbort(Promise.resolve(requestUrl(obsidianRequest)), request.abortSignal);
+}
+
+function toHeaderRecord(requestHeaders: Headers | undefined, initHeaders?: HeadersInit): Record<string, string> {
   const headers = new Headers(requestHeaders);
   new Headers(initHeaders).forEach((value, name) => {
     headers.set(name, value);
@@ -588,5 +668,27 @@ function toHeaderRecord(requestHeaders: Headers | undefined, initHeaders: Header
     record[name] = value;
   });
   return record;
+}
+
+async function tryFetch(request: EncodedRequestUrlRequest): Promise<null | Response> {
+  if (!canRetryAfterFetch(request)) {
+    return null;
+  }
+  try {
+    // eslint-disable-next-line no-restricted-globals -- The one transport that can cancel on mobile; `requestUrl` is the fallback.
+    return await fetch(
+      request.url,
+      normalizeOptionalProperties<RequestInit>({
+        body: request.body,
+        headers: { ...request.headers },
+        method: request.method,
+        signal: request.abortSignal
+      })
+    );
+  } catch {
+    // An abort is the caller's; anything else, CORS above all, is what `requestUrl` is there for.
+    request.abortSignal.throwIfAborted();
+    return null;
+  }
 }
 /* eslint-enable n/no-unsupported-features/node-builtins -- These are Obsidian renderer Web APIs, not Node builtins. */

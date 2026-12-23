@@ -5,6 +5,7 @@ import type {
   RequestUrlResponse
 } from 'obsidian';
 
+import { noopAsync } from '@mnaoumov/typescript-lib/function';
 import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import { createServer } from 'node:http';
 import {
@@ -378,6 +379,133 @@ describe('requestUrlStream', () => {
       expect(response.url).toBe(`${baseUrl}/`);
       expect(await response.text()).toBe('streamed GET');
     });
+  });
+});
+
+describe('shouldTryFetchFirst', () => {
+  const mockFetch = vi.fn<typeof fetch>();
+
+  function createBreakingResponse(breakOff: () => unknown): Response {
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller): void {
+          controller.error(breakOff());
+        }
+      }, { highWaterMark: 0 })
+    );
+  }
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockFetch.mockResolvedValue(new Response('{"from":"fetch"}', { headers: { 'X-From': 'fetch' }, status: HTTP_OK }));
+    vi.stubGlobal('fetch', mockFetch);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('should not touch fetch by default', async () => {
+    await requestUrlEx({ url: URL_STRING });
+    await requestUrlStream({ url: URL_STRING });
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('should answer from fetch in the shape of requestUrl', async () => {
+    const response = await requestUrlEx({ headers: { Accept: 'application/json' }, shouldTryFetchFirst: true, url: URL_STRING });
+    expect(response.status).toBe(HTTP_OK);
+    expect(response.text).toBe('{"from":"fetch"}');
+    expect(response.json).toEqual({ from: 'fetch' });
+    expect(new TextDecoder().decode(response.arrayBuffer)).toBe('{"from":"fetch"}');
+    expect(response.headers).toMatchObject({ 'x-from': 'fetch' });
+    expect(mockFetch.mock.calls[0]?.[0]).toBe(URL_STRING);
+    expect(mockFetch.mock.calls[0]?.[1]).toMatchObject({ headers: { Accept: 'application/json' }, method: 'GET' });
+    expect(mockRequestUrl).not.toHaveBeenCalled();
+  });
+
+  it('should throw a RequestUrlError for an error status from fetch, without a second request', async () => {
+    mockFetch.mockResolvedValue(new Response('missing', { status: HTTP_NOT_FOUND }));
+    await expect(requestUrlEx({ shouldTryFetchFirst: true, url: URL_STRING })).rejects.toMatchObject({ status: HTTP_NOT_FOUND, text: 'missing' });
+    expect(mockRequestUrl).not.toHaveBeenCalled();
+  });
+
+  it('should fall back to requestUrl when fetch fails', async () => {
+    mockFetch.mockRejectedValue(new TypeError('Failed to fetch'));
+    const response = await requestUrlEx({ shouldTryFetchFirst: true, url: URL_STRING });
+    expect(response.text).toBe('ok');
+    const streamResponse = await requestUrlStream({ shouldTryFetchFirst: true, url: URL_STRING });
+    expect(await readText(streamResponse.body)).toBe('ok');
+  });
+
+  it('should reject with the abort reason, and not fall back, when aborted', async () => {
+    const abortController = new AbortController();
+    const reason = new Error('stop');
+    mockFetch.mockImplementation(async () => {
+      await noopAsync();
+      abortController.abort(reason);
+      throw new DOMException('Aborted', 'AbortError');
+    });
+    await expect(requestUrlEx({ abortSignal: abortController.signal, shouldTryFetchFirst: true, url: URL_STRING })).rejects.toBe(reason);
+    expect(mockRequestUrl).not.toHaveBeenCalled();
+  });
+
+  it('should reject with the abort reason when aborted while the body is read', async () => {
+    const abortController = new AbortController();
+    const reason = new Error('stop');
+    mockFetch.mockResolvedValue(createBreakingResponse(() => {
+      abortController.abort(reason);
+      return new DOMException('Aborted', 'AbortError');
+    }));
+    await expect(requestUrlEx({ abortSignal: abortController.signal, shouldTryFetchFirst: true, url: URL_STRING })).rejects.toBe(reason);
+    expect(mockRequestUrl).not.toHaveBeenCalled();
+  });
+
+  it('should reject, and not fall back, when the body breaks off', async () => {
+    const error = new TypeError('network error');
+    mockFetch.mockResolvedValue(createBreakingResponse(() => error));
+    await expect(requestUrlEx({ shouldTryFetchFirst: true, url: URL_STRING })).rejects.toBe(error);
+    expect(mockRequestUrl).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    undefined,
+    'text/plain;charset=UTF-8',
+    'Application/X-WWW-Form-Urlencoded',
+    'multipart/form-data; boundary=x'
+  ])('should send a POST with content type %s straight to requestUrl', async (contentType) => {
+    await requestUrlEx({ body: 'body', contentType, method: 'POST', shouldTryFetchFirst: true, url: URL_STRING });
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(mockRequestUrl).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { contentType: 'application/json', method: 'POST' },
+    { contentType: 'text/plain', method: 'PUT' }
+  ])('should try fetch for a $method with content type $contentType', async ({ contentType, method }) => {
+    await requestUrlEx({ body: 'body', contentType, method, shouldTryFetchFirst: true, url: URL_STRING });
+    expect(mockFetch).toHaveBeenCalledOnce();
+    expect(mockFetch.mock.calls[0]?.[1]).toMatchObject({ body: 'body', method });
+  });
+
+  it('should stream the body of fetch on mobile', async () => {
+    const response = await requestUrlStream({ shouldTryFetchFirst: true, url: URL_STRING });
+    expect(response.status).toBe(HTTP_OK);
+    expect(response.headers).toMatchObject({ 'x-from': 'fetch' });
+    expect(await readText(response.body)).toBe('{"from":"fetch"}');
+    expect(mockRequestUrl).not.toHaveBeenCalled();
+  });
+
+  it('should give a bodiless fetch response an empty stream', async () => {
+    mockFetch.mockResolvedValue(new Response(null, { status: HTTP_NO_CONTENT }));
+    const response = await requestUrlStream({ shouldTryFetchFirst: true, url: URL_STRING });
+    const result = await response.body.getReader().read();
+    expect(result.done).toBe(true);
+  });
+
+  it('should reach the fetch adapter', async () => {
+    const response = await createRequestUrlFetch({ shouldStream: true, shouldTryFetchFirst: true })(URL_STRING);
+    expect(await response.json()).toEqual({ from: 'fetch' });
+    expect(mockRequestUrl).not.toHaveBeenCalled();
   });
 });
 
