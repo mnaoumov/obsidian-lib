@@ -95,6 +95,35 @@ describe('changelog notice batch', () => {
     expect(getShownFragment().textContent).toBe(['Plugin a', 'Plugin a', 'Plugin b'].map((name) => `${name} updated to 2.0.0.What's newCloseDon't show again`).join(''));
   });
 
+  it.each([
+    ['queued first', true],
+    ['queued last', false]
+  ])('should keep one entry per plugin, the release notes one, when it is %s', async (_title, isReleaseNotesFirst) => {
+    const changelog = createEntry('a');
+    const releaseNotes = createEntry('a');
+    const releaseNotesEntry = { ...releaseNotes.entry, hasReleaseNotes: true };
+    const entries = isReleaseNotesFirst ? [releaseNotesEntry, changelog.entry] : [changelog.entry, releaseNotesEntry];
+    const dequeueFunctions = entries.map((entry) => queueChangelogNotice(entry));
+    // Taking the plain entry out must not take the release notes with it.
+    dequeueFunctions[entries.indexOf(changelog.entry)]?.();
+    vi.advanceTimersByTime(CHANGELOG_NOTICE_BATCH_DELAY_IN_MILLISECONDS);
+
+    const whatsNewButtons = getButtons(getShownFragment(), 'What\'s new');
+    expect(whatsNewButtons).toHaveLength(1);
+    whatsNewButtons[0]?.click();
+    await vi.runAllTimersAsync();
+    expect(releaseNotes.openChangelog).toHaveBeenCalledOnce();
+    expect(changelog.openChangelog).not.toHaveBeenCalled();
+  });
+
+  it('should replace an earlier release notes entry of the same plugin with a newer one', () => {
+    queueChangelogNotice({ ...createEntry('a', '2.0.0').entry, hasReleaseNotes: true });
+    queueChangelogNotice({ ...createEntry('a', '2.1.0').entry, hasReleaseNotes: true });
+    vi.advanceTimersByTime(CHANGELOG_NOTICE_BATCH_DELAY_IN_MILLISECONDS);
+    expect(getShownFragment().textContent).toContain('2.1.0');
+    expect(getShownFragment().textContent).not.toContain('2.0.0');
+  });
+
   it('should list in order a queue an older copy left unsorted', () => {
     getObsidianLibState('changelogNoticeBatchV1', {}).value = {
       entries: [createEntry('b').entry, createEntry('a').entry],

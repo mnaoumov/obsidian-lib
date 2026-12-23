@@ -45,6 +45,44 @@ The options:
 3. `gitHubRepo`: the `owner/name` repository whose `CHANGELOG.md` the notice links to. Without it, the repository is looked up in Obsidian's community plugin list when the user clicks `What's new`.
 4. `changelogUrlProvider`: a function from the new version to a URL, for a changelog that lives elsewhere, such as the plugin's documentation site. Returning `null` falls back to GitHub.
 
+## Announce release notes of your own
+
+Some releases need more than a link: a setting moved, or an option the user already set now means something else. The [ReleaseNotesComponent](/obsidian-lib/api/components/release-notes-component/ReleaseNotesComponent/) announces such hand-written notes in the same notice, as the plugin's only entry, and `What's new` then opens them in a modal: the latest note the user has not seen in full, the earlier ones collapsed under it, and a `Full changelog` link. Nothing opens until the user clicks.
+
+<!-- snippet-check: context declare const app: import('obsidian').App; -->
+<!-- snippet-check: context declare const plugin: import('obsidian').Plugin; -->
+<!-- snippet-check: context interface SampleSettings { releaseNotesShown: string[] } -->
+<!-- snippet-check: context interface SampleSettingsComponent { readonly settings: SampleSettings; editAndSave(editor: (settings: SampleSettings) => void): Promise<void> } -->
+<!-- snippet-check: context declare const pluginSettingsComponent: SampleSettingsComponent & import('@mnaoumov/obsidian-lib/components/plugin-settings-component').PluginSettingsComponentBase<object>; -->
+
+```ts
+import { ReleaseNotesComponent } from '@mnaoumov/obsidian-lib/components/release-notes-component';
+
+const releaseNotesComponent = new ReleaseNotesComponent({
+  app,
+  getShownReleaseNoteVersions: () => pluginSettingsComponent.settings.releaseNotesShown,
+  gitHubRepo: 'owner/obsidian-sample-plugin',
+  manifest: plugin.manifest,
+  pluginSettingsComponent,
+  releaseNotesProvider: () => ({
+    '2.0.0': createFragment((f) => {
+      f.appendText('The Paths settings page moved into General.');
+    })
+  }),
+  setShownReleaseNoteVersions: async (versions) => {
+    await pluginSettingsComponent.editAndSave((settings) => {
+      settings.releaseNotesShown = [...versions];
+    });
+  }
+});
+```
+
+1. The notes are announced for every value of `Show changelog on` except `Never`, because a setting can move in any release. Under `Never` they are recorded as shown.
+2. A first install, meaning no `data.json` was stored, records every note and announces none.
+3. The notes are recorded when they are announced, so a reload does not repeat the notice.
+4. `shouldShowReleaseNotes` is asked first, on every start. When it returns `false`, nothing is announced or recorded.
+5. A plugin that passes `changelogUrlProvider` or `defaultShowChangelogOn` to `PluginSettingsTabComponent` passes the same value here.
+
 ## Where the link points
 
 `What's new` opens the first of these that applies:
@@ -64,3 +102,5 @@ A plugin that adopts the feature in an update has no `lastSeenVersion` yet, so t
 ## Batching across plugins
 
 Every plugin bundles its own copy of this library, so the queue lives in the shared state on `globalThis.__obsidianLib`, under `changelogNoticeBatchV1`. Each plugin queues its entry and restarts one shared two-second timer; whichever copy's timer fires shows the notice for all of them. A plugin unloaded before the notice appears takes its entry out of the queue.
+
+One plugin has one entry. When its release notes and its plain changelog notice are both queued, the release notes entry stays, whichever came first.
