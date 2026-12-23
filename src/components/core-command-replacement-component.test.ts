@@ -33,8 +33,12 @@ import {
 } from 'vitest';
 
 import type { CoreCommandReplacementSettingsComponent } from './core-command-replacement-component.ts';
-import type { PluginNoticeComponent } from './plugin-notice-component.ts';
+import type {
+  PluginNoticeComponent,
+  PluginNoticeComponentShowNoticeOptions
+} from './plugin-notice-component.ts';
 
+import { createNoticeButtons } from '../notice-buttons.ts';
 import {
   CORE_COMMAND_REPLACEMENT_RECORD_KEY,
   CoreCommandReplacementComponent,
@@ -124,7 +128,10 @@ function clickButton(text: string): void {
 
 function createComponent(options: CreateComponentOptions = {}): ComponentContext {
   const hide = vi.fn();
-  const showNotice = vi.fn(() => castTo<Notice>({ hide }));
+  const showNotice = vi.fn((_message: DocumentFragment | string, noticeOptions?: PluginNoticeComponentShowNoticeOptions) => {
+    createNoticeButtons({ buttons: noticeOptions?.buttons ?? [], hideNotice: hide });
+    return castTo<Notice>({ hide });
+  });
   const setLibraryRecordValue = vi.fn().mockResolvedValue(undefined);
   const turnOn = vi.fn(() => {
     isEnabled = true;
@@ -291,7 +298,7 @@ describe('CoreCommandReplacementComponent', () => {
     const { showNotice } = await loadComponent();
 
     expect(showNotice).toHaveBeenCalledOnce();
-    expect(showNotice.mock.calls[0]?.[1]).toStrictEqual({ shouldHideOnClick: false });
+    expect(showNotice.mock.calls[0]?.[1]).toMatchObject({ shouldHideOnClick: false });
     expect(buttonInstances.map((button) => button.buttonEl.textContent)).toStrictEqual([
       'Replace the built-in Note composer (recommended)',
       'Disable the built-in Note composer',

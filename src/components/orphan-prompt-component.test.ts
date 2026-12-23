@@ -31,8 +31,12 @@ import {
 
 import type { PluginLifecycleEventPayload } from '../plugin/plugin-lifecycle-events.ts';
 import type { OrphanPromptSettingsComponent } from './orphan-prompt-component.ts';
-import type { PluginNoticeComponent } from './plugin-notice-component.ts';
+import type {
+  PluginNoticeComponent,
+  PluginNoticeComponentShowNoticeOptions
+} from './plugin-notice-component.ts';
 
+import { createNoticeButtons } from '../notice-buttons.ts';
 import { PLUGIN_LOADED_EVENT_NAME } from '../plugin/plugin-lifecycle-events.ts';
 import {
   ORPHAN_PROMPT_RECORD_KEY,
@@ -112,7 +116,10 @@ function createComponent(options: CreateComponentOptions = {}): ComponentContext
   const disablePluginAndSave = vi.fn().mockResolvedValue(undefined);
   const uninstallPlugin = vi.fn().mockResolvedValue(undefined);
   const hide = vi.fn();
-  const showNotice = vi.fn(() => castTo<Notice>({ hide }));
+  const showNotice = vi.fn((_message: DocumentFragment | string, noticeOptions?: PluginNoticeComponentShowNoticeOptions) => {
+    createNoticeButtons({ buttons: noticeOptions?.buttons ?? [], hideNotice: hide });
+    return castTo<Notice>({ hide });
+  });
   const setLibraryRecordValue = vi.fn().mockResolvedValue(undefined);
 
   const app = strictProxy<AppOriginal>({
@@ -175,9 +182,7 @@ async function fireChanged(): Promise<void> {
 
 function getNoticeText(showNotice: ReturnType<typeof vi.fn>): string {
   const fragment = castTo<DocumentFragment>(showNotice.mock.calls[0]?.[0]);
-  const div = createDiv();
-  div.append(fragment);
-  return div.firstElementChild?.textContent ?? '';
+  return fragment.textContent;
 }
 
 describe('OrphanPromptComponent', () => {
@@ -188,7 +193,7 @@ describe('OrphanPromptComponent', () => {
     await disableAndFireChanged(DEPENDENT_PLUGIN_ID);
 
     expect(showNotice).toHaveBeenCalledTimes(1);
-    expect(showNotice.mock.calls[0]?.[1]).toStrictEqual({ shouldHideOnClick: false });
+    expect(showNotice.mock.calls[0]?.[1]).toMatchObject({ shouldHideOnClick: false });
     expect(getNoticeText(showNotice)).toBe(
       `No enabled plugin needs ${PROVIDER_PLUGIN_NAME} any more. It was there for ${DEPENDENT_PLUGIN_NAME}. Disable or uninstall it, or keep it?`
     );

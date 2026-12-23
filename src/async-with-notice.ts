@@ -166,28 +166,30 @@ function onTimeoutNotice(context: TimeoutContext, pluginNoticeComponent: PluginN
   const SECOND_IN_MILLISECONDS = 1000;
   const cleanup = { intervalId: 0 };
 
-  const notice = pluginNoticeComponent.showNotice(createFragment((f) => {
-    if (context.operationName) {
-      f.appendText(t(($) => $.obsidianLib.asyncWithNotice.operation));
-      f.appendText(': ');
-      f.appendText(context.operationName);
+  const notice = pluginNoticeComponent.showNotice(
+    createFragment((f) => {
+      if (context.operationName) {
+        f.appendText(t(($) => $.obsidianLib.asyncWithNotice.operation));
+        f.appendText(': ');
+        f.appendText(context.operationName);
+        f.createEl('br');
+      }
+      f.appendText(t(($) => $.obsidianLib.asyncWithNotice.timedOut, { duration: context.duration }));
       f.createEl('br');
+      f.append(tFragment(($) => $.obsidianLib.asyncWithNotice.runningTime, { duration: runningTimeEl }));
+      f.createEl('br');
+      f.appendText(t(($) => $.obsidianLib.asyncWithNotice.terminateOperation));
+    }),
+    {
+      buttons: [{
+        onClick: (): void => {
+          context.terminateOperation();
+          window.clearInterval(cleanup.intervalId);
+        },
+        text: t(($) => $.obsidianLib.buttons.cancel)
+      }]
     }
-    f.appendText(t(($) => $.obsidianLib.asyncWithNotice.timedOut, { duration: context.duration }));
-    f.createEl('br');
-    f.append(tFragment(($) => $.obsidianLib.asyncWithNotice.runningTime, { duration: runningTimeEl }));
-    f.createEl('br');
-    f.appendText(t(($) => $.obsidianLib.asyncWithNotice.terminateOperation));
-    f.createEl('br');
-    const button = f.createEl('button', {
-      text: t(($) => $.obsidianLib.buttons.cancel)
-    });
-    button.addEventListener('click', () => {
-      context.terminateOperation();
-      window.clearInterval(cleanup.intervalId);
-      notice.hide();
-    });
-  }));
+  );
 
   updateRunningTime();
   cleanup.intervalId = window.setInterval(updateRunningTime, SECOND_IN_MILLISECONDS);

@@ -1436,3 +1436,71 @@ describe('PluginNoticeComponent undo action', () => {
     expect(getNoticeText(1)).toBe('My Plugin\nUndone.');
   });
 });
+
+describe('PluginNoticeComponent buttons', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.instances.length = 0;
+    stateMocks.store.clear();
+  });
+
+  function getRowEl(): HTMLElement {
+    const fragment = castTo<DocumentFragment>(mocks.NoticeMock.mock.calls[0]?.[0]);
+    return ensureNonNullable(fragment.querySelector<HTMLElement>(`.${CssClass.LibraryName}.${CssClass.PluginNoticeButtons}`));
+  }
+
+  function createComponent(): PluginNoticeComponent {
+    const component = new PluginNoticeComponent({ app, pluginName: PLUGIN_NAME });
+    component.load();
+    return component;
+  }
+
+  it('should show the buttons and the Undo button in one row', () => {
+    createComponent().showNotice('Done.', {
+      buttons: [{ onClick: noop, text: 'Details' }, { onClick: noop, text: 'Copy report' }],
+      undo: { onUndo: () => null }
+    });
+
+    expect([...getRowEl().children].map((el) => el.textContent)).toStrictEqual(['Details', 'Copy report', 'Undo']);
+  });
+
+  it('should add no row when there are no buttons', () => {
+    createComponent().showNotice('Done.', { buttons: [] });
+
+    expect(() => getRowEl()).toThrow();
+  });
+
+  it('should hide the notice on a button click', async () => {
+    const onClick = vi.fn();
+    createComponent().showNotice('Done.', { buttons: [{ onClick, text: 'Details' }], mode: PluginNoticeMode.Separate });
+
+    getRowEl().querySelector('button')?.click();
+    await waitForAllAsyncOperations();
+
+    expect(mocks.instances[0]?.hide).toHaveBeenCalledOnce();
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it('should remove only its own message when it joined a notice', async () => {
+    const component = createComponent();
+    component.showNotice('First.');
+    component.showNotice('Second.', { buttons: [{ onClick: noop, text: 'Details' }], mode: PluginNoticeMode.Append });
+    const slotNotice = ensureNonNullable(mocks.instances[0]);
+    expect(slotNotice.messageEl.textContent).toContain('Second.');
+
+    slotNotice.messageEl.querySelector('button')?.click();
+    await waitForAllAsyncOperations();
+
+    expect(slotNotice.messageEl.textContent).not.toContain('Second.');
+    expect(slotNotice.hide).not.toHaveBeenCalled();
+  });
+
+  it('should put the Cancel button of a delayed notice in a row', async () => {
+    vi.useFakeTimers();
+    createComponent().showNoticeAfterDelay({ abortController: new AbortController(), content: 'Working' });
+    await vi.runAllTimersAsync();
+    vi.useRealTimers();
+
+    expect(getRowEl().querySelector(`.${CssClass.CancelButton}`)).not.toBeNull();
+  });
+});

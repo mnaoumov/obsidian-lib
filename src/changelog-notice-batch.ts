@@ -17,18 +17,15 @@
 
 import type { ValueWrapper } from '@mnaoumov/typescript-lib/value-wrapper';
 
-import { convertAsyncToSync } from '@mnaoumov/typescript-lib/async';
-import {
-  ButtonComponent,
-  Notice
-} from 'obsidian';
+import { noop } from '@mnaoumov/typescript-lib/function';
+import { Notice } from 'obsidian';
 
-import { CssClass } from './css-class.ts';
 import {
   asCodeBlock,
   createFragmentWithCodeBlocks
 } from './html-element.ts';
 import { t } from './i18n/i18n.ts';
+import { createNoticeButtons } from './notice-buttons.ts';
 import { getObsidianLibState } from './obsidian-lib-state.ts';
 
 /**
@@ -116,9 +113,6 @@ export function flushChangelogNotices(): Notice | null {
         pluginName: asCodeBlock(entry.pluginName),
         version: entry.version
       })));
-      const buttonsEl = entryEl.createDiv({
-        cls: [CssClass.LibraryName, CssClass.PluginSuggestionNoticeButtons]
-      });
 
       // Every button completes what its entry asks of the user, so each one takes the entry off the notice, and the
       // last entry to go takes the notice with it.
@@ -129,31 +123,33 @@ export function flushChangelogNotices(): Notice | null {
         }
       }
 
-      const whatsNewButton = new ButtonComponent(buttonsEl)
-        .setButtonText(t(($) => $.obsidianLib.changelogNotice.whatsNew))
-        .setCta()
-        .onClick(convertAsyncToSync(async () => {
-          dismissEntry();
-          await entry.openChangelog();
-        }));
-      const closeButton = new ButtonComponent(buttonsEl)
-        .setButtonText(t(($) => $.obsidianLib.changelogNotice.close))
-        .onClick(() => {
-          dismissEntry();
-        });
-      const neverShowAgainButton = new ButtonComponent(buttonsEl)
-        .setButtonText(t(($) => $.obsidianLib.changelogNotice.neverShowAgain))
-        .onClick(convertAsyncToSync(async () => {
-          dismissEntry();
-          await entry.neverShowAgain();
-        }));
-
+      const buttonsEl = createNoticeButtons({
+        buttons: [
+          {
+            isCta: true,
+            onClick: async (): Promise<void> => {
+              await entry.openChangelog();
+            },
+            text: t(($) => $.obsidianLib.changelogNotice.whatsNew)
+          },
+          {
+            onClick: noop,
+            text: t(($) => $.obsidianLib.changelogNotice.close)
+          },
+          {
+            onClick: async (): Promise<void> => {
+              await entry.neverShowAgain();
+            },
+            text: t(($) => $.obsidianLib.changelogNotice.neverShowAgain)
+          }
+        ],
+        hideNotice: dismissEntry
+      });
       // A click on the notice hides it; a click on a button must leave the other plugins' entries in view.
-      for (const button of [whatsNewButton, closeButton, neverShowAgainButton]) {
-        button.buttonEl.addEventListener('click', ($event) => {
-          $event.stopPropagation();
-        });
-      }
+      buttonsEl.addEventListener('click', ($event) => {
+        $event.stopPropagation();
+      });
+      entryEl.append(buttonsEl);
     }
   });
 

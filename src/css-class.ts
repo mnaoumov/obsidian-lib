@@ -283,6 +283,11 @@ export enum CssClass {
   PluginDependencyBanner = 'plugin-dependency-banner',
 
   /**
+   * A CSS class for a row of notice buttons, which spaces them apart and wraps them when the notice is too narrow.
+   */
+  PluginNoticeButtons = 'plugin-notice-buttons',
+
+  /**
    * A CSS class for the close button of a notice that requires close confirmation.
    */
   PluginNoticeCloseButton = 'plugin-notice-close-button',
@@ -313,12 +318,6 @@ export enum CssClass {
    * A CSS class for the banner a plugin-suggestion renders into a settings tab.
    */
   PluginSuggestionBanner = 'plugin-suggestion-banner',
-
-  /**
-   * A CSS class for the row of buttons in a plugin-suggestion notice, which spaces the action button apart from
-   * the decline button.
-   */
-  PluginSuggestionNoticeButtons = 'plugin-suggestion-notice-buttons',
 
   /**
    * A CSS class for the popover.

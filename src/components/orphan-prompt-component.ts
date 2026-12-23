@@ -25,13 +25,11 @@
 import type { App } from 'obsidian';
 
 import { convertAsyncToSync } from '@mnaoumov/typescript-lib/async';
-import { ButtonComponent } from 'obsidian';
 
 import type { PluginLifecycleEventPayload } from '../plugin/plugin-lifecycle-events.ts';
 import type { PluginNoticeComponent } from './plugin-notice-component.ts';
 import type { PluginSettingsComponentBase } from './plugin-settings-component.ts';
 
-import { CssClass } from '../css-class.ts';
 import {
   asCodeBlock,
   createFragmentWithCodeBlocks
@@ -195,38 +193,32 @@ export class OrphanPromptComponent extends ComponentEx {
       pluginName: asCodeBlock(this.pluginName)
     }));
 
-    const fragment = createFragment((fragmentEl) => {
-      fragmentEl.createDiv().append(message);
-      const buttonsEl = fragmentEl.createDiv({
-        cls: [CssClass.LibraryName, CssClass.PluginSuggestionNoticeButtons]
-      });
-
-      new ButtonComponent(buttonsEl)
-        .setButtonText(t(($) => $.obsidianLib.orphanPrompt.disable))
-        .setCta()
-        .onClick(convertAsyncToSync(async () => {
-          notice.hide();
-          await this.app.plugins.disablePluginAndSave(this.pluginId);
-        }));
-
-      new ButtonComponent(buttonsEl)
-        .setButtonText(t(($) => $.obsidianLib.orphanPrompt.uninstall))
-        .setDestructive()
-        .onClick(convertAsyncToSync(async () => {
-          notice.hide();
-          await this.app.plugins.uninstallPlugin(this.pluginId);
-        }));
-
-      new ButtonComponent(buttonsEl)
-        .setButtonText(t(($) => $.obsidianLib.orphanPrompt.keep))
-        .onClick(convertAsyncToSync(async () => {
-          notice.hide();
-          const record: OrphanPromptRecord = { isKept: true };
-          await pluginSettingsComponent.setLibraryRecordValue(ORPHAN_PROMPT_RECORD_KEY, record);
-        }));
+    this.pluginNoticeComponent.showNotice(message, {
+      buttons: [
+        {
+          isCta: true,
+          onClick: async (): Promise<void> => {
+            await this.app.plugins.disablePluginAndSave(this.pluginId);
+          },
+          text: t(($) => $.obsidianLib.orphanPrompt.disable)
+        },
+        {
+          isDestructive: true,
+          onClick: async (): Promise<void> => {
+            await this.app.plugins.uninstallPlugin(this.pluginId);
+          },
+          text: t(($) => $.obsidianLib.orphanPrompt.uninstall)
+        },
+        {
+          onClick: async (): Promise<void> => {
+            const record: OrphanPromptRecord = { isKept: true };
+            await pluginSettingsComponent.setLibraryRecordValue(ORPHAN_PROMPT_RECORD_KEY, record);
+          },
+          text: t(($) => $.obsidianLib.orphanPrompt.keep)
+        }
+      ],
+      shouldHideOnClick: false
     });
-
-    const notice = this.pluginNoticeComponent.showNotice(fragment, { shouldHideOnClick: false });
   }
 }
 

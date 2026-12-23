@@ -1,3 +1,9 @@
+// On a phone a notice is a flex row, where the message would shrink to its text and take the close button with it.
+.is-phone .notice-message:has(> .obsidian-lib.plugin-notice-content) {
+  flex-grow: 1;
+  min-width: 0;
+}
+
 .obsidian-lib {
   &.plugin-notice-name {
     color: var(--text-accent);
@@ -11,12 +17,32 @@
     }
   }
 
+  // A notice lays its buttons out inline with no spacing, so two of them would touch each other. The second class is the
+  // Row's name in copies of the library before 15.0.0, which the newest copy's styles serve too.
+  &.plugin-notice-buttons,
+  &.plugin-suggestion-notice-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--size-4-2);
+    margin-top: var(--size-4-2);
+
+    // Obsidian's buttons never wrap their label, so one longer than the notice would run past its edge.
+    button {
+      height: auto;
+      max-width: 100%;
+      min-height: var(--input-height);
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+  }
+
   &.plugin-notice-content {
     padding-right: var(--size-4-5);
     position: relative;
 
-    .obsidian-lib.cancel-button,
-    .obsidian-lib.undo-button {
+    // Copies of the library before 15.0.0 put these buttons outside a row, and the newest copy's styles serve them too.
+    > .obsidian-lib.cancel-button,
+    > .obsidian-lib.undo-button {
       display: block;
       margin-top: var(--size-4-2);
       width: fit-content;
@@ -28,6 +54,14 @@
       position: absolute;
       right: var(--size-4-3);
       top: var(--size-4-3);
+
+      // The button is touch-sized there, so in the corner it stays clear of the message's first line.
+      // Obsidian gives the icon the note's text color on mobile, which is dark on the dark notice.
+      .is-phone & {
+        --icon-color: var(--notice-color);
+        right: 0;
+        top: 0;
+      }
     }
   }
 

@@ -124,6 +124,7 @@ export class FooPlugin extends PluginBase {
 - `shouldAutoHide` (default `true`): pass `false` for a notice the user must read, such as one about another plugin. It then has no time limit and stays until the user clicks it. Combine it with `mode: PluginNoticeMode.Separate` when several such notices may arrive at once, so none hides another unread.
 - `isPermanent` (default `false`): the notice stays until it is replaced, the plugin reloads, or the user dismisses it, and outlives the component's unload. There is at most one permanent notice per plugin.
 - `shouldHideOnClick` (default `true`): pass `false` for a hard-to-close notice. It never dismisses on a stray click, has no time limit, stands on its own, and shows a close (X) button unless `shouldShowCloseButton` is `false`. `onCloseClick` runs before that button closes it and can cancel the close.
+- `buttons`: shows buttons in one row under the message. See below.
 - `undo`: appends an Undo button, for a "Done. Undo" notice after a rename or a bulk edit.
 - `onHide`: a callback invoked the first time the notice is hidden, whether by the user, by a later notice replacing it, by its duration elapsing, or on unload.
 
@@ -131,6 +132,49 @@ The implication rules are enforced, and a contradictory combination throws:
 
 - A permanent notice needs the shared slot, so `isPermanent: true` together with `mode: PluginNoticeMode.Separate` throws.
 - A hard-to-close notice stands on its own, so `shouldHideOnClick: false` together with any other `mode` throws.
+
+### Notice buttons
+
+Pass a notice's buttons through `buttons`, never as bare `<button>` elements in the message. Obsidian puts no space between bare buttons, so they touch each other, and it cuts off a label longer than the notice. The row spaces the buttons apart, moves them to the next line when the notice is too narrow, and wraps a long label.
+
+```ts
+import { PluginBase } from '@mnaoumov/obsidian-lib/plugin/plugin';
+
+export class FooPlugin extends PluginBase {
+  protected override onloadImpl(): void {
+    this.pluginNoticeComponent.showNotice('The report is ready.', {
+      buttons: [
+        { isCta: true, onClick: () => { this.showDetails(); }, text: 'Details' },
+        { onClick: async () => { await navigator.clipboard.writeText('Report'); }, shouldHideNotice: false, text: 'Copy report' }
+      ],
+      shouldHideOnClick: false
+    });
+  }
+
+  private showDetails(): void {
+    // Open a modal with the details.
+  }
+}
+```
+
+On desktop, with short labels and with one longer than the notice:
+
+![A notice with two buttons in a row, spaced apart](./images/plugin-helpers/notice-buttons.png)
+
+![A notice whose first button wraps its long label onto two lines](./images/plugin-helpers/notice-buttons-long-label.png)
+
+At a phone's width:
+
+![The two buttons spaced apart on a phone](./images/plugin-helpers/notice-buttons-phone.png)
+
+![The long label wrapped onto two lines on a phone](./images/plugin-helpers/notice-buttons-long-label-phone.png)
+
+- `text`: the label. Pass a `DocumentFragment` to mark up part of it, such as a plugin name as code.
+- `onClick`: the action, sync or async.
+- `isCta` and `isDestructive`: the accent and the warning color.
+- `shouldHideNotice` (default `true`): a click hides the notice before the action runs. Pass `false` for a button that leaves the question open.
+
+A notice that needs several rows, such as one per entry, builds each with `createNoticeButtons` from `@mnaoumov/obsidian-lib/notice-buttons` and appends it to its fragment.
 
 A button that completes what a notice asks of the user also dismisses it, the way the changelog notice's `What's new` does. A notice the user must act on, or must read, never relies on Obsidian's default duration.
 

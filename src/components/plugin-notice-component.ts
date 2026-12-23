@@ -12,6 +12,7 @@ import type { Promisable } from 'type-fest';
 import { snapshot } from '@mnaoumov/typescript-lib/array';
 import { invokeAsyncSafely } from '@mnaoumov/typescript-lib/async';
 import { printError } from '@mnaoumov/typescript-lib/error';
+import { noop } from '@mnaoumov/typescript-lib/function';
 import {
   castTo,
   normalizeOptionalProperties
@@ -24,9 +25,12 @@ import {
   setIcon
 } from 'obsidian';
 
+import type { NoticeButton } from '../notice-buttons.ts';
+
 import { CssClass } from '../css-class.ts';
 import { appendCodeBlock } from '../html-element.ts';
 import { t } from '../i18n/i18n.ts';
+import { createNoticeButtons } from '../notice-buttons.ts';
 import { getObsidianLibState } from '../obsidian-lib-state.ts';
 import { addPluginCssClasses } from '../plugin/plugin-context.ts';
 import { ComponentEx } from './component-ex.ts';
@@ -157,6 +161,16 @@ export interface PluginNoticeComponentShowNoticeAfterDelayParams {
  * Options for {@link PluginNoticeComponent.showNotice}.
  */
 export interface PluginNoticeComponentShowNoticeOptions {
+  /**
+   * The buttons shown in one row under the message, spaced apart and wrapping when the notice is too narrow. Never
+   * append bare `<button>` elements to the message instead: they touch each other, and a long label is cut off.
+   *
+   * A click on a button hides the notice before the button's action runs, unless {@link NoticeButton.shouldHideNotice}
+   * is `false`. In a message joined to a notice that was already on screen ({@link PluginNoticeMode.Append}), it
+   * removes that message alone.
+   */
+  readonly buttons?: readonly NoticeButton[];
+
   /**
    * Whether the notice should stay until it is replaced, the plugin is reloaded, or the user dismisses it.
    *
@@ -307,6 +321,13 @@ interface PluginNoticeComponentBuildDelayedNoticeMessageParams {
   readonly content: DocumentFragment | string;
 }
 
+interface PluginNoticeComponentBuildMessageWithButtonsParams {
+  readonly buttons: readonly NoticeButton[];
+  readonly getShownNotice: () => null | PluginNoticeComponentShownNotice;
+  readonly message: DocumentFragment | string;
+  readonly undo: PluginNoticeUndoAction | undefined;
+}
+
 interface PluginNoticeComponentBuildNoticeContentParams {
   /**
    * Resolves the notice this content belongs to, used by the close button's handler. The notice does
@@ -349,12 +370,6 @@ interface PluginNoticeComponentBuildNoticeContentParams {
    * @default `true`
    */
   readonly shouldShowCloseButton?: boolean;
-}
-
-interface PluginNoticeComponentBuildUndoMessageParams {
-  readonly getShownNotice: () => null | PluginNoticeComponentShownNotice;
-  readonly message: DocumentFragment | string;
-  readonly undo: PluginNoticeUndoAction | undefined;
 }
 
 interface PluginNoticeComponentConstructorParams {
@@ -498,12 +513,12 @@ export class PluginNoticeComponent extends ComponentEx {
 
     const shouldAutoHide = options.shouldAutoHide ?? true;
     const durationInMilliseconds = isPermanent || requiresExplicitClose || !shouldAutoHide ? PERMANENT_NOTICE_DURATION_IN_MILLISECONDS : null;
-    // The Undo button has to know where its message ended up, which is known only once it is shown, so
-    // it reads this holder at click time.
+    // The buttons have to know where their message ended up, which is known only once it is shown, so
+    // they read this holder at click time.
     let shown: null | PluginNoticeComponentShownNotice = null;
     shown = this.showNoticeWithDuration({
       durationInMilliseconds,
-      message: this.buildUndoMessage({ getShownNotice: () => shown, message, undo: options.undo }),
+      message: this.buildMessageWithButtons({ buttons: options.buttons ?? [], getShownNotice: () => shown, message, undo: options.undo }),
       mode,
       onCloseClick: options.onCloseClick,
       onHide: options.onHide,
@@ -737,7 +752,54 @@ export class PluginNoticeComponent extends ComponentEx {
       cancelButton.buttonEl.addEventListener('click', () => {
         abortController.abort();
       });
-      fragment.append(cancelButton.buttonEl);
+      const rowEl = createNoticeButtons({ buttons: [], hideNotice: noop });
+      rowEl.append(cancelButton.buttonEl);
+      fragment.append(rowEl);
+    }
+    return fragment;
+  }
+
+  /**
+   * Builds a message followed by one row holding its buttons and its one-shot Undo button. See
+   * {@link PluginNoticeUndoAction}.
+   *
+   * @param params - The parameters.
+   * @returns A {@link DocumentFragment} holding the message and the row, or the message itself when it has no buttons.
+   */
+  private buildMessageWithButtons(params: PluginNoticeComponentBuildMessageWithButtonsParams): DocumentFragment | string {
+    const { buttons, getShownNotice, message, undo } = params;
+    if (buttons.length === 0 && !undo) {
+      return message;
+    }
+    const fragment = createFragment();
+    if (typeof message === 'string') {
+      fragment.appendText(message);
+    } else {
+      fragment.append(message);
+    }
+
+    const rowEl = createNoticeButtons({
+      buttons,
+      hideNotice: () => {
+        this.dismissShownNotice(ensureNonNullable(getShownNotice()));
+      }
+    });
+    fragment.append(rowEl);
+
+    if (undo) {
+      const undoButton = new ButtonComponent(rowEl);
+      undoButton.setButtonText(undo.buttonText ?? t(($) => $.obsidianLib.buttons.undo));
+      addPluginCssClasses(undoButton.buttonEl, CssClass.UndoButton);
+      // `once` makes the button one-shot by construction: the listener is gone after the first press, so
+      // an undo cannot run twice even if something re-enables the button. Disabling it shows that state.
+      // The listener is added directly, like the Cancel button's, so it bubbles through the interactive
+      // guard that keeps the notice open.
+      undoButton.buttonEl.addEventListener('click', () => {
+        undoButton.setDisabled(true);
+        invokeAsyncSafely(async () => {
+          await this.runUndo(undo, ensureNonNullable(getShownNotice()));
+        });
+      }, { once: true });
     }
     return fragment;
   }
@@ -814,40 +876,18 @@ export class PluginNoticeComponent extends ComponentEx {
   }
 
   /**
-   * Builds the message of a notice offering an Undo action: the message, followed by a one-shot Undo
-   * button. See {@link PluginNoticeUndoAction}.
+   * Takes a shown message off the screen: hides the notice it opened, or removes only the message when it joined a
+   * notice that was already there.
    *
-   * @param params - The parameters.
-   * @returns A {@link DocumentFragment} holding the message and the Undo button, or the message itself
-   * when no Undo action is given.
+   * @param shown - Where the message ended up.
    */
-  private buildUndoMessage(params: PluginNoticeComponentBuildUndoMessageParams): DocumentFragment | string {
-    const { getShownNotice, message, undo } = params;
-    if (!undo) {
-      return message;
+  private dismissShownNotice(shown: PluginNoticeComponentShownNotice): void {
+    if (!shown.isNoticeOwned) {
+      shown.contentEl.remove();
+      return;
     }
-    const fragment = createFragment();
-    if (typeof message === 'string') {
-      fragment.appendText(message);
-    } else {
-      fragment.append(message);
-    }
-
-    const undoButton = new ButtonComponent(createDiv());
-    undoButton.setButtonText(undo.buttonText ?? t(($) => $.obsidianLib.buttons.undo));
-    addPluginCssClasses(undoButton.buttonEl, CssClass.UndoButton);
-    // `once` makes the button one-shot by construction: the listener is gone after the first press, so
-    // an undo cannot run twice even if something re-enables the button. Disabling it shows that state.
-    // The listener is added directly, like the Cancel button's, so it bubbles through the interactive
-    // guard that keeps the notice open.
-    undoButton.buttonEl.addEventListener('click', () => {
-      undoButton.setDisabled(true);
-      invokeAsyncSafely(async () => {
-        await this.runUndo(undo, ensureNonNullable(getShownNotice()));
-      });
-    }, { once: true });
-    fragment.append(undoButton.buttonEl);
-    return fragment;
+    shown.notice.hide();
+    this.standaloneNotices.delete(shown.notice);
   }
 
   private getPermanentNotice(): Notice | null {
@@ -945,8 +985,7 @@ export class PluginNoticeComponent extends ComponentEx {
     // The result notice takes the slot, which hides the offering notice when it is there. A notice of its
     // own (the separate mode) is not in the slot, so it is hidden here.
     if (shown.isNoticeOwned && shown.notice !== this.notice) {
-      shown.notice.hide();
-      this.standaloneNotices.delete(shown.notice);
+      this.dismissShownNotice(shown);
     }
     this.showNotice(resultMessage);
   }

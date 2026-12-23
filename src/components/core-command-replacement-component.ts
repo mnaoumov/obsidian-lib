@@ -21,16 +21,11 @@ import type {
 } from 'obsidian';
 import type { Promisable } from 'type-fest';
 
-import {
-  convertAsyncToSync,
-  invokeAsyncSafely
-} from '@mnaoumov/typescript-lib/async';
-import { ButtonComponent } from 'obsidian';
+import { invokeAsyncSafely } from '@mnaoumov/typescript-lib/async';
 
 import type { PluginNoticeComponent } from './plugin-notice-component.ts';
 import type { PluginSettingsComponentBase } from './plugin-settings-component.ts';
 
-import { CssClass } from '../css-class.ts';
 import {
   asCodeBlock,
   createFragmentWithCodeBlocks
@@ -357,42 +352,36 @@ export class CoreCommandReplacementComponent extends ComponentEx {
       pluginName: asCodeBlock(this.pluginName)
     }));
 
-    const fragment = createFragment((fragmentEl) => {
-      fragmentEl.createDiv().append(message);
-      const buttonsEl = fragmentEl.createDiv({
-        cls: [CssClass.LibraryName, CssClass.PluginSuggestionNoticeButtons]
-      });
-
-      new ButtonComponent(buttonsEl)
-        .setButtonText(t(($) => $.obsidianLib.coreCommandReplacement.replace, { featureName: this.featureName }))
-        .setCta()
-        .onClick(convertAsyncToSync(async () => {
-          notice.hide();
-          await this.turnOn();
-          this.refresh();
-          await this.markAnswered();
-        }));
-
-      const corePlugin = this.corePluginId === undefined ? null : this.app.internalPlugins.getPluginById(this.corePluginId);
-      if (corePlugin) {
-        new ButtonComponent(buttonsEl)
-          .setButtonText(t(($) => $.obsidianLib.coreCommandReplacement.disable, { featureName: this.featureName }))
-          .onClick(convertAsyncToSync(async () => {
-            notice.hide();
-            corePlugin.disable(true);
+    const corePlugin = this.corePluginId === undefined ? null : this.app.internalPlugins.getPluginById(this.corePluginId);
+    this.pluginNoticeComponent.showNotice(message, {
+      buttons: [
+        {
+          isCta: true,
+          onClick: async (): Promise<void> => {
+            await this.turnOn();
+            this.refresh();
             await this.markAnswered();
-          }));
-      }
-
-      new ButtonComponent(buttonsEl)
-        .setButtonText(t(($) => $.obsidianLib.coreCommandReplacement.keepBoth))
-        .onClick(convertAsyncToSync(async () => {
-          notice.hide();
-          await this.markAnswered();
-        }));
+          },
+          text: t(($) => $.obsidianLib.coreCommandReplacement.replace, { featureName: this.featureName })
+        },
+        ...(corePlugin
+          ? [{
+            onClick: async (): Promise<void> => {
+              corePlugin.disable(true);
+              await this.markAnswered();
+            },
+            text: t(($) => $.obsidianLib.coreCommandReplacement.disable, { featureName: this.featureName })
+          }]
+          : []),
+        {
+          onClick: async (): Promise<void> => {
+            await this.markAnswered();
+          },
+          text: t(($) => $.obsidianLib.coreCommandReplacement.keepBoth)
+        }
+      ],
+      shouldHideOnClick: false
     });
-
-    const notice = this.pluginNoticeComponent.showNotice(fragment, { shouldHideOnClick: false });
   }
 
   private activate(): void {
