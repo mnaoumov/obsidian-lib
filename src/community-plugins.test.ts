@@ -133,9 +133,9 @@ function createApp(options: CreateAppOptions = {}): AppMock {
   const manifests: App['plugins']['manifests'] = {};
   Object.setPrototypeOf(manifests, null);
   // Like Obsidian's own, a successful install registers the manifest and an uninstall removes it.
-  const installPlugin = vi.fn<App['plugins']['installPlugin']>().mockImplementation((_repo, _version, manifest) => {
+  const checkInstallPlugin = vi.fn<App['plugins']['installPlugin']>().mockImplementation((_repo, _version, manifest) => {
     manifests[manifest.id] = manifest;
-    return noopAsync();
+    return Promise.resolve(true);
   });
   const uninstallPlugin = vi.fn<App['plugins']['uninstallPlugin']>().mockImplementation((id) => {
     // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- The mock mirrors Obsidian removing the manifest by id.
@@ -168,7 +168,7 @@ function createApp(options: CreateAppOptions = {}): AppMock {
       disablePluginAndSave,
       enabledPlugins,
       enablePluginAndSave: checkEnablePluginAndSave,
-      installPlugin,
+      installPlugin: checkInstallPlugin,
       manifests,
       plugins,
       uninstallPlugin
@@ -189,7 +189,7 @@ function createApp(options: CreateAppOptions = {}): AppMock {
     app,
     disablePluginAndSave,
     enablePluginAndSave: checkEnablePluginAndSave,
-    installPlugin,
+    installPlugin: checkInstallPlugin,
     manifests,
     uninstallPlugin
   };
@@ -309,7 +309,7 @@ describe('installCommunityPlugin', () => {
     const { app, installPlugin, manifests } = createApp();
     vi.mocked(installPlugin).mockImplementation(() => {
       manifests['missing-plugin'] = MANIFEST;
-      return noopAsync();
+      return Promise.resolve(true);
     });
     await installCommunityPlugin({ app, fallbackRepo: 'owner-x/missing-plugin', pluginId: 'missing-plugin' });
     expect(installPlugin).toHaveBeenCalledWith('owner-x/missing-plugin', LATEST_VERSION, MANIFEST);
@@ -319,7 +319,7 @@ describe('installCommunityPlugin', () => {
     mockRegistryAndReleases();
     const { app, installPlugin } = createApp();
     // Obsidian reports a failed download as a notice and returns.
-    vi.mocked(installPlugin).mockResolvedValue();
+    vi.mocked(installPlugin).mockResolvedValue(false);
     await expect(installCommunityPlugin({ app, pluginId: 'plugin-a' }))
       .rejects.toThrow('Installing plugin \'plugin-a\' 1.2.3 from owner-a/plugin-a left it uninstalled.');
   });
@@ -338,7 +338,7 @@ describe('updateCommunityPlugin', () => {
     const { app, installPlugin, manifests } = createApp({ installedVersions: { 'plugin-a': '1.0.0' } });
     vi.mocked(installPlugin).mockImplementation((_repo, _version, manifest) => {
       manifests[manifest.id] = strictProxy<PluginManifest>({ id: manifest.id, version: manifest.version });
-      return noopAsync();
+      return Promise.resolve(true);
     });
     expect(await updateCommunityPlugin({ app, pluginId: 'plugin-a' })).toBe(UpdateCommunityPluginResult.Updated);
     expect(installPlugin).toHaveBeenCalledWith('owner-a/plugin-a', LATEST_VERSION, MANIFEST);
@@ -355,7 +355,7 @@ describe('updateCommunityPlugin', () => {
     mockRegistryAndReleases();
     const { app, installPlugin } = createApp({ installedVersions: { 'plugin-a': 'not-a-version' } });
     // A failed install that leaves the old manifest in place.
-    vi.mocked(installPlugin).mockResolvedValue();
+    vi.mocked(installPlugin).mockResolvedValue(false);
     await expect(updateCommunityPlugin({ app, pluginId: 'plugin-a' }))
       .rejects.toThrow('Updating plugin \'plugin-a\' to 1.2.3 left version not-a-version installed.');
     expect(installPlugin).toHaveBeenCalledOnce();
@@ -366,7 +366,7 @@ describe('updateCommunityPlugin', () => {
     const { app, installPlugin, manifests } = createApp({ installedVersions: { 'plugin-a': '1.0.0' } });
     vi.mocked(installPlugin).mockImplementation(() => {
       delete manifests['plugin-a'];
-      return noopAsync();
+      return Promise.resolve(true);
     });
     await expect(updateCommunityPlugin({ app, pluginId: 'plugin-a' }))
       .rejects.toThrow('Updating plugin \'plugin-a\' to 1.2.3 left version (none) installed.');
