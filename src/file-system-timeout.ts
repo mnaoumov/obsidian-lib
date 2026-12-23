@@ -23,6 +23,11 @@ const DEFAULT_INITIAL_DELAY_IN_MILLISECONDS = 500;
 const BACKOFF_FACTOR = 2;
 
 /**
+ * Timeouts a retry already gave up on. A retry around that one throws them at once, so nested retries do not multiply.
+ */
+const exhaustedTimeoutErrors = new WeakSet<Error>();
+
+/**
  * Parameters for {@link retryOnFileSystemTimeout}.
  *
  * @typeParam Result - The result of the operation.
@@ -65,16 +70,7 @@ export interface RetryOnFileSystemTimeoutParams<Result> {
  * @returns Whether it is the timeout.
  */
 export function isFileSystemTimeoutError(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current = error;
-  while (current instanceof Error && !seen.has(current)) {
-    if (current.message === FILE_SYSTEM_TIMEOUT_MESSAGE) {
-      return true;
-    }
-    seen.add(current);
-    current = current.cause;
-  }
-  return false;
+  return findFileSystemTimeoutError(error) !== null;
 }
 
 /**
@@ -83,6 +79,8 @@ export function isFileSystemTimeoutError(error: unknown): boolean {
  * The first timeout of the operation logs one `console.warn` line; later attempts log nothing more. Any other error is
  * thrown at once. When every attempt timed out, the last attempt's error is thrown, so the caller decides what a vault
  * that stayed busy means: keep the work for later, or report it.
+ *
+ * Retries may nest: a timeout that an inner retry of several attempts already gave up on is thrown at once.
  *
  * @typeParam Result - The result of the operation.
  * @param params - The parameters.
@@ -103,7 +101,15 @@ export async function retryOnFileSystemTimeout<Result>(params: RetryOnFileSystem
     try {
       return await operationFunction();
     } catch (error) {
-      if (!isFileSystemTimeoutError(error) || attempt >= maxAttempts) {
+      const timeoutError = findFileSystemTimeoutError(error);
+      if (!timeoutError || exhaustedTimeoutErrors.has(timeoutError)) {
+        throw error;
+      }
+
+      if (attempt >= maxAttempts) {
+        if (maxAttempts > 1) {
+          exhaustedTimeoutErrors.add(timeoutError);
+        }
         throw error;
       }
 
@@ -118,4 +124,17 @@ export async function retryOnFileSystemTimeout<Result>(params: RetryOnFileSystem
       delayInMilliseconds *= BACKOFF_FACTOR;
     }
   }
+}
+
+function findFileSystemTimeoutError(error: unknown): Error | null {
+  const seen = new Set<unknown>();
+  let current = error;
+  while (current instanceof Error && !seen.has(current)) {
+    if (current.message === FILE_SYSTEM_TIMEOUT_MESSAGE) {
+      return current;
+    }
+    seen.add(current);
+    current = current.cause;
+  }
+  return null;
 }

@@ -384,6 +384,25 @@ describe('readSafe', () => {
     expect(content).toBe('hello world');
   });
 
+  it('should read again after the busy vault times a read out', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(noop);
+    const read = vi.spyOn(app.vault, 'read').mockRejectedValueOnce(new Error('File system operation timed out.'));
+    await expect(readSafe(app, 'note.md')).resolves.toBe('hello world');
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('should stop reading again once aborted', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(noop);
+    const abortController = new AbortController();
+    const read = vi.spyOn(app.vault, 'read').mockImplementation(async () => {
+      await noopAsync();
+      abortController.abort(new Error('aborted'));
+      throw new Error('File system operation timed out.');
+    });
+    await expect(readSafe(app, 'note.md', { abortSignal: abortController.signal })).rejects.toThrow('aborted');
+    expect(read).toHaveBeenCalledOnce();
+  });
+
   it('should return null when file does not exist', async () => {
     const content = await readSafe(app, 'nonexistent.md');
     expect(content).toBeNull();
@@ -612,6 +631,16 @@ describe('listSafe', () => {
     vi.spyOn(app.vault.adapter, 'list').mockResolvedValue(listed);
     const result = await listSafe(app, 'my-folder');
     expect(result).toEqual(listed);
+  });
+
+  it('should list again after the busy vault times a call out', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(noop);
+    const listed = { files: ['my-folder/a.md'], folders: [] };
+    vi.spyOn(app.vault.adapter, 'stat')
+      .mockRejectedValueOnce(new Error('File system operation timed out.'))
+      .mockResolvedValue({ ctime: 0, mtime: 0, size: 0, type: 'folder' });
+    vi.spyOn(app.vault.adapter, 'list').mockResolvedValue(listed);
+    await expect(listSafe(app, 'my-folder')).resolves.toEqual(listed);
   });
 
   it('should return empty if list throws and folder no longer exists', async () => {

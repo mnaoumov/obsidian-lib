@@ -31,6 +31,10 @@ import type {
 } from './settings-recovery.ts';
 
 import { PluginNoticeComponent } from './components/plugin-notice-component.ts';
+import {
+  isFileSystemTimeoutError,
+  retryOnFileSystemTimeout
+} from './file-system-timeout.ts';
 import { t } from './i18n/i18n.ts';
 import {
   LocalSettingsRecoveryStore,
@@ -211,7 +215,8 @@ export class PluginDataHandler implements DataHandler {
    *
    * The file's size is read through the adapter BEFORE Obsidian reads and parses it, so an oversized file is never
    * loaded into memory. When Obsidian answers `undefined` or `null`, the file is read raw and parsed here, because
-   * Obsidian answers `undefined` for a file that exists but does not parse too.
+   * Obsidian answers `undefined` for a file that exists but does not parse too, and for one the busy vault did not
+   * answer for in time. Such a timeout is retried, and thrown when the vault stays busy.
    *
    * @returns The loaded data.
    * @throws {@link PluginDataSizeLimitExceededError} If the existing file is larger than the limit.
@@ -349,8 +354,15 @@ export class PluginDataHandler implements DataHandler {
   private async readRawFile(path: string): Promise<null | string> {
     const adapter = this.plugin.app.vault.adapter;
     try {
-      return await adapter.exists(path) ? await adapter.read(path) : null;
-    } catch {
+      return await retryOnFileSystemTimeout({
+        operationFunction: async () => await adapter.exists(path) ? await adapter.read(path) : null,
+        operationName: `Read '${path}'`
+      });
+    } catch (error) {
+      // Taking a busy vault for "nothing stored" would save the defaults over the user's settings.
+      if (isFileSystemTimeoutError(error)) {
+        throw error;
+      }
       // Unreadable is not unparseable: Obsidian's own answer stands, as before this check.
       return null;
     }

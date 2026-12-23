@@ -1071,6 +1071,23 @@ describe('getCacheSafe', () => {
     expect(result?.externalLinks?.[0]?.link).toBe('file:///a.txt');
   });
 
+  it('should compute the metadata again after the busy vault times it out', async () => {
+    const file = { deleted: false, name: 'note.md', path: 'note.md', stat: { ctime: 0, mtime: 100, size: 50 } };
+    const mockCache: CachedMetadata = { links: [] };
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    mockedGetFileOrNull.mockReturnValue(castTo<ReturnType<typeof getFileOrNull>>(file));
+    vi.mocked(app.metadataCache.getFileCache).mockReturnValue(mockCache);
+    vi.mocked(app.metadataCache.computeFileMetadataAsync)
+      .mockRejectedValueOnce(new Error('File system operation timed out.'))
+      .mockResolvedValue(undefined);
+
+    const result = await getCacheSafe(app, castTo<PathOrFile>(file), { abortSignal: new AbortController().signal });
+
+    expect(app.metadataCache.computeFileMetadataAsync).toHaveBeenCalledTimes(2);
+    expect(result).toEqual({ ...mockCache, features: [CachedMetadataExFeature.Native] });
+  });
+
   it('should return null if deleted file throws an error', async () => {
     const file = { deleted: true, name: 'note.md', path: 'note.md', stat: { ctime: 0, mtime: 0, size: 0 } };
 

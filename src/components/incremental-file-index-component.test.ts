@@ -24,6 +24,7 @@ import type {
   IndexedFileRecord
 } from './incremental-file-index-component.ts';
 
+import { FILE_SYSTEM_TIMEOUT_MESSAGE } from '../file-system-timeout.ts';
 import { IncrementalFileIndexComponent } from './incremental-file-index-component.ts';
 
 let app: AppOriginal;
@@ -325,6 +326,146 @@ describe('IncrementalFileIndexComponent', () => {
     expect(component.getRecords().has('folder/a.md')).toBe(false);
     expect(component.getRecords().has('excluded/moved.md')).toBe(false);
     expect(secondary.get('folder/b.md')).toBe('BETA');
+  });
+
+  describe('a vault too busy to answer', () => {
+    // The waits between five attempts: 0.5, 1, 2 and 4 seconds.
+    const RETRIES_IN_MILLISECONDS = 7500;
+    const MINUTE_IN_MILLISECONDS = 60_000;
+    let busyPaths: Set<string>;
+    let readPaths: string[];
+
+    beforeEach(() => {
+      vi.spyOn(console, 'warn').mockImplementation(noop);
+      busyPaths = new Set();
+      readPaths = [];
+      vi.spyOn(app.vault, 'cachedRead').mockImplementation(async (target) => {
+        await noopAsync();
+        readPaths.push(target.path);
+        if (busyPaths.has(target.path)) {
+          throw new Error(FILE_SYSTEM_TIMEOUT_MESSAGE);
+        }
+        return target.path;
+      });
+    });
+
+    it('should retry a read that times out during startup', async () => {
+      busyPaths.add('folder/a.md');
+      const loading = component.loadWithPromises();
+      await vi.advanceTimersByTimeAsync(499);
+      expect(readPaths).toEqual(['folder/a.md']);
+      busyPaths.clear();
+      await vi.advanceTimersByTimeAsync(1);
+      await loading;
+      expect(readPaths).toEqual(['folder/a.md', 'folder/a.md', 'folder/b.md']);
+      expect(secondary.get('folder/a.md')).toBe('FOLDER/A.MD');
+      expect(component.isBuilt).toBe(true);
+    });
+
+    it('should build the index without a file that keeps timing out, and scan it a minute later', async () => {
+      saved.set('folder/a.md', { mtime: -1, record: 'STALE', size: -1 });
+      busyPaths.add('folder/a.md');
+      const loading = component.loadWithPromises();
+      await vi.advanceTimersByTimeAsync(RETRIES_IN_MILLISECONDS);
+      await loading;
+      expect(component.isBuilt).toBe(true);
+      expect(readPaths).toEqual([...Array.from({ length: 5 }, () => 'folder/a.md'), 'folder/b.md']);
+      expect([...secondary.keys()]).toEqual(['folder/b.md']);
+      await component.flush();
+      expect([...saved.keys()]).toEqual(['folder/b.md']);
+
+      busyPaths.clear();
+      await vi.advanceTimersByTimeAsync(MINUTE_IN_MILLISECONDS);
+      expect(secondary.get('folder/a.md')).toBe('FOLDER/A.MD');
+      await component.flush();
+      expect(saved.has('folder/a.md')).toBe(true);
+    });
+
+    it('should give the next files one attempt while the vault stays busy, and postpone them together', async () => {
+      busyPaths.add('folder/a.md').add('folder/b.md');
+      const loading = component.loadWithPromises();
+      await vi.advanceTimersByTimeAsync(RETRIES_IN_MILLISECONDS);
+      await loading;
+      expect(readPaths.filter((path) => path === 'folder/b.md')).toHaveLength(1);
+      expect(component.getRecords().size).toBe(0);
+
+      busyPaths.delete('folder/b.md');
+      await vi.advanceTimersByTimeAsync(MINUTE_IN_MILLISECONDS);
+      expect([...secondary.keys()]).toEqual(['folder/b.md']);
+      busyPaths.clear();
+      await vi.advanceTimersByTimeAsync(MINUTE_IN_MILLISECONDS);
+      expect(secondary.has('folder/a.md')).toBe(true);
+    });
+
+    it('should keep a file edited while the vault is busy for later, without an unhandled error', async () => {
+      await component.loadWithPromises();
+      busyPaths.add('folder/a.md');
+      app.vault.trigger('modify', file());
+      await vi.advanceTimersByTimeAsync(RETRIES_IN_MILLISECONDS);
+      expect(secondary.has('folder/a.md')).toBe(false);
+      busyPaths.clear();
+      await vi.advanceTimersByTimeAsync(MINUTE_IN_MILLISECONDS);
+      expect(secondary.get('folder/a.md')).toBe('FOLDER/A.MD');
+    });
+
+    it('should not scan a postponed file again once an event supplied its text or deleted it', async () => {
+      busyPaths.add('folder/a.md').add('folder/b.md');
+      const loading = component.loadWithPromises();
+      await vi.advanceTimersByTimeAsync(RETRIES_IN_MILLISECONDS);
+      await loading;
+      readPaths = [];
+      app.metadataCache.trigger('changed', file(), 'latest', {});
+      await app.vault.delete(file('folder/b.md'));
+      await vi.advanceTimersByTimeAsync(MINUTE_IN_MILLISECONDS);
+      expect(readPaths).toEqual([]);
+      expect(secondary).toEqual(new Map([['folder/a.md', 'LATEST']]));
+    });
+
+    it('should stop retrying a read that a newer event superseded', async () => {
+      busyPaths.add('folder/a.md');
+      const loading = component.loadWithPromises();
+      await settle();
+      app.metadataCache.trigger('changed', file(), 'latest', {});
+      await vi.advanceTimersByTimeAsync(500);
+      await loading;
+      expect(readPaths).toEqual(['folder/a.md', 'folder/b.md']);
+      expect(secondary.get('folder/a.md')).toBe('LATEST');
+    });
+
+    it('should cancel the postponed scan on unload, and read the file when loaded again', async () => {
+      busyPaths.add('folder/a.md');
+      const loading = component.loadWithPromises();
+      await vi.advanceTimersByTimeAsync(RETRIES_IN_MILLISECONDS);
+      await loading;
+      component.unload();
+      expect(vi.getTimerCount()).toBe(0);
+      busyPaths.clear();
+      await component.loadWithPromises();
+      expect(secondary.get('folder/a.md')).toBe('FOLDER/A.MD');
+    });
+
+    it('should end the retry wait on unload', async () => {
+      busyPaths.add('folder/a.md');
+      const loading = component.loadWithPromises();
+      await settle();
+      component.unload();
+      await loading;
+      await vi.advanceTimersByTimeAsync(MINUTE_IN_MILLISECONDS);
+      expect(readPaths).toEqual(['folder/a.md']);
+    });
+
+    it('should postpone a read whose retry wait an unload followed by a load ended', async () => {
+      await component.loadWithPromises();
+      busyPaths.add('folder/a.md');
+      app.vault.trigger('modify', file());
+      await settle();
+      component.unload();
+      const loading = component.loadWithPromises();
+      busyPaths.clear();
+      await loading;
+      await vi.advanceTimersByTimeAsync(MINUTE_IN_MILLISECONDS);
+      expect(secondary.get('folder/a.md')).toBe('FOLDER/A.MD');
+    });
   });
 
   describe('awaiting metadata changes', () => {

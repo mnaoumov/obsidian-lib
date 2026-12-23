@@ -339,6 +339,16 @@ export interface ProcessParams extends ProcessOptions {
 }
 
 /**
+ * Options for {@link readSafe}.
+ */
+export interface ReadSafeOptions {
+  /**
+   * Stops the retries made while the vault is too busy to answer.
+   */
+  readonly abortSignal?: AbortSignal;
+}
+
+/**
  * Parameters for {@link renameSafe}.
  */
 export interface RenameSafeParams {
@@ -845,19 +855,24 @@ export async function listSafe(app: App, pathOrFolder: PathOrFolder): Promise<Li
   const path = getPath(app, pathOrFolder);
   const EMPTY = { files: [], folders: [] };
 
-  const pathStats = await app.vault.adapter.stat(path);
-  if (pathStats?.type !== 'folder') {
-    return EMPTY;
-  }
+  return await retryOnFileSystemTimeout({
+    operationFunction: async () => {
+      const pathStats = await app.vault.adapter.stat(path);
+      if (pathStats?.type !== 'folder') {
+        return EMPTY;
+      }
 
-  try {
-    return await app.vault.adapter.list(path);
-  } catch (error) {
-    if (await app.vault.exists(path)) {
-      throw error;
-    }
-    return EMPTY;
-  }
+      try {
+        return await app.vault.adapter.list(path);
+      } catch (error) {
+        if (await app.vault.exists(path)) {
+          throw error;
+        }
+        return EMPTY;
+      }
+    },
+    operationName: `List '${path}'`
+  });
 }
 
 /**
@@ -895,11 +910,7 @@ export async function process(params: ProcessParams): Promise<void> {
     async operationFunction(abortSignal) {
       abortSignal.throwIfAborted();
 
-      const oldContent = await retryOnFileSystemTimeout({
-        abortSignal,
-        operationFunction: async () => readSafe(app, pathOrFile),
-        operationName: `Read '${path}'`
-      });
+      const oldContent = await readSafe(app, pathOrFile, { abortSignal });
       abortSignal.throwIfAborted();
 
       if (oldContent === null) {
@@ -970,7 +981,8 @@ export async function process(params: ProcessParams): Promise<void> {
 /**
  * Reads the content of a file safely from the vault.
  *
- * It covers the case when the file was removed during the reading.
+ * It covers the case when the file was removed during the reading, and retries while the vault is too busy to answer
+ * (see `retryOnFileSystemTimeout` in `@mnaoumov/obsidian-lib/file-system-timeout`).
  *
  * This is NOT a pure read: it calls {@link saveNote} first, which saves any open editor view of the
  * note that has unsaved changes, so the content it returns is what the user sees. Do not call it from
@@ -979,17 +991,23 @@ export async function process(params: ProcessParams): Promise<void> {
  *
  * @param app - The application instance.
  * @param pathOrFile - The path or file to read.
+ * @param options - The options.
  * @returns A {@link Promise} that resolves to the content of the file or `null` if the file is missing or deleted.
  */
-export async function readSafe(app: App, pathOrFile: PathOrFile): Promise<null | string> {
+export async function readSafe(app: App, pathOrFile: PathOrFile, options: ReadSafeOptions = {}): Promise<null | string> {
   let content: null | string = null;
-  await invokeFileActionSafe({
-    app,
-    async fileAction(file) {
-      await saveNote(app, file);
-      content = await app.vault.read(file);
-    },
-    pathOrFile
+  await retryOnFileSystemTimeout({
+    ...options,
+    operationFunction: async () =>
+      invokeFileActionSafe({
+        app,
+        async fileAction(file) {
+          await saveNote(app, file);
+          content = await app.vault.read(file);
+        },
+        pathOrFile
+      }),
+    operationName: `Read '${getPath(app, pathOrFile)}'`
   });
   return content;
 }
