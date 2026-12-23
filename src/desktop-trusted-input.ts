@@ -20,6 +20,7 @@ import type {
   Modifier
 } from 'obsidian';
 
+import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import { assertNever } from '@mnaoumov/typescript-lib/type-guards';
 import { Platform } from 'obsidian';
 
@@ -35,7 +36,8 @@ export interface ClickElementParams {
   readonly button?: MouseButton;
 
   /**
-   * The element to click. The pointer is moved to its center.
+   * The element to click. The pointer is moved to its center, which has to belong to the element: an
+   * off-screen one is scrolled into view, and a covered one is refused.
    *
    * The input goes to the window that owns the element (its `ownerDocument.defaultView`), so an element in
    * a popout is driven in that popout with no extra parameter.
@@ -200,6 +202,13 @@ export interface UnhoverElementParams {
   readonly element: HTMLElement;
 }
 
+// What a click aimed at an element's center would reach instead of it, and the point it was aimed at.
+interface CenterCover {
+  readonly hitElement: Element | null;
+  readonly x: number;
+  readonly y: number;
+}
+
 type CurrentWebContents = ReturnType<Window['electron']['remote']['getCurrentWebContents']>;
 
 // The Electron modifier-key names `sendInputEvent` accepts (e.g. 'meta', 'control', 'shift', 'alt').
@@ -245,24 +254,33 @@ const SINGLE_CLICK_COUNT = 1;
  * element's center — the markdown editor's margin, for instance, lies inside `cm.scrollDOM` but outside
  * `.cm-sizer`, so no element's center lands on it.
  *
- * **Must be awaited.** Nothing here needs to wait, but the cross-platform twins do — on mobile the
- * injection is a round-trip to the host, because the renderer cannot produce a trusted event itself — so
- * the signature is the same on both platforms and a caller never rewrites its `await`s when it grows a
- * mobile lane.
+ * A trusted click goes to whatever is on top, so the center is first made sure to be the element's own. A
+ * center outside the window's viewport is scrolled into view (`scrollIntoView`, centered); then this waits,
+ * for up to 5 s, until the center belongs to the element (or to something inside it) and its box has held
+ * across two reads. {@link clickMouse} stays the blind click, for a point meant to be clicked whatever is
+ * on top of it.
+ *
+ * **Must be awaited**, for that wait and because the signature is the same on both platforms: on mobile the
+ * injection is a round-trip to the host, since the renderer cannot produce a trusted event itself. The other
+ * helpers here share that contract even where nothing needs to wait, so a caller never rewrites its
+ * `await`s when it grows a mobile lane.
  *
  * @param params - The element to click, the button to press and any modifiers to hold.
  * @returns A {@link Promise} that resolves once the click has been injected.
+ * @throws When the center never became the element's own. The message names what covers it, or says that the
+ * element is detached, has no box, stays outside the viewport or keeps moving.
  */
 export async function clickElement(params: ClickElementParams): Promise<void> {
   const { button = 'left', element, modifiers = [] } = params;
 
   // Viewport coords equal web-contents DIP coords for the full-window `BrowserWindow`. The rect is in the
   // viewport of the window that owns the element, so the click goes to that window.
-  const rect = element.getBoundingClientRect();
+  const targetWindow = getElementWindow(element);
+  const rect = await waitForCenterToBeOwn(element, targetWindow);
   await clickMouse({
     button,
     modifiers,
-    window: getElementWindow(element),
+    window: targetWindow,
     x: rect.left + rect.width / CENTER_DIVISOR,
     y: rect.top + rect.height / CENTER_DIVISOR
   });
@@ -486,6 +504,41 @@ export async function unhoverElement(params: UnhoverElementParams): Promise<void
   }
 }
 
+function describeCenterCover(element: HTMLElement, cover: CenterCover): string {
+  return `\`clickElement\` did not click ${describeElement(element)}: the point at its center (${String(Math.round(cover.x))}, ${String(Math.round(cover.y))}) belongs to `
+    + `${describeElement(cover.hitElement)}, so the click would land there instead. `
+    + 'Wait until the element is on top, or use `clickMouse` to click that point deliberately.';
+}
+
+// Describes an element for an error message: its tag and classes, which is what a reader greps for.
+function describeElement(element: Element | null): string {
+  if (!element) {
+    return 'nothing';
+  }
+
+  const classNames = [...element.classList].map((className) => `.${className}`).join('');
+  const suffix = classNames ? ` ${classNames}` : '';
+  return `<${element.tagName.toLowerCase()}${suffix}>`;
+}
+
+/*
+ * What a pointer event aimed at the element's center would reach instead of the element, or `null` when
+ * that point belongs to the element (or something inside it).
+ *
+ * The hit test is asked of the element's OWN root. `Document.elementFromPoint` reports a hit inside a
+ * shadow root as the shadow host, which the element does not contain, so every shadow-DOM target would be
+ * refused however unobstructed it was. A `ShadowRoot` answers from its own tree. Outside a shadow
+ * root the root is the element's own document, never the main window's, so a popout element is tested in
+ * the popout. The caller has checked that the element is connected, so its root is always one of those two,
+ * and both answer `elementFromPoint`.
+ */
+function findCenterCover(element: HTMLElement, rect: DOMRect): CenterCover | null {
+  const x = rect.left + rect.width / CENTER_DIVISOR;
+  const y = rect.top + rect.height / CENTER_DIVISOR;
+  const hitElement = castTo<DocumentOrShadowRoot>(element.getRootNode()).elementFromPoint(x, y);
+  return hitElement && element.contains(hitElement) ? null : { hitElement, x, y };
+}
+
 // The window that owns an editor's DOM, so typing into an editor in a popout goes to that popout.
 function getEditorWindow(editor: Editor): Window {
   return editor.cm.dom.ownerDocument.defaultView ?? window;
@@ -549,4 +602,60 @@ function toElectronModifiers(modifiers: readonly Modifier[]): ElectronModifier[]
       }
     }
   });
+}
+
+/*
+ * Waits, for at most `INPUT_TIMEOUT_IN_MILLISECONDS`, until the element's center is inside its window's
+ * viewport and belongs to the element, and its box has held still across two reads, then returns that box.
+ * A center outside the viewport is scrolled into view first: a trusted click there reaches nothing of the
+ * element at all. Past the bound it throws, naming what was wrong and, for a covered center, the cover.
+ *
+ * Clicking the center blindly let a settings row below the visible part of a dialog have its click land on
+ * the `.modal-bg` backdrop, so the test failed seconds later, far from the cause.
+ */
+async function waitForCenterToBeOwn(element: HTMLElement, targetWindow: Window): Promise<DOMRect> {
+  const startTime = Date.now();
+  let previousRectKey = '';
+  let hasScrolled = false;
+
+  for (;;) {
+    const rect = element.getBoundingClientRect();
+    const rectKey = [rect.left, rect.top, rect.width, rect.height].join(',');
+    const x = rect.left + rect.width / CENTER_DIVISOR;
+    const y = rect.top + rect.height / CENTER_DIVISOR;
+    let problem = '';
+    let cover: CenterCover | null = null;
+
+    if (!element.isConnected) {
+      problem = 'it is not in the document';
+    } else if (rect.width === 0 || rect.height === 0) {
+      problem = 'it has no box (it is hidden, for example with `display: none`, or has no size)';
+    } else if (x < 0 || y < 0 || x >= targetWindow.innerWidth || y >= targetWindow.innerHeight) {
+      problem = `the point at its center (${String(Math.round(x))}, ${String(Math.round(y))}) is outside its window's `
+        + `${String(targetWindow.innerWidth)}x${String(targetWindow.innerHeight)} viewport${hasScrolled ? ', even after scrolling it into view' : ''}`;
+      element.scrollIntoView({ block: 'center', inline: 'center' });
+      hasScrolled = true;
+    } else {
+      cover = findCenterCover(element, rect);
+      if (!cover && rectKey !== previousRectKey) {
+        problem = 'its box kept changing';
+      }
+    }
+
+    if (!cover && !problem) {
+      return rect;
+    }
+
+    if (Date.now() - startTime >= INPUT_TIMEOUT_IN_MILLISECONDS) {
+      throw new Error(
+        cover
+          ? `${describeCenterCover(element, cover)} It was still covered after ${String(INPUT_TIMEOUT_IN_MILLISECONDS)}ms.`
+          : `\`clickElement\` did not click ${describeElement(element)}: ${problem}, still after ${String(INPUT_TIMEOUT_IN_MILLISECONDS)}ms, `
+            + 'so a click at its center would not reach it. Use `clickMouse` to click a point deliberately, whatever is there.'
+      );
+    }
+
+    previousRectKey = rectKey;
+    await sleep(INPUT_POLL_INTERVAL_IN_MILLISECONDS);
+  }
 }
