@@ -284,3 +284,165 @@ describe('PluginDataHandler unparseable data.json', () => {
     expect(result.keptCopyTexts).toStrictEqual([result.invalidContent]);
   });
 });
+
+interface UnreadableResult {
+  readonly contentAfterFailure: string;
+  readonly contentAfterSave: string;
+  readonly errorName: string;
+  readonly nameInMemory: string;
+  readonly obsidianExists: string;
+  readonly obsidianLoadData: string;
+  readonly storedContent: string;
+}
+
+interface UnreadableRunParams {
+  readonly errorMessage: string;
+  readonly isReload: boolean;
+}
+
+describe('PluginDataHandler unreadable data.json', () => {
+  /**
+   * Makes every read of the harness plugin's `data.json` fail inside the real adapter, loads or reloads settings from
+   * it, and saves once the file is readable again.
+   *
+   * @param params - The parameters.
+   * @returns What was on disk and in memory.
+   */
+  async function run(params: UnreadableRunParams): Promise<UnreadableResult> {
+    return await evalInObsidian({
+      async callback({ app, errorMessage, isReload, lib: { AsyncEvents, castTo, FILE_SYSTEM_TIMEOUT_MESSAGE, PluginDataHandler, PluginSettingsComponentBase } }): Promise<UnreadableResult> {
+        const HARNESS_PLUGIN_ID = 'obsidian-lib-integration-test';
+        const harnessPlugin = app.plugins.getPlugin(HARNESS_PLUGIN_ID);
+        if (!harnessPlugin) {
+          throw new Error(`Harness plugin "${HARNESS_PLUGIN_ID}" is not loaded`);
+        }
+
+        type FileCall = (...$arguments: unknown[]) => Promise<unknown>;
+        type FileCalls = Record<string, FileCall>;
+
+        const adapter = app.vault.adapter;
+        const path = `${harnessPlugin.manifest.dir ?? ''}/data.json`;
+        const original = await adapter.exists(path) ? await adapter.read(path) : null;
+
+        // Obsidian rejects a timed-out call as a whole, from its queue. Any other failure comes from the file system
+        // underneath, where the adapter's own `exists` and `readJson` swallow it.
+        const isTimeout = errorMessage === FILE_SYSTEM_TIMEOUT_MESSAGE;
+        const holder = castTo<Record<'fsPromises', FileCalls>>(adapter);
+        const target = isTimeout ? castTo<FileCalls>(adapter) : holder.fsPromises;
+        const methodNames = isTimeout ? ['exists', 'read', 'stat'] : ['access', 'readFile', 'stat'];
+        const originalFsPromises = holder.fsPromises;
+
+        function breakReads(): void {
+          const overrides: FileCalls = {};
+          for (const name of methodNames) {
+            const originalCall = target[name];
+            overrides[name] = async (...$arguments): Promise<unknown> => {
+              if (String($arguments[0]).replaceAll('\\', '/').endsWith(path)) {
+                throw Object.assign(new Error(errorMessage), isTimeout ? {} : { code: 'EPERM' });
+              }
+              return await originalCall?.apply(target, $arguments);
+            };
+          }
+          if (isTimeout) {
+            Object.assign(adapter, overrides);
+          } else {
+            holder.fsPromises = Object.assign(Object.create(originalFsPromises), overrides);
+          }
+        }
+
+        function restoreReads(): void {
+          if (isTimeout) {
+            for (const name of methodNames) {
+              Reflect.deleteProperty(adapter, name);
+            }
+          } else {
+            holder.fsPromises = originalFsPromises;
+          }
+        }
+
+        class Settings {
+          public name = 'default';
+        }
+
+        const settingsComponent = new PluginSettingsComponentBase<Settings>({
+          dataHandler: new PluginDataHandler(harnessPlugin),
+          // The harness plugin is a plain `Plugin`, so it raises no `externalSettingsChange`; nothing here needs one.
+          pluginEventSource: new AsyncEvents(),
+          pluginSettingsClass: Settings
+        });
+
+        try {
+          const storedContent = '{\n  "name": "stored"\n}';
+          await adapter.write(path, storedContent);
+          if (isReload) {
+            await settingsComponent.loadWithPromises();
+          }
+
+          breakReads();
+          let obsidianExists = '';
+          let obsidianLoadData = '';
+          let errorName = '';
+          try {
+            // The premise: Obsidian itself does not tell an unreadable file from a missing one.
+            obsidianExists = await adapter.exists(path).then(String).catch(() => 'rejected');
+            obsidianLoadData = String(await harnessPlugin.loadData());
+            if (isReload) {
+              await settingsComponent.onExternalSettingsChange();
+            } else {
+              await settingsComponent.loadWithPromises();
+            }
+          } catch (error) {
+            // The component wraps the failure of its own load.
+            const cause = error instanceof AggregateError ? error.errors[0] : error;
+            errorName = cause instanceof Error ? cause.name : String(cause);
+          } finally {
+            restoreReads();
+          }
+
+          const contentAfterFailure = await adapter.read(path);
+          const nameInMemory = settingsComponent.settings.name;
+          try {
+            await settingsComponent.setLibraryRecordValue('probe', 1);
+          } catch {
+            // Refused, which is what the bytes on disk are compared for.
+          }
+          const contentAfterSave = await adapter.read(path);
+          return { contentAfterFailure, contentAfterSave, errorName, nameInMemory, obsidianExists, obsidianLoadData, storedContent };
+        } finally {
+          settingsComponent.unload();
+          if (original === null) {
+            await adapter.remove(path);
+          } else {
+            await adapter.write(path, original);
+          }
+        }
+      },
+      input: { errorMessage: params.errorMessage, isReload: params.isReload }
+    });
+  }
+
+  const failures = [
+    { errorMessage: 'File system operation timed out.', obsidianExists: 'rejected' },
+    { errorMessage: 'EPERM: operation not permitted', obsidianExists: 'false' }
+  ];
+
+  it.each(failures)('should fail the initial load and leave the file byte-identical, even after a save: $errorMessage', async ({ errorMessage, obsidianExists }) => {
+    const result = await run({ errorMessage, isReload: false });
+
+    expect(result.obsidianExists).toBe(obsidianExists);
+    expect(result.obsidianLoadData).toBe('undefined');
+    expect(result.errorName).toBe('PluginDataReadError');
+    expect(result.contentAfterFailure).toBe(result.storedContent);
+    expect(result.contentAfterSave).toBe(result.storedContent);
+  });
+
+  it.each(failures)('should keep the settings on a reload, so a later save writes them and not the defaults: $errorMessage', async ({ errorMessage }) => {
+    const result = await run({ errorMessage, isReload: true });
+
+    expect(result.obsidianLoadData).toBe('undefined');
+    expect(result.errorName).toBe('');
+    expect(result.nameInMemory).toBe('stored');
+    expect(result.contentAfterFailure).toBe(result.storedContent);
+    expect(JSON.parse(result.contentAfterSave)).toStrictEqual({ __obsidianLib: { probe: 1 }, name: 'stored' });
+  });
+});

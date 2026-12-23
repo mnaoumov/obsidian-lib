@@ -124,6 +124,7 @@ export const en = {
       closeAriaLabel: 'Close',
       dataFileUnparseable: 'The settings file {{path}} is not valid JSON, so its settings could not be loaded. The file was left untouched.',
       dataFileUnparseableCopyKept: 'The settings file {{path}} is not valid JSON, so its settings could not be loaded. The file was left untouched, and a copy of it was kept on this device.',
+      dataFileUnreadable: 'The settings file {{path}} could not be read, so its settings could not be loaded. The file was left untouched. Turn the plugin off and on again to retry.',
       failedToOpenUrl: 'Failed to open {{url}}',
       pluginLoadPaused: 'Loading is paused until the previous unload of this plugin finishes. Please wait...',
       pluginLoadPauseTimedOut: 'The previous unload of this plugin did not finish in time, so the plugin is loading anyway.',

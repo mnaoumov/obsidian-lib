@@ -1,4 +1,5 @@
 import type { AsyncEventRef } from '@mnaoumov/typescript-lib/async-events';
+import type { Plugin } from 'obsidian';
 
 import {
   noop,
@@ -7,6 +8,7 @@ import {
 import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import {
+  afterEach,
   beforeEach,
   describe,
   expect,
@@ -22,7 +24,12 @@ import type {
   SettingsRecoveryStoreKeepParams
 } from '../settings-recovery.ts';
 
-import { PluginDataParseError } from '../data-handler.ts';
+import {
+  PluginDataHandler,
+  PluginDataParseError,
+  PluginDataReadError
+} from '../data-handler.ts';
+import { FILE_SYSTEM_TIMEOUT_MESSAGE } from '../file-system-timeout.ts';
 import { SettingsRecoveryReason } from '../settings-recovery.ts';
 import {
   PluginSettingsComponentBase,
@@ -935,6 +942,191 @@ describe('PluginSettingsComponentBase recovery', () => {
     const dataHandler = new RecoveringDataHandler({});
     dataHandler.loadError = new Error('boom');
     await expect(createComponent(dataHandler).loadWithPromises()).rejects.toThrow();
+  });
+});
+
+class QuietPluginDataHandler extends PluginDataHandler {
+  protected override reportReadError(_error: PluginDataReadError): void {
+    noop();
+  }
+}
+
+const STORED_TEXT = '{"count":7,"name":"stored"}';
+
+/**
+ * A plugin whose file calls fail the way Obsidian's do: `exists` answers `false` for anything but a timeout, and
+ * `loadData` answers `null` for a missing file and `undefined` for every other failure.
+ */
+class FakeDisk {
+  public readonly plugin: Plugin;
+
+  /**
+   * The error every file call fails with, or `null` while the file is readable.
+   */
+  public readError: Error | null = null;
+
+  public text: null | string = STORED_TEXT;
+
+  public constructor() {
+    this.plugin = castTo<Plugin>({
+      app: {
+        appId: 'vault-id',
+        vault: {
+          adapter: {
+            exists: this.exists.bind(this),
+            read: this.read.bind(this),
+            stat: this.stat.bind(this)
+          }
+        }
+      },
+      loadData: this.loadData.bind(this),
+      // eslint-disable-next-line unicorn/name-replacements -- dir is the name Obsidian's PluginManifest declares.
+      manifest: { dir: 'p', id: 'foo', name: 'Foo' },
+      saveData: async (data: unknown): Promise<void> => {
+        await noopAsync();
+        this.text = JSON.stringify(data) ?? null;
+      }
+    });
+  }
+
+  private async exists(): Promise<boolean> {
+    await noopAsync();
+    if (this.readError?.message === FILE_SYSTEM_TIMEOUT_MESSAGE) {
+      throw this.readError;
+    }
+    return !this.readError && this.text !== null;
+  }
+
+  private async loadData(): Promise<unknown> {
+    try {
+      return JSON.parse(await this.read());
+    } catch {
+      return this.text === null ? null : undefined;
+    }
+  }
+
+  private async read(): Promise<string> {
+    await noopAsync();
+    if (this.readError) {
+      throw this.readError;
+    }
+    if (this.text === null) {
+      throw new Error('ENOENT');
+    }
+    return this.text;
+  }
+
+  private async stat(): Promise<null | object> {
+    await noopAsync();
+    if (this.readError) {
+      throw this.readError;
+    }
+    return this.text === null ? null : { size: this.text.length };
+  }
+}
+
+function createDiskComponent(disk: FakeDisk, recoveryStore: MemoryRecoveryStore): PluginSettingsComponentBase<TestSettings> {
+  return new PluginSettingsComponentBase({
+    dataHandler: new QuietPluginDataHandler(disk.plugin, { recoveryStore }),
+    pluginEventSource: createMockPluginEventSource(),
+    pluginSettingsClass: TestSettings
+  });
+}
+
+describe('PluginSettingsComponentBase on a data.json that cannot be read', () => {
+  const errorMessages = [FILE_SYSTEM_TIMEOUT_MESSAGE, 'EPERM: operation not permitted'];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(noop);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /**
+   * Waits for an operation while the retries of a timed-out read run out.
+   *
+   * @param promise - The operation.
+   * @returns The error it failed with, or `null`.
+   */
+  async function settle(promise: null | Promise<void>): Promise<unknown> {
+    const settled = getError();
+    await vi.runAllTimersAsync();
+    return await settled;
+
+    async function getError(): Promise<unknown> {
+      try {
+        await promise;
+        return null;
+      } catch (error) {
+        return error;
+      }
+    }
+  }
+
+  it.each(errorMessages)('should fail the initial load and save nothing over the file, even once it is readable again: %s', async (message) => {
+    const disk = new FakeDisk();
+    const component = createDiskComponent(disk, new MemoryRecoveryStore());
+    disk.readError = new Error(message);
+
+    expect(await settle(component.loadWithPromises())).toBeInstanceOf(Error);
+    expect(disk.text).toBe(STORED_TEXT);
+
+    disk.readError = null;
+    await expect(component.setLibraryRecordValue('key', 1)).rejects.toThrow(/never loaded/u);
+    await expect(component.editAndSave((settings) => {
+      settings.count = 1;
+    })).rejects.toThrow(/never loaded/u);
+    expect(disk.text).toBe(STORED_TEXT);
+
+    await component.loadFromFile(false);
+    await component.setLibraryRecordValue('key', 1);
+    expect(JSON.parse(disk.text ?? '')).toStrictEqual({ __obsidianLib: { key: 1 }, count: 7, name: 'stored' });
+  });
+
+  it.each(errorMessages)('should keep the settings in memory on a reload, so a later save writes them: %s', async (message) => {
+    const disk = new FakeDisk();
+    const recoveryStore = new MemoryRecoveryStore();
+    const component = createDiskComponent(disk, recoveryStore);
+    await component.loadWithPromises();
+
+    const syncedText = '{"count":8,"name":"synced"}';
+    disk.text = syncedText;
+    disk.readError = new Error(message);
+    expect(await settle(component.onExternalSettingsChange())).toBeNull();
+    expect(component.settings).toEqual({ count: 7, name: 'stored' });
+
+    expect(await settle(component.setLibraryRecordValue('key', 1))).toBeInstanceOf(PluginDataReadError);
+    expect(disk.text).toBe(syncedText);
+
+    disk.readError = null;
+    await component.setLibraryRecordValue('key', 1);
+    expect(JSON.parse(disk.text)).toStrictEqual({ __obsidianLib: { key: 1 }, count: 7, name: 'stored' });
+    expect(recoveryStore.copies.map((copy) => copy.rawText)).toStrictEqual([syncedText]);
+  });
+
+  it.each([null, '5'])('should keep the settings in memory when a reload finds %s stored', async (text) => {
+    vi.spyOn(console, 'error').mockImplementation(noop);
+    const disk = new FakeDisk();
+    const component = createDiskComponent(disk, new MemoryRecoveryStore());
+    await component.loadWithPromises();
+
+    disk.text = text;
+    await component.onExternalSettingsChange();
+    expect(component.settings).toEqual({ count: 7, name: 'stored' });
+
+    await component.setLibraryRecordValue('key', 1);
+    expect(JSON.parse(disk.text ?? '')).toStrictEqual({ __obsidianLib: { key: 1 }, count: 7, name: 'stored' });
+  });
+
+  it('should raise any other failure of an external reload', async () => {
+    const dataHandler = new RecoveringDataHandler({});
+    const component = createComponent(dataHandler);
+    await component.loadWithPromises();
+    dataHandler.loadError = new Error('boom');
+    await expect(component.onExternalSettingsChange()).rejects.toThrow('boom');
   });
 });
 

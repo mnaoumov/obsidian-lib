@@ -47,7 +47,10 @@ import type { DataHandler } from '../data-handler.ts';
 import type { PluginEventSource } from '../plugin/plugin-event-source.ts';
 import type { SettingsRecoveryCopy } from '../settings-recovery.ts';
 
-import { PluginDataParseError } from '../data-handler.ts';
+import {
+  PluginDataParseError,
+  PluginDataReadError
+} from '../data-handler.ts';
 import { getObsidianLibDebugger } from '../debug.ts';
 import { SettingsRecoveryReason } from '../settings-recovery.ts';
 import { DurationTransformer } from '../transformers/duration-transformer.ts';
@@ -308,6 +311,11 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
 
   private libraryRecord: GenericObject = {};
   private readonly loadedFromFileResolvers: (() => void)[] = [];
+  /**
+   * The error that kept the settings from ever being loaded. While it is set, memory holds only the defaults, so nothing
+   * is saved.
+   */
+  private neverLoadedError: Error | null = null;
   private readonly propertyNames: PropertyNames<PluginSettings>[];
 
   private readonly validators = new Map<PropertyNames<PluginSettings>, SettingsValidator<PluginSettings>>();
@@ -444,7 +452,8 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
    * Loads the plugin settings from the file.
    *
    * @param isInitialLoad - Whether the settings are being loaded for the first time. Only the initial load
-   * writes the normalized record back to `data.json`; a reload applies it in memory only.
+   * writes the normalized record back to `data.json`; a reload applies it in memory only, and a reload that finds no
+   * settings to read keeps the ones in memory.
    * @returns A {@link Promise} that resolves when the settings are loaded.
    */
   public async loadFromFile(isInitialLoad: boolean): Promise<void> {
@@ -453,23 +462,22 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
     try {
       data = await this.dataHandler.loadData();
     } catch (error) {
-      // A `data.json` that does not parse is NOT an empty record: reading it as one would save the defaults over the
-      // user's settings. The file is left untouched either way. With a recovery copy kept, the initial load runs on
-      // the defaults in memory and a reload keeps the settings already in memory, and nothing is written until the
-      // user changes a setting. Without a copy the load fails, so nothing can ever be saved over the only copy.
-      if (!(error instanceof PluginDataParseError) || error.recoveryCopy === null) {
-        throw error;
-      }
-      if (isInitialLoad) {
-        this.lastSavedState = this.createDefaultState();
-        this.currentState = this.createDefaultState();
-      }
-      this.markLoadedFromFile();
-      if (isInitialLoad) {
-        await this.asyncEvents.triggerAsync('loadSettings', this.currentState as ReadonlyPluginSettingsState<PluginSettings>, isInitialLoad);
-      }
+      await this.handleLoadError(error, isInitialLoad);
       return;
     }
+    this.neverLoadedError = null;
+
+    const isNothingStored = data === undefined || data === null;
+    const hasRecord = typeof data === 'object' && data !== null;
+    if (!isNothingStored && !hasRecord) {
+      console.error(`Invalid settings from data.json. Expected Object, got: ${typeof data}`);
+    }
+    if (!isInitialLoad && this.isLoadedFromFile && !hasRecord) {
+      // A file that is gone (a sync tool replacing it) or holds no settings must not put the defaults in memory, from
+      // where the next save would write them over the user's settings.
+      return;
+    }
+
     // Taken before anything below can mutate the record: what the file held, for a recovery copy.
     const originalJson = JSON.stringify(data, undefined, JSON_INDENT);
     if (isInitialLoad) {
@@ -479,8 +487,7 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
     this.currentState = this.createDefaultState();
 
     try {
-      if (data !== undefined && data !== null && typeof data !== 'object') {
-        console.error(`Invalid settings from data.json. Expected Object, got: ${typeof data}`);
+      if (!isNothingStored && !hasRecord) {
         return;
       }
 
@@ -601,11 +608,20 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
   /**
    * Called when the external settings change.
    *
+   * A `data.json` that cannot be read leaves the settings in memory as they are. The data handler has already told the
+   * user, so the failure is not raised again.
+   *
    * @returns A {@link Promise} that resolves when the settings are reloaded.
    */
   public async onExternalSettingsChange(): Promise<void> {
     this.ensureLoaded();
-    await this.loadFromFile(false);
+    try {
+      await this.loadFromFile(false);
+    } catch (error) {
+      if (!(error instanceof PluginDataReadError) || !this.isLoadedFromFile) {
+        throw error;
+      }
+    }
   }
 
   /**
@@ -964,6 +980,34 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
     }
   }
 
+  /**
+   * Decides what a failed read of `data.json` means: the settings already known stay in use, or the load fails.
+   *
+   * @param error - The error the data handler threw.
+   * @param isInitialLoad - Whether the settings are being loaded for the first time.
+   */
+  private async handleLoadError(error: unknown, isInitialLoad: boolean): Promise<void> {
+    // A `data.json` that does not parse is NOT an empty record: reading it as one would save the defaults over the
+    // user's settings. The file is left untouched either way. With a recovery copy kept, the initial load runs on
+    // the defaults in memory and a reload keeps the settings already in memory, and nothing is written until the
+    // user changes a setting. Without a copy the load fails, so nothing can ever be saved over the only copy.
+    if (!(error instanceof PluginDataParseError) || error.recoveryCopy === null) {
+      if (!this.isLoadedFromFile) {
+        this.neverLoadedError = new Error('The settings were never loaded from data.json, so they are not saved over it.', { cause: error });
+      }
+      throw error;
+    }
+    if (isInitialLoad) {
+      this.lastSavedState = this.createDefaultState();
+      this.currentState = this.createDefaultState();
+    }
+    this.neverLoadedError = null;
+    this.markLoadedFromFile();
+    if (isInitialLoad) {
+      await this.asyncEvents.triggerAsync('loadSettings', this.currentState as ReadonlyPluginSettingsState<PluginSettings>, isInitialLoad);
+    }
+  }
+
   private isValidPropertyName(property: unknown): property is PropertyNames<PluginSettings> {
     return typeof property === 'string' && (this.propertyNames as string[]).includes(property);
   }
@@ -1082,6 +1126,9 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
   }
 
   private async saveToFileImpl(): Promise<void> {
+    if (this.neverLoadedError) {
+      throw this.neverLoadedError;
+    }
     await this.dataHandler.saveData(await this.settingsToRawRecord(this.currentState.inputValues));
   }
 
