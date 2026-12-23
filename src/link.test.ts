@@ -1988,6 +1988,29 @@ describe('app-dependent functions', () => {
       expect(applyFileChanges).toHaveBeenCalled();
     });
 
+    it('should read the cached content again after the busy vault times it out', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(noop);
+      vi.mocked(applyFileChanges).mockImplementation(
+        async ({ changesProvider }) => {
+          if (typeof changesProvider === 'function') {
+            await resolveValue(changesProvider, { abortSignal: new AbortController().signal, content: 'different content' });
+          }
+        }
+      );
+      vi.mocked(getCacheSafe).mockResolvedValue(castTo<CachedMetadataEx>({}));
+      const cachedRead = vi.spyOn(app.vault, 'cachedRead').mockRejectedValueOnce(new Error('File system operation timed out.'));
+
+      await editReferences({
+        app,
+        pathOrFile: 'note.md',
+        pluginNoticeComponent: null,
+        referenceConverter: () => '[[updated]]',
+        resourceLockComponent
+      });
+
+      expect(cachedRead).toHaveBeenCalledTimes(2);
+    });
+
     it('should return null from changesProvider when content differs from cachedRead', async () => {
       vi.mocked(applyFileChanges).mockImplementation(
         async ({ changesProvider }) => {

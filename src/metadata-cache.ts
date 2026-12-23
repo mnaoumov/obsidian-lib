@@ -23,7 +23,10 @@ import {
 } from '@mnaoumov/typescript-lib/api-contract';
 import { CallbackDisposable } from '@mnaoumov/typescript-lib/disposable';
 import { printError } from '@mnaoumov/typescript-lib/error';
-import { getNestedPropertyValue } from '@mnaoumov/typescript-lib/object-utils';
+import {
+  getNestedPropertyValue,
+  normalizeOptionalProperties
+} from '@mnaoumov/typescript-lib/object-utils';
 import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 import {
   CustomArrayDictImpl,
@@ -32,6 +35,7 @@ import {
   parentFolderPath
 } from '@obsidian-typings/obsidian-public-latest/implementations';
 
+import type { RetryOnFileSystemTimeoutParams } from './file-system-timeout.ts';
 import type { PathOrFile } from './file-system.ts';
 import type { CombinedFrontmatter } from './frontmatter.ts';
 import type {
@@ -43,6 +47,7 @@ import type {
 import { retryWithTimeoutNotice } from './async-with-notice.ts';
 import { getIndexedBacklinksForFile } from './backlink-index.ts';
 import { waitForEvent } from './events.ts';
+import { retryOnFileSystemTimeout } from './file-system-timeout.ts';
 import {
   getFile,
   getFileOrNull,
@@ -174,7 +179,12 @@ export interface GetBacklinksForFileSafeParams extends GetBacklinksForFileSafeOp
 /**
  * Options for {@link getCacheSafe}.
  */
-export type GetCacheSafeOptions = ParseCacheOptions;
+export interface GetCacheSafeOptions extends ParseCacheOptions {
+  /**
+   * Stops the retries made while the vault is too busy to answer.
+   */
+  readonly abortSignal?: AbortSignal;
+}
 
 /**
  * Params for {@link getReferences}.
@@ -505,10 +515,7 @@ export async function getBacklinksForFileSafe(params: GetBacklinksForFileSafePar
           continue;
         }
 
-        await saveNote(app, note);
-        abortSignal.throwIfAborted();
-
-        const content = await readSafe(app, note);
+        const content = await readSafe(app, note, { abortSignal });
         abortSignal.throwIfAborted();
         if (!content) {
           return false;
@@ -571,46 +578,55 @@ export async function getBacklinksForFileSafe(params: GetBacklinksForFileSafePar
  * Obsidian's editor rendering stale state. A read-only probe on the note's current text should use
  * {@link parseMetadata} on that text instead. It needs no view, no cache and no save.
  *
+ * It retries while the vault is too busy to answer (see `retryOnFileSystemTimeout` in
+ * `@mnaoumov/obsidian-lib/file-system-timeout`).
+ *
  * @param app - The Obsidian app instance.
  * @param fileOrPath - The file or path to retrieve the metadata for.
- * @param options - The parse options controlling which additional links to parse.
+ * @param options - The parse options controlling which additional links to parse, and the abort signal.
  * @returns The cached metadata for the file, or `null` if it doesn't exist.
  */
 export async function getCacheSafe(app: App, fileOrPath: PathOrFile, options: GetCacheSafeOptions = {}): Promise<CachedMetadataEx | null> {
   const file = getFileOrNull({ app, pathOrFile: fileOrPath });
+  if (!file) {
+    return null;
+  }
 
+  const { abortSignal, ...parseOptions } = options;
   try {
-    if (!file) {
-      return null;
-    }
+    return await retryOnFileSystemTimeout(normalizeOptionalProperties<RetryOnFileSystemTimeoutParams<CachedMetadataEx | null>>({
+      abortSignal,
+      operationFunction: async () => {
+        let cache: CachedMetadata | null;
+        if (file.deleted) {
+          cache = app.metadataCache.getFileCache(file);
+        } else {
+          await saveNote(app, file);
 
-    let cache: CachedMetadata | null;
-    if (file.deleted) {
-      cache = app.metadataCache.getFileCache(file);
-    } else {
-      await saveNote(app, file);
+          const fileCacheEntry = app.metadataCache.fileCache[file.path];
+          const isUpToDate = fileCacheEntry?.mtime === file.stat.mtime
+            && fileCacheEntry.size === file.stat.size
+            && Object.hasOwn(app.metadataCache.metadataCache, fileCacheEntry.hash);
+          if (!isUpToDate) {
+            await app.metadataCache.computeFileMetadataAsync(file);
+            await ensureMetadataCacheReady(app);
+          }
+          cache = app.metadataCache.getFileCache(file);
+        }
 
-      const fileCacheEntry = app.metadataCache.fileCache[file.path];
-      const isUpToDate = fileCacheEntry?.mtime === file.stat.mtime
-        && fileCacheEntry.size === file.stat.size
-        && Object.hasOwn(app.metadataCache.metadataCache, fileCacheEntry.hash);
-      if (!isUpToDate) {
-        await app.metadataCache.computeFileMetadataAsync(file);
-        await ensureMetadataCacheReady(app);
-      }
-      cache = app.metadataCache.getFileCache(file);
-    }
+        if (cache === null) {
+          return null;
+        }
 
-    if (cache === null) {
-      return null;
-    }
-
-    // Only the body-external parse needs the file content; frontmatter parsing uses the cached
-    // frontmatter, so avoid reading the content unless it is actually needed.
-    const content = options.shouldParseExternalLinks ? await app.vault.cachedRead(file) : '';
-    return toParsedCachedMetadataEx({ cache, content, options });
+        // Only the body-external parse needs the file content; frontmatter parsing uses the cached
+        // frontmatter, so avoid reading the content unless it is actually needed.
+        const content = parseOptions.shouldParseExternalLinks ? await app.vault.cachedRead(file) : '';
+        return toParsedCachedMetadataEx({ cache, content, options: parseOptions });
+      },
+      operationName: `Read the metadata of '${file.path}'`
+    }));
   } catch (error) {
-    if (!file || file.deleted) {
+    if (file.deleted) {
       return null;
     }
 

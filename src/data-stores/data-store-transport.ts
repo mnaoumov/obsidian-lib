@@ -10,6 +10,10 @@ import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 import { Notice } from 'obsidian';
 
 import { getObsidianLibDebugger } from '../debug.ts';
+import {
+  isFileSystemTimeoutError,
+  retryOnFileSystemTimeout
+} from '../file-system-timeout.ts';
 
 const DEFAULT_MAX_FILE_BYTES = 1_000_000;
 const MIN_FILE_BYTES = 256;
@@ -21,6 +25,11 @@ const BISECTION_DIVISOR = 2;
 const HEX_RADIX = 16;
 const HEX_BYTE_LENGTH = 2;
 const JOURNAL_SEGMENT_REG_EXP = /\/log-\d+\.(?:md|json)$/;
+
+/**
+ * The adapter calls a transport makes.
+ */
+export type DataStoreTransportAdapter = Pick<DataAdapter, 'exists' | 'list' | 'mkdir' | 'read' | 'remove' | 'write'>;
 
 /**
  * Parameters for the shared-store vault transport.
@@ -96,9 +105,9 @@ export class DataStoreTransport {
    */
   public readonly root: string;
   /**
-   * Vault adapter used by this transport.
+   * Vault adapter used by this transport. Each call is retried while the vault is too busy to answer.
    */
-  protected readonly adapter: DataAdapter;
+  protected readonly adapter: DataStoreTransportAdapter;
   private readonly maxSnapshotBytes: number;
 
   /**
@@ -107,7 +116,7 @@ export class DataStoreTransport {
    * @param params - Adapter, identity and file bounds.
    */
   public constructor(protected readonly params: DataStoreTransportConstructorParams) {
-    this.adapter = params.adapter;
+    this.adapter = createRetryingAdapter(params.adapter);
     this.extension = params.format === 'json' ? '.json' : '.md';
     const folder = params.folder ?? 'Plugin data';
     if (
@@ -191,7 +200,7 @@ export class DataStoreTransport {
         children = await this.adapter.list(folder);
       } catch (error) {
         // A sync tool may delete a folder between the listing of its parent and its own.
-        if (await this.adapter.exists(folder)) {
+        if (isFileSystemTimeoutError(error) || await this.adapter.exists(folder)) {
           throw error;
         }
         continue;
@@ -227,10 +236,10 @@ export class DataStoreTransport {
     try {
       text = await this.adapter.read(path);
     } catch (error) {
-      if (!await this.adapter.exists(path)) {
-        return undefined;
+      if (isFileSystemTimeoutError(error) || await this.adapter.exists(path)) {
+        throw error;
       }
-      throw error;
+      return undefined;
     }
     this.checkSize(text);
     if (path.endsWith('.json')) {
@@ -431,7 +440,7 @@ export class DataStoreTransport {
     try {
       text = await this.adapter.read(path);
     } catch (error) {
-      if (await this.adapter.exists(path)) {
+      if (isFileSystemTimeoutError(error) || await this.adapter.exists(path)) {
         throw error;
       }
       getObsidianLibDebugger('DataStore')(`Skipped a history file that vanished while it was copied: ${path}`);
@@ -499,7 +508,7 @@ export class DataStoreTransport {
         try {
           await this.adapter.mkdir(folder);
         } catch (error) {
-          if (!await this.adapter.exists(folder)) {
+          if (isFileSystemTimeoutError(error) || !await this.adapter.exists(folder)) {
             throw error;
           }
         }
@@ -511,11 +520,48 @@ export class DataStoreTransport {
     let value: unknown;
     try {
       value = await this.read(path);
-    } catch {
+    } catch (error) {
+      // A busy vault says nothing about the document, so it must not read as a conflicting one.
+      if (isFileSystemTimeoutError(error)) {
+        throw error;
+      }
       return null;
     }
     return Array.isArray(value) ? value : null;
   }
+}
+
+/**
+ * Wraps an adapter so that each call is repeated while the busy vault times it out. Every call is safe to repeat: a
+ * write sends the same bytes again, and Obsidian creates folders recursively.
+ *
+ * @param adapter - The vault adapter.
+ * @returns The retrying calls.
+ */
+function createRetryingAdapter(adapter: DataAdapter): DataStoreTransportAdapter {
+  return {
+    exists: async (path) => await retry('Look up', path, () => adapter.exists(path)),
+    list: async (path) => await retry('List', path, () => adapter.list(path)),
+    mkdir: async (path): Promise<void> => {
+      await retry('Create', path, () => adapter.mkdir(path));
+    },
+    read: async (path) => await retry('Read', path, () => adapter.read(path)),
+    remove: async (path): Promise<void> => {
+      await retry('Remove', path, async () => {
+        try {
+          await adapter.remove(path);
+        } catch (error) {
+          // The disk may have finished a removal Obsidian stopped waiting for, so an absent file is a removed one.
+          if (isFileSystemTimeoutError(error) || await adapter.exists(path)) {
+            throw error;
+          }
+        }
+      });
+    },
+    write: async (path, data): Promise<void> => {
+      await retry('Write', path, () => adapter.write(path, data));
+    }
+  };
 }
 
 async function digest(text: string): Promise<string> {
@@ -530,4 +576,8 @@ function isListPrefix(prefix: readonly unknown[], list: readonly unknown[]): boo
 
 function isSafeVaultPath(path: string): boolean {
   return path.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..' && !/[<>:"\\|?*\p{Control}]|[. ]$/u.test(part));
+}
+
+async function retry<T>(verb: string, path: string, operationFunction: () => Promise<T>): Promise<T> {
+  return await retryOnFileSystemTimeout({ operationFunction, operationName: `${verb} '${path}'` });
 }

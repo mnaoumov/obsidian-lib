@@ -22,9 +22,15 @@ import {
   Vault
 } from 'obsidian';
 
+import {
+  isFileSystemTimeoutError,
+  retryOnFileSystemTimeout
+} from '../file-system-timeout.ts';
 import { ComponentEx } from './component-ex.ts';
 
 const SAVE_DEBOUNCE_IN_MILLISECONDS = 5000;
+const POSTPONED_SCAN_DELAY_IN_MILLISECONDS = 60_000;
+const MAX_READ_ATTEMPTS = 5;
 
 /**
  * Dependencies of an incremental index. Persistence must validate its own schema.
@@ -113,6 +119,7 @@ export interface IndexFileParams {
  * projection needs cached metadata. Listeners are installed before restoration, and events win over older reads.
  * Reads are sequential, bounding memory and I/O; consumers own schema, storage location and secondary indexes.
  * Unchanged records are reused by mtime and size, which cannot detect a same-stat external rewrite.
+ * A read the busy vault times out is retried; a file that still times out has no record until a scan a minute later.
  *
  * @typeParam T - The immutable per-file projection.
  */
@@ -131,7 +138,11 @@ export class IncrementalFileIndexComponent<T> extends ComponentEx {
    */
   protected readonly options: Required<IncrementalFileIndexComponentConstructorParams<T>>;
 
+  private abortController = new AbortController();
   private isBuiltValue = false;
+  private isVaultBusy = false;
+  private readonly postponedFiles = new Set<TFile>();
+  private postponedScanTimeoutId: null | number = null;
   private readTail: Promise<void> = noopAsync();
   private readonly records = new Map<string, IndexedFileRecord<T>>();
   private readonly requestSave: Debouncer<[], void>;
@@ -199,6 +210,7 @@ export class IncrementalFileIndexComponent<T> extends ComponentEx {
    */
   public override onload(): void {
     const { app } = this.options;
+    this.abortController = new AbortController();
     this.registerEvent(app.metadataCache.on('changed', (file, content) => {
       this.setText(file, content);
     }));
@@ -218,7 +230,8 @@ export class IncrementalFileIndexComponent<T> extends ComponentEx {
   }
 
   /**
-   * Reuses unchanged saved records and reads other files one at a time.
+   * Reuses unchanged saved records and reads other files one at a time. A file the busy vault does not answer for is
+   * left without a record and scanned again later, so it does not keep the index from being built.
    *
    * @returns Completion of startup reconciliation.
    */
@@ -253,6 +266,13 @@ export class IncrementalFileIndexComponent<T> extends ComponentEx {
    */
   public override onunload(): void {
     this.requestSave.cancel();
+    this.abortController.abort();
+    this.postponedFiles.clear();
+    this.isVaultBusy = false;
+    if (this.postponedScanTimeoutId !== null) {
+      window.clearTimeout(this.postponedScanTimeoutId);
+      this.postponedScanTimeoutId = null;
+    }
     if (this.isBuiltValue) {
       invokeAsyncSafely(() => this.flush());
     }
@@ -283,6 +303,7 @@ export class IncrementalFileIndexComponent<T> extends ComponentEx {
       return;
     }
     this.removeRecord(file.path);
+    this.postponedFiles.delete(file);
     // A fresh token supersedes queued reads, and startup leaves the saved entry to the coming `changed` event.
     this.revisions.set(file, {});
   }
@@ -306,6 +327,37 @@ export class IncrementalFileIndexComponent<T> extends ComponentEx {
     // A record already at the new path means another event for this rename moved it first.
     if (!this.records.has(file.path)) {
       this.queueScan(file);
+    }
+  }
+
+  /**
+   * Leaves a file without a record, and scans it again once the vault had time to recover.
+   *
+   * @param file - The file whose read timed out.
+   */
+  private postponeScan(file: TFile): void {
+    this.isVaultBusy = true;
+    this.postponedFiles.add(file);
+    // Without a token, a component loaded again before the later scan reads the file as any other.
+    this.revisions.delete(file);
+    if (this.postponedScanTimeoutId !== null) {
+      return;
+    }
+    console.warn(`The vault is too busy to read '${file.path}' for the index. It and any other such file will be read again in a minute.`);
+    this.postponedScanTimeoutId = window.setTimeout(() => {
+      this.postponedScanTimeoutId = null;
+      this.queuePostponedScans();
+    }, POSTPONED_SCAN_DELAY_IN_MILLISECONDS);
+  }
+
+  private queuePostponedScans(): void {
+    const files = [...this.postponedFiles];
+    this.postponedFiles.clear();
+    for (const file of files) {
+      // Another file may have taken the path of a deleted one.
+      if (this.options.app.vault.getFileByPath(file.path) === file) {
+        this.queueScan(file);
+      }
     }
   }
 
@@ -380,6 +432,8 @@ export class IncrementalFileIndexComponent<T> extends ComponentEx {
       return;
     }
     this.removeRecord(file.path);
+    this.postponedFiles.delete(file);
+    const abortSignal = this.abortController.signal;
     const token = {};
     this.revisions.set(file, token);
     const { path } = file;
@@ -391,19 +445,31 @@ export class IncrementalFileIndexComponent<T> extends ComponentEx {
       if (!isCurrent()) {
         return;
       }
-      let content: string;
+      let content: null | string;
       try {
-        content = await this.options.app.vault.cachedRead(file);
+        content = await retryOnFileSystemTimeout({
+          abortSignal,
+          // While the vault stays busy, one attempt per file is enough to notice that it recovered.
+          maxAttempts: this.isVaultBusy ? 1 : MAX_READ_ATTEMPTS,
+          operationFunction: async () => isCurrent() ? await this.options.app.vault.cachedRead(file) : null,
+          operationName: `Read '${path}'`
+        });
       } catch (error) {
         // A file deleted or renamed during its read is the event handlers' to account for.
-        if (isCurrent()) {
+        if (!isCurrent()) {
+          return;
+        }
+        // An abort seen by a current scan means the component was unloaded and loaded again during a retry wait.
+        if (!abortSignal.aborted && !isFileSystemTimeoutError(error)) {
           throw error;
         }
+        this.postponeScan(file);
         return;
       }
-      if (!isCurrent()) {
+      if (content === null || !isCurrent()) {
         return;
       }
+      this.isVaultBusy = false;
       this.setText(file, content);
     });
     this.readTail = read.catch(noop);
@@ -418,6 +484,7 @@ export class IncrementalFileIndexComponent<T> extends ComponentEx {
 
   private setText(file: TFile, content: string): void {
     this.revisions.set(file, {});
+    this.postponedFiles.delete(file);
     if (!this.isUnloaded() && this.options.accepts(file)) {
       this.setRecord(file.path, { mtime: file.stat.mtime, record: this.options.indexFile({ content, file }), size: file.stat.size });
     }

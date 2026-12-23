@@ -29,6 +29,7 @@ import {
   PluginDataParseError,
   PluginDataSizeLimitExceededError
 } from './data-handler.ts';
+import { FILE_SYSTEM_TIMEOUT_MESSAGE } from './file-system-timeout.ts';
 import {
   LocalSettingsRecoveryStore,
   SettingsRecoveryReason
@@ -308,6 +309,34 @@ describe('PluginDataHandler', () => {
       const { plugin } = createPlugin({ loadedData: undefined });
       vi.mocked(plugin.app.vault.adapter.exists).mockRejectedValue(new Error('EACCES'));
       await expect(new PluginDataHandler(plugin).loadData()).resolves.toBeUndefined();
+    });
+
+    it('should read the file again when the busy vault made Obsidian answer undefined', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'warn').mockImplementation(noop);
+      try {
+        const { plugin } = createPlugin({ fileText: '{"a": 1}', loadedData: undefined });
+        vi.mocked(plugin.app.vault.adapter.read).mockRejectedValueOnce(new Error(FILE_SYSTEM_TIMEOUT_MESSAGE));
+        const promise = new PluginDataHandler(plugin).loadData();
+        await vi.advanceTimersByTimeAsync(500);
+        await expect(promise).resolves.toStrictEqual({ a: 1 });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('should throw, instead of answering "missing", when the vault stays busy', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'warn').mockImplementation(noop);
+      try {
+        const { plugin } = createPlugin({ fileText: '{"a": 1}', loadedData: undefined });
+        vi.mocked(plugin.app.vault.adapter.read).mockRejectedValue(new Error(FILE_SYSTEM_TIMEOUT_MESSAGE));
+        const expectation = expect(new PluginDataHandler(plugin).loadData()).rejects.toThrow(FILE_SYSTEM_TIMEOUT_MESSAGE);
+        await vi.advanceTimersByTimeAsync(7500);
+        await expectation;
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('should answer as Obsidian did when the manifest has no folder', async () => {

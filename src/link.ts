@@ -70,6 +70,7 @@ import {
   applyFileChanges,
   isContentChange
 } from './file-change.ts';
+import { retryOnFileSystemTimeout } from './file-system-timeout.ts';
 import {
   getFile,
   getPath,
@@ -2304,13 +2305,18 @@ export async function editReferences(params: EditReferencesParams): Promise<void
       }
 
       const cache = await getCacheSafe(app, pathOrFile, {
+        abortSignal,
         shouldParseExternalLinks: shouldEditExternalLinks,
         shouldParseFrontmatterExternalLinks: shouldEditFrontmatterExternalLinks,
         shouldParseMultiValueFrontmatterExternalLinks: shouldEditMultiValueFrontmatterExternalLinks
       });
       abortSignal.throwIfAborted();
       const file = getFile({ app, pathOrFile });
-      const cachedContent = await app.vault.cachedRead(file);
+      const cachedContent = await retryOnFileSystemTimeout({
+        abortSignal,
+        operationFunction: async () => app.vault.cachedRead(file),
+        operationName: `Read '${file.path}'`
+      });
       abortSignal.throwIfAborted();
       return content === cachedContent
         ? (await getFileChanges(normalizeOptionalProperties<GetFileChangesParams>({

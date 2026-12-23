@@ -95,6 +95,35 @@ describe('retryOnFileSystemTimeout', () => {
     expect(operationFunction).toHaveBeenCalledTimes(3);
   });
 
+  it('should not retry again a timeout an inner retry already gave up on', async () => {
+    const operationFunction = vi.fn(async (): Promise<string> => {
+      await noopAsync();
+      throw createTimeoutError();
+    });
+    async function inner(): Promise<string> {
+      try {
+        return await retryOnFileSystemTimeout({ initialDelayInMilliseconds: 1, maxAttempts: 2, operationFunction, operationName: 'Inner' });
+      } catch (error) {
+        throw new Error('wrapped', { cause: error });
+      }
+    }
+
+    await expect(retryOnFileSystemTimeout({ initialDelayInMilliseconds: 1, operationFunction: inner, operationName: 'Outer' })).rejects.toThrow('wrapped');
+    expect(operationFunction).toHaveBeenCalledTimes(2);
+  });
+
+  it('should retry around an inner call that allows a single attempt', async () => {
+    const operationFunction = vi.fn<() => Promise<string>>()
+      .mockRejectedValueOnce(createTimeoutError())
+      .mockResolvedValueOnce('done');
+
+    await expect(retryOnFileSystemTimeout({
+      initialDelayInMilliseconds: 1,
+      operationFunction: () => retryOnFileSystemTimeout({ maxAttempts: 1, operationFunction, operationName: 'Inner' }),
+      operationName: 'Outer'
+    })).resolves.toBe('done');
+  });
+
   it('should double the wait between attempts', async () => {
     vi.useFakeTimers();
     try {
