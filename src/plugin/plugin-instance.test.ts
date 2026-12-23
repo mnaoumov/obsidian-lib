@@ -31,9 +31,13 @@ import {
   vi
 } from 'vitest';
 
-import type { PluginNoticeComponent } from '../components/plugin-notice-component.ts';
+import type {
+  PluginNoticeComponent,
+  PluginNoticeComponentShowNoticeOptions
+} from '../components/plugin-notice-component.ts';
 
 import { PluginEnableRefusedError } from '../community-plugins.ts';
+import { createNoticeButtons } from '../notice-buttons.ts';
 import {
   getLoadedPlugin,
   getPluginAvailability,
@@ -137,7 +141,8 @@ function clickButton(text: string): void {
 function createNoticeComponent(): NoticeComponentContext {
   const messages: string[] = [];
   const hide = vi.fn();
-  const showNotice = vi.fn((message: DocumentFragment | string) => {
+  const showNotice = vi.fn((message: DocumentFragment | string, options?: PluginNoticeComponentShowNoticeOptions) => {
+    createNoticeButtons({ buttons: options?.buttons ?? [], hideNotice: hide });
     messages.push(typeof message === 'string' ? message : message.textContent);
     return castTo<Notice>({ hide });
   });

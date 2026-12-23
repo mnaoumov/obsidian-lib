@@ -37,18 +37,14 @@ import type {
   Plugin
 } from 'obsidian';
 
-import { convertAsyncToSync } from '@mnaoumov/typescript-lib/async';
 import { castTo } from '@mnaoumov/typescript-lib/object-utils';
-import {
-  ButtonComponent,
-  Component
-} from 'obsidian';
+import { Component } from 'obsidian';
 
 import type { PluginNoticeComponent } from '../components/plugin-notice-component.ts';
+import type { NoticeButton } from '../notice-buttons.ts';
 
 import { PluginEnableRefusedError } from '../community-plugins.ts';
 import { PluginNoticeMode } from '../components/plugin-notice-component.ts';
-import { CssClass } from '../css-class.ts';
 import {
   asCodeBlock,
   createFragmentWithCodeBlocks
@@ -389,6 +385,19 @@ export async function requirePlugin<TPlugin extends Plugin = Plugin>(params: Req
     hideNotice?.();
     shownAvailability = availability;
     const notice = params.pluginNoticeComponent.showNotice(createRequirementFragment(params, availability), {
+      buttons: [
+        createRepairButton(params, availability),
+        {
+          onClick: (): void => {
+            openSettingTab({
+              app,
+              tabId: COMMUNITY_PLUGINS_SETTING_TAB_ID
+            });
+          },
+          shouldHideNotice: false,
+          text: t(($) => $.obsidianLib.pluginRequirement.openCommunityPlugins)
+        }
+      ],
       mode: PluginNoticeMode.Separate,
       shouldHideOnClick: false
     });
@@ -438,13 +447,76 @@ export async function waitForPlugin<TPlugin extends Plugin = Plugin>(params: Wai
   });
 }
 
-function createRequirementFragment<TPlugin extends Plugin>(params: RequirePluginParams<TPlugin>, availability: PluginAvailability): DocumentFragment {
+function createRepairButton<TPlugin extends Plugin>(params: RequirePluginParams<TPlugin>, availability: PluginAvailability): NoticeButton {
   const {
     app,
-    minPluginVersion = '',
     pluginId,
     pluginName,
     pluginNoticeComponent,
+    requestingPluginName
+  } = params;
+
+  // The notice follows the plugin's state and goes away when the wait settles, so no click hides it.
+  switch (availability) {
+    case PluginAvailability.NotEnabled:
+    case PluginAvailability.NotInstalled: {
+      return {
+        isCta: true,
+        onClick: async (): Promise<void> => {
+          await runRepair(async () => {
+            await installAndEnablePlugin({
+              app,
+              pluginId,
+              pluginName,
+              pluginNoticeComponent
+            });
+          });
+        },
+        shouldHideNotice: false,
+        text: t(($) =>
+          availability === PluginAvailability.NotEnabled
+            ? $.obsidianLib.pluginSuggestion.enable
+            : $.obsidianLib.pluginSuggestion.install
+        )
+      };
+    }
+    case PluginAvailability.NotLoaded: {
+      return {
+        isCta: true,
+        onClick: async (): Promise<void> => {
+          await runRepair(async () => {
+            await loadEnabledPlugin(params);
+          });
+        },
+        shouldHideNotice: false,
+        text: t(($) => $.obsidianLib.pluginRequirement.enable, { requiredPluginName: pluginName })
+      };
+    }
+    default: {
+      return {
+        isCta: true,
+        onClick: async (): Promise<void> => {
+          await runRepair(async () => {
+            await updatePlugin({
+              app,
+              pluginId,
+              pluginName,
+              pluginNoticeComponent,
+              requestingPluginName
+            });
+          });
+        },
+        shouldHideNotice: false,
+        text: t(($) => $.obsidianLib.pluginDependency.update, { dependencyPluginName: pluginName })
+      };
+    }
+  }
+}
+
+function createRequirementFragment<TPlugin extends Plugin>(params: RequirePluginParams<TPlugin>, availability: PluginAvailability): DocumentFragment {
+  const {
+    minPluginVersion = '',
+    pluginName,
     requestingPluginName
   } = params;
   const interpolation = {
@@ -476,71 +548,6 @@ function createRequirementFragment<TPlugin extends Plugin>(params: RequirePlugin
         }
       }
     }, interpolation)));
-
-    const buttonsEl = fragmentEl.createDiv({
-      cls: [CssClass.LibraryName, CssClass.PluginSuggestionNoticeButtons]
-    });
-
-    switch (availability) {
-      case PluginAvailability.NotEnabled:
-      case PluginAvailability.NotInstalled: {
-        new ButtonComponent(buttonsEl)
-          .setButtonText(t(($) =>
-            availability === PluginAvailability.NotEnabled
-              ? $.obsidianLib.pluginSuggestion.enable
-              : $.obsidianLib.pluginSuggestion.install
-          ))
-          .setCta()
-          .onClick(convertAsyncToSync(async () => {
-            await runRepair(async () => {
-              await installAndEnablePlugin({
-                app,
-                pluginId,
-                pluginName,
-                pluginNoticeComponent
-              });
-            });
-          }));
-        break;
-      }
-      case PluginAvailability.NotLoaded: {
-        new ButtonComponent(buttonsEl)
-          .setButtonText(t(($) => $.obsidianLib.pluginRequirement.enable, { requiredPluginName: pluginName }))
-          .setCta()
-          .onClick(convertAsyncToSync(async () => {
-            await runRepair(async () => {
-              await loadEnabledPlugin(params);
-            });
-          }));
-        break;
-      }
-      default: {
-        new ButtonComponent(buttonsEl)
-          .setButtonText(t(($) => $.obsidianLib.pluginDependency.update, { dependencyPluginName: pluginName }))
-          .setCta()
-          .onClick(convertAsyncToSync(async () => {
-            await runRepair(async () => {
-              await updatePlugin({
-                app,
-                pluginId,
-                pluginName,
-                pluginNoticeComponent,
-                requestingPluginName
-              });
-            });
-          }));
-        break;
-      }
-    }
-
-    new ButtonComponent(buttonsEl)
-      .setButtonText(t(($) => $.obsidianLib.pluginRequirement.openCommunityPlugins))
-      .onClick(() => {
-        openSettingTab({
-          app,
-          tabId: COMMUNITY_PLUGINS_SETTING_TAB_ID
-        });
-      });
   });
 }
 

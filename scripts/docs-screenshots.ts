@@ -1,9 +1,9 @@
 /**
  * @file
  *
- * Captures the setting components guide's screenshots in a real Obsidian and writes them over
- * `docs/src/content/docs/guides/images/setting-components/`. It runs only the desktop integration tests titled
- * `setting components guide screenshots`, with the variable that makes them write their frames.
+ * Captures the guides' screenshots in a real Obsidian and writes them over
+ * `docs/src/content/docs/guides/images/setting-components/` and `images/plugin-helpers/`. It runs only the desktop
+ * integration tests whose title holds `guide screenshots`, with the variable that makes them write their frames.
  *
  * Arguments after the script name reach vitest.
  */
@@ -25,7 +25,7 @@ await wrapCliTask(async () => {
       'vitest',
       ...buildIntegrationTestVitestArguments({ env: process.env, projectName: 'obsidian-integration-tests' }),
       '--testNamePattern',
-      'setting components guide screenshots',
+      'guide screenshots',
       ...extraVitestArguments
     ],
     { env: { ...buildIntegrationTestVitestEnv(), OBSIDIAN_LIB_WRITE_GUIDE_SCREENSHOTS: '1' } }

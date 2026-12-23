@@ -265,24 +265,25 @@ export class PluginSuggestionComponent extends ComponentEx {
 
     const fragment = createFragment((fragmentEl) => {
       appendTextOrFragmentClone(fragmentEl.createDiv(), this.reason);
-      const buttonsEl = fragmentEl.createDiv({
-        cls: [CssClass.LibraryName, CssClass.PluginSuggestionNoticeButtons]
-      });
-
-      new ButtonComponent(buttonsEl)
-        .setButtonText(this.getActionButtonText(state))
-        .setCta()
-        .onClick(convertAsyncToSync(async () => {
-          await this.installAndEnableSuggestedPlugin();
-        }));
-
-      new ButtonComponent(buttonsEl)
-        .setButtonText(t(($) => $.obsidianLib.pluginSuggestion.notNow))
-        .onClick(convertAsyncToSync(async () => {
-          await this.setSuggestionDeclined(true);
-        }));
     });
 
-    this.pluginNoticeComponent.showNotice(fragment, { shouldHideOnClick: false });
+    this.pluginNoticeComponent.showNotice(fragment, {
+      buttons: [
+        {
+          isCta: true,
+          onClick: async (): Promise<void> => {
+            await this.installAndEnableSuggestedPlugin();
+          },
+          text: this.getActionButtonText(state)
+        },
+        {
+          onClick: async (): Promise<void> => {
+            await this.setSuggestionDeclined(true);
+          },
+          text: t(($) => $.obsidianLib.pluginSuggestion.notNow)
+        }
+      ],
+      shouldHideOnClick: false
+    });
   }
 }

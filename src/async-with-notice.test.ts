@@ -26,13 +26,17 @@ import {
   vi
 } from 'vitest';
 
-import type { PluginNoticeComponent } from './components/plugin-notice-component.ts';
+import type {
+  PluginNoticeComponent,
+  PluginNoticeComponentShowNoticeOptions
+} from './components/plugin-notice-component.ts';
 
 import {
   retryWithTimeoutNotice,
   runWithTimeoutNotice
 } from './async-with-notice.ts';
 import { t } from './i18n/i18n.ts';
+import { createNoticeButtons } from './notice-buttons.ts';
 
 const asyncMock = vi.hoisted(() => {
   const invokePromises: Promise<unknown>[] = [];
@@ -47,6 +51,9 @@ const asyncMock = vi.hoisted(() => {
 });
 
 vi.mock('@mnaoumov/typescript-lib/async', () => ({
+  convertAsyncToSync: ($function: () => unknown) => (): void => {
+    asyncMock.invokeAsyncSafely($function);
+  },
   invokeAsyncSafely: asyncMock.invokeAsyncSafely,
   retryWithTimeout: vi.fn(async (options: GenericObject) => {
     if (typeof options['_captureOnTimeout'] === 'function') {
@@ -107,7 +114,13 @@ interface CreateFragmentGlobalResult {
  */
 function createMockPluginNoticeComponent(): PluginNoticeComponent {
   return strictProxy<PluginNoticeComponent>({
-    showNotice: vi.fn(() => strictProxy<NoticeOriginal>({ hide: vi.fn() }))
+    showNotice: vi.fn((message: DocumentFragment | string, options?: PluginNoticeComponentShowNoticeOptions) => {
+      const hide = vi.fn();
+      if (typeof message !== 'string') {
+        message.append(createNoticeButtons({ buttons: options?.buttons ?? [], hideNotice: hide }));
+      }
+      return strictProxy<NoticeOriginal>({ hide });
+    })
   });
 }
 
@@ -785,8 +798,8 @@ describe('AsyncWithNotice', () => {
 
       const fragment = getLastFragment();
       const brElements = fragment?.querySelectorAll('br');
-      // With operationName: br after name, br after timedOut, br after milliseconds, br after terminateOperation
-      expect(brElements?.length).toBeGreaterThanOrEqual(4);
+      // With operationName: br after name, br after timedOut, br after milliseconds
+      expect(brElements?.length).toBe(3);
 
       cleanup();
     });

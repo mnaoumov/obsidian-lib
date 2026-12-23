@@ -8,6 +8,7 @@
 
 import type {
   App as AppOriginal,
+  Notice as NoticeOriginal,
   PluginManifest
 } from 'obsidian';
 import type { ButtonComponent } from 'obsidian-test-mocks/obsidian';
@@ -28,9 +29,13 @@ import {
   vi
 } from 'vitest';
 
-import type { PluginNoticeComponent } from './plugin-notice-component.ts';
+import type {
+  PluginNoticeComponent,
+  PluginNoticeComponentShowNoticeOptions
+} from './plugin-notice-component.ts';
 import type { PluginSettingsComponentBase } from './plugin-settings-component.ts';
 
+import { createNoticeButtons } from '../notice-buttons.ts';
 import {
   PluginSuggestionComponent,
   SuggestedPluginState
@@ -44,6 +49,7 @@ interface ComponentContext {
    * hold. Only meaningful when the component was created with `isSettingsLoadPending`.
    */
   readonly finishSettingsLoad: (isDeclined?: boolean) => void;
+  readonly hideNotice: ReturnType<typeof vi.fn>;
   readonly setSuggestionDeclined: SetSuggestionDeclinedMock;
   readonly showNotice: ReturnType<typeof vi.fn>;
   readonly triggerLayoutReady: () => void;
@@ -131,7 +137,11 @@ function createComponent(options: CreateComponentOptions = {}): ComponentContext
     }
   });
 
-  const showNotice = vi.fn();
+  const hideNotice = vi.fn();
+  const showNotice = vi.fn((_message: DocumentFragment | string, noticeOptions?: PluginNoticeComponentShowNoticeOptions) => {
+    createNoticeButtons({ buttons: noticeOptions?.buttons ?? [], hideNotice });
+    return castTo<NoticeOriginal>({ hide: hideNotice });
+  });
   const setSuggestionDeclined: SetSuggestionDeclinedMock = vi.fn<(isDeclined: boolean) => Promise<void>>().mockResolvedValue();
   let isDeclined = options.isDeclined ?? false;
 
@@ -169,6 +179,7 @@ function createComponent(options: CreateComponentOptions = {}): ComponentContext
       }
       resolveSettingsLoad();
     },
+    hideNotice,
     setSuggestionDeclined,
     showNotice,
     triggerLayoutReady: (): void => {
@@ -330,17 +341,17 @@ describe('onload', () => {
     vi.useRealTimers();
   });
 
-  it('should put the notice buttons in a row styled to space them apart', async () => {
+  it.each([0, 1])('should hide the notice when its button %i is clicked', async (buttonIndex) => {
     vi.useFakeTimers();
-    const { component, showNotice, triggerLayoutReady } = createComponent();
+    const { component, hideNotice, triggerLayoutReady } = createComponent();
 
     component.load();
     triggerLayoutReady();
     await vi.runAllTimersAsync();
+    clickButton(buttonIndex);
+    await vi.runAllTimersAsync();
 
-    const fragment = castTo<DocumentFragment>(showNotice.mock.calls[0]?.[0]);
-    const buttonsEl = fragment.querySelector('.obsidian-lib.plugin-suggestion-notice-buttons');
-    expect(buttonsEl?.querySelectorAll('button')).toHaveLength(2);
+    expect(hideNotice).toHaveBeenCalledOnce();
     vi.useRealTimers();
   });
 });
