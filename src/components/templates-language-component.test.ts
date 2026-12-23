@@ -9,11 +9,19 @@ import type {
   PrismModule,
   PrismTokenObject
 } from '@obsidian-typings/obsidian-public-latest';
+import type { App as AppOriginal } from 'obsidian';
 import type { TokenStream } from 'prismjs';
+import type { Except } from 'type-fest';
 
+import {
+  drainCollectedUnhandledAsyncErrors,
+  errorToString
+} from '@mnaoumov/typescript-lib/error';
 import { castTo } from '@mnaoumov/typescript-lib/object-utils';
+import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import prismjs from 'prismjs';
 import {
+  afterEach,
   beforeEach,
   describe,
   expect,
@@ -37,11 +45,14 @@ interface PlaceholderEntries {
   readonly expressionWithFormat: PrismTokenObject;
 }
 
+type TestParams = Except<TemplatesLanguageComponentConstructorParams, 'app'>;
+
 const { loadPrismMock } = vi.hoisted(() => ({
   loadPrismMock: vi.fn()
 }));
 
-vi.mock('@obsidian-typings/obsidian-public-latest/implementations', () => ({
+vi.mock('@obsidian-typings/obsidian-public-latest/implementations', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@obsidian-typings/obsidian-public-latest/implementations')>()),
   loadPrism: loadPrismMock
 }));
 
@@ -141,20 +152,73 @@ const ADVANCED_NOTE_COMPOSER_GRAMMAR: Grammar = {
   }
 };
 
+const layoutReadyCallbacks: (() => void)[] = [];
+
 describe('TemplatesLanguageComponent', () => {
   let prism: PrismModule;
 
   beforeEach(() => {
+    vi.useFakeTimers();
+    layoutReadyCallbacks.length = 0;
     prism = castTo<PrismModule>({ languages: {} });
     loadPrismMock.mockReset();
     loadPrismMock.mockResolvedValue(prism);
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   describe('registration', () => {
-    it('should register the language on load', async () => {
+    it('should not load Prism before the layout is ready', async () => {
+      const component = createComponent({ language: TEST_LANGUAGE });
+
+      // Nothing for a plugin's `onload` to wait for.
+      expect(component.loadWithPromises()).toBeNull();
+      await vi.runAllTimersAsync();
+      expect(loadPrismMock).not.toHaveBeenCalled();
+
+      await triggerLayoutReady();
+      expect(loadPrismMock).toHaveBeenCalledOnce();
+      expect(prism.languages[TEST_LANGUAGE]).toBeDefined();
+    });
+
+    it('should not load Prism when unloaded before the layout is ready', async () => {
+      const component = createComponent({ language: TEST_LANGUAGE });
+      component.load();
+      component.unload();
+
+      await triggerLayoutReady();
+
+      expect(loadPrismMock).not.toHaveBeenCalled();
+    });
+
+    it('should report a failure to load Prism', async () => {
+      loadPrismMock.mockRejectedValue(new Error('Prism failed to load'));
+
       await loadComponent({ language: TEST_LANGUAGE });
 
-      expect(prism.languages[TEST_LANGUAGE]).toBeDefined();
+      const errors = drainCollectedUnhandledAsyncErrors();
+      expect(errors).toHaveLength(1);
+      expect(errorToString(errors[0])).toContain('Prism failed to load');
+    });
+
+    it('should stay quiet when unloaded while Prism is loading', async () => {
+      let resolveLoadPrism!: (loadedPrism: PrismModule) => void;
+      loadPrismMock.mockReturnValue(
+        new Promise<PrismModule>((resolve) => {
+          resolveLoadPrism = resolve;
+        })
+      );
+
+      const component = await loadComponent({ language: TEST_LANGUAGE });
+      expect(loadPrismMock).toHaveBeenCalledOnce();
+      component.unload();
+      resolveLoadPrism(prism);
+      await vi.runAllTimersAsync();
+
+      expect(drainCollectedUnhandledAsyncErrors()).toEqual([]);
+      expect(prism.languages[TEST_LANGUAGE]).toBeUndefined();
     });
 
     it('should unregister the language on unload', async () => {
@@ -354,6 +418,23 @@ function countTokens(stream: TokenStream, type: string): number {
 }
 
 /**
+ * Creates the component on an app whose layout becomes ready only on {@link triggerLayoutReady}.
+ *
+ * @param params - The parameters for the component.
+ * @returns The component, not loaded yet.
+ */
+function createComponent(params: TestParams): TemplatesLanguageComponent {
+  const app = strictProxy<AppOriginal>({
+    workspace: {
+      onLayoutReady: (callback: () => void): void => {
+        layoutReadyCallbacks.push(callback);
+      }
+    }
+  });
+  return new TemplatesLanguageComponent({ ...params, app });
+}
+
+/**
  * Gets the plain text a token stream covers.
  *
  * @param stream - The token stream.
@@ -388,14 +469,15 @@ function getTokenTexts(stream: TokenStream, type: string): string[] {
 }
 
 /**
- * Creates the component and awaits its asynchronous load, so the registration is observable.
+ * Loads the component and makes the layout ready, so the registration is observable.
  *
  * @param params - The parameters for the component.
  * @returns The loaded component.
  */
-async function loadComponent(params: TemplatesLanguageComponentConstructorParams): Promise<TemplatesLanguageComponent> {
-  const component = new TemplatesLanguageComponent(params);
-  await component.loadWithPromises();
+async function loadComponent(params: TestParams): Promise<TemplatesLanguageComponent> {
+  const component = createComponent(params);
+  component.load();
+  await triggerLayoutReady();
   return component;
 }
 
@@ -417,4 +499,14 @@ async function tokenizeWithStructuredFormat(text: string): Promise<TokenStream> 
   const tokens = REAL_PRISM.tokenize(text, castTo<Grammar>(REAL_PRISM.languages[TEST_LANGUAGE]));
   component.unload();
   return tokens;
+}
+
+/**
+ * Makes the layout ready and lets the work it schedules finish.
+ */
+async function triggerLayoutReady(): Promise<void> {
+  for (const callback of layoutReadyCallbacks) {
+    callback();
+  }
+  await vi.runAllTimersAsync();
 }
