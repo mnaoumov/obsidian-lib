@@ -25,6 +25,7 @@ import { t } from './i18n/i18n.ts';
 import { getBacklinksForFileSafe } from './metadata-cache.ts';
 import {
   isEmptyFolder,
+  isMissingOnDisk,
   listSafe,
   trashSafe
 } from './vault.ts';
@@ -100,6 +101,9 @@ interface DeleteIfNotUsedParams {
  * otherwise through {@link trashSafe}. A caller that intercepted a specific deletion primitive passes its
  * unpatched original here, so the user's chosen semantics (permanent delete vs trash) survive the detour.
  *
+ * A removal that fails without throwing, as a failed move to the system trash does, is not a deletion: the
+ * disk is asked, and a file still there is reported as {@link DeleteIfNotUsedResult.NotDeleted}.
+ *
  * @param params - The parameters for the function.
  * @returns A {@link Promise} that resolves to {@link DeleteIfNotUsedResult.Deleted} if the abstract file
  * was deleted, {@link DeleteIfNotUsedResult.Rescued} if it was moved away by
@@ -153,14 +157,17 @@ export async function deleteIfNotUsed(params: DeleteIfNotUsedParams): Promise<De
   }
 
   if (canDelete) {
+    // Kept, because a rename that lands while the file is being deleted changes `file.path`.
+    const path = file.path;
     try {
       if (params.deleteAbstractFile) {
         await params.deleteAbstractFile(file);
+        canDelete = await isMissingOnDisk(params.app, path);
       } else {
-        await trashSafe(params.app, file);
+        canDelete = await trashSafe(params.app, file);
       }
     } catch (error) {
-      printError(new Error(`Failed to delete ${file.path}`, { cause: error }));
+      printError(new Error(`Failed to delete ${path}`, { cause: error }));
       canDelete = false;
     }
   }

@@ -43,7 +43,10 @@ import type { ResourceLockComponent } from './resource-lock.ts';
 
 import { retryWithTimeoutNotice } from './async-with-notice.ts';
 import { getObsidianLibDebugger } from './debug.ts';
-import { retryOnFileSystemTimeout } from './file-system-timeout.ts';
+import {
+  isFileSystemTimeoutError,
+  retryOnFileSystemTimeout
+} from './file-system-timeout.ts';
 import {
   asFile,
   asFolder,
@@ -845,6 +848,33 @@ export async function isEmptyFolder(app: App, pathOrFolder: PathOrFolder): Promi
 }
 
 /**
+ * Checks whether the disk proves that nothing is at the path.
+ *
+ * `Vault.exists` cannot answer this: it reads every failure, a denied file included, as a missing file.
+ *
+ * @param app - The Obsidian application instance.
+ * @param pathOrFile - The path or abstract file to look for.
+ * @returns A {@link Promise} that resolves to `true` when the path is proven missing, and to `false` when something is
+ * there or the disk refused to say.
+ */
+export async function isMissingOnDisk(app: App, pathOrFile: PathOrAbstractFile): Promise<boolean> {
+  const path = getPath(app, pathOrFile);
+
+  try {
+    const stat = await retryOnFileSystemTimeout({
+      operationFunction: () => app.vault.adapter.stat(path),
+      operationName: `Check '${path}'`
+    });
+    return stat === null;
+  } catch (error) {
+    if (isFileSystemTimeoutError(error)) {
+      throw error;
+    }
+    return false;
+  }
+}
+
+/**
  * Safely lists the files and folders at the specified path in the vault.
  *
  * @param app - The Obsidian application instance.
@@ -1078,25 +1108,41 @@ export async function saveNote(app: App, pathOrFile: PathOrFile): Promise<void> 
 /**
  * Trashes an abstract file safely from the vault.
  *
+ * Obsidian does not throw when the move to the system trash fails: it shows a notice and leaves the file in place.
+ * A caller that acts on the file being gone checks the answer.
+ *
  * @param app - The Obsidian application instance.
  * @param pathOrFile - The path or abstract file to trash.
- * @returns A {@link Promise} that resolves when the file is trashed.
+ * @returns A {@link Promise} that resolves to `true` when the file is gone, including when there was nothing to trash,
+ * and to `false` when it is still there.
  */
-export async function trashSafe(app: App, pathOrFile: PathOrAbstractFile): Promise<void> {
+// eslint-disable-next-line unicorn/consistent-boolean-name -- The published name says what the function does; its answer is a result, not a predicate.
+export async function trashSafe(app: App, pathOrFile: PathOrAbstractFile): Promise<boolean> {
   const file = getAbstractFileOrNull({ app, pathOrFile });
   if (!file) {
-    return;
+    return true;
   }
 
+  // Kept, because a rename that lands while the file is being trashed changes `file.path`.
+  const path = file.path;
+
   try {
-    await app.fileManager.trashFile(file);
+    // Obsidian before 1.16.0 resolves to `undefined`, so only `true` is taken as proof.
+    const answer: unknown = await app.fileManager.trashFile(file);
+    if (answer === true || await isMissingOnDisk(app, path)) {
+      return true;
+    }
   } catch (error) {
-    if (await app.vault.exists(file.path)) {
+    if (!await isMissingOnDisk(app, path)) {
       throw error;
     }
 
-    getObsidianLibDebugger('Vault:trashSafe')(`An error occurred while trashing ${file.path}, but the file no longer exists.`, { error, path: file.path });
+    getObsidianLibDebugger('Vault:trashSafe')(`An error occurred while trashing ${path}, but the file no longer exists.`, { error, path });
+    return true;
   }
+
+  getObsidianLibDebugger('Vault:trashSafe')(`Obsidian could not trash ${path}, so it is still there.`, { path });
+  return false;
 }
 
 async function copyFolderSafe(params: CopyFolderSafeParams): Promise<string> {
