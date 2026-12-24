@@ -18,6 +18,7 @@ import {
   noopAsync
 } from '@mnaoumov/typescript-lib/function';
 import { castTo } from '@mnaoumov/typescript-lib/object-utils';
+import { assertNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 import { waitForAllAsyncOperations } from '@mnaoumov/typescript-test-toolkit/async-operation-tracking';
 import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import {
@@ -41,6 +42,10 @@ import type {
   PluginSettingsImportResult
 } from '../components/plugin-settings-component.ts';
 import type { ValueComponentWithChangeTracking } from '../setting-components/value-component-with-change-tracking.ts';
+import type {
+  SettingsPreset,
+  SettingsPresetChange
+} from '../settings-presets.ts';
 import type { SettingsRecoveryCopy } from '../settings-recovery.ts';
 import type {
   PluginSettingsTabBaseSettingExParams,
@@ -51,9 +56,11 @@ import { ShowChangelogOn } from '../changelog-notice.ts';
 import { PluginSettingsImportError } from '../components/plugin-settings-component.ts';
 import { SettingsRecoveryCopyAction } from '../modals/settings-recovery-copies.ts';
 import { SettingEx } from '../setting-ex.ts';
+import { SettingsPresetError } from '../settings-presets.ts';
 import { SettingsRecoveryReason } from '../settings-recovery.ts';
 import {
   PluginSettingsTabBase,
+  QUICK_SETUP_CONTEXT,
   SAVE_TO_FILE_CONTEXT,
   SETTINGS_MANAGEMENT_CONTEXT
 } from './plugin-settings-tab.ts';
@@ -78,13 +85,15 @@ const {
   mockCopyTextManually,
   mockNotice,
   mockPrompt,
-  mockSelectSettingsRecoveryCopy
+  mockSelectSettingsRecoveryCopy,
+  mockShouldApplySettingsPreset
 } = vi.hoisted(() => ({
   mockConfirm: vi.fn(),
   mockCopyTextManually: vi.fn(),
   mockNotice: vi.fn(),
   mockPrompt: vi.fn(),
-  mockSelectSettingsRecoveryCopy: vi.fn()
+  mockSelectSettingsRecoveryCopy: vi.fn(),
+  mockShouldApplySettingsPreset: vi.fn()
 }));
 
 vi.mock('obsidian', async (importOriginal) => ({
@@ -102,6 +111,10 @@ vi.mock('../modals/copy-text-manually.ts', () => ({
 
 vi.mock('../modals/prompt.ts', () => ({
   prompt: mockPrompt
+}));
+
+vi.mock('../modals/settings-preset-dialogs.ts', () => ({
+  shouldApplySettingsPreset: mockShouldApplySettingsPreset
 }));
 
 vi.mock('../modals/settings-recovery-copies.ts', async (importOriginal) => ({
@@ -143,6 +156,10 @@ class DeclarativeSettingsTab extends PluginSettingsTabBase<TestSettings> {
 
   public override getSettingDefinitionItems(): SettingDefinitionItem[] {
     return this.definitionItems;
+  }
+
+  public override quickSetupEx(): SettingDefinitionRender {
+    return super.quickSetupEx();
   }
 
   public override settingEx(params: PluginSettingsTabBaseSettingExParams): SettingDefinitionRender {
@@ -1306,6 +1323,171 @@ describe('PluginSettingsTabBase render lifecycle', () => {
 
     const EXPECTED_SUBSCRIPTION_COUNT = 4;
     expect(pluginSettingsComponent.on).toHaveBeenCalledTimes(EXPECTED_SUBSCRIPTION_COUNT);
+  });
+});
+
+describe('PluginSettingsTabBase quick setup', () => {
+  const FIRST: SettingsPreset<TestSettings> = { description: 'The first one.', id: 'first', name: 'First', settings: { enabled: true } };
+  const SECOND: SettingsPreset<TestSettings> = { description: 'The second one.', id: 'second', name: 'Second', settings: { name: 'second' } };
+  const CHANGE: SettingsPresetChange = { isOldValueDefault: true, name: 'Enabled', newValueText: 'on', oldValueText: 'off', propertyName: 'enabled' };
+
+  interface ApplyPresetEntryPoint {
+    readonly applyPreset: (preset: SettingsPreset<TestSettings>) => Promise<void>;
+  }
+
+  interface QuickSetupFixture {
+    readonly click: (index: number) => void;
+    readonly getButtonTexts: () => string[];
+    readonly mocks: QuickSetupMocks;
+    readonly setting: SettingApi;
+    readonly tab: DeclarativeSettingsTab;
+  }
+
+  interface QuickSetupMocks {
+    readonly applyPreset: ReturnType<typeof vi.fn>;
+    readonly canUndoPreset: boolean;
+    readonly getPresetChanges: ReturnType<typeof vi.fn>;
+    readonly getPresets: ReturnType<typeof vi.fn>;
+    readonly undoPreset: ReturnType<typeof vi.fn>;
+  }
+
+  function setUp(presets: readonly SettingsPreset<TestSettings>[], canUndoPreset = false): QuickSetupFixture {
+    const mocks: QuickSetupMocks = {
+      applyPreset: vi.fn(() => Promise.resolve([CHANGE])),
+      canUndoPreset,
+      getPresetChanges: vi.fn(() => [CHANGE]),
+      getPresets: vi.fn(() => presets),
+      undoPreset: vi.fn(() => Promise.resolve(['enabled']))
+    };
+    const pluginSettingsComponent = createMockSettingsComponent(castTo<Partial<PluginSettingsComponentBase<TestSettings>>>(mocks));
+    const tab = new DeclarativeSettingsTab({ plugin: createMockPlugin(app), pluginSettingsComponent });
+    vi.spyOn(tab, 'refresh').mockImplementation(noop);
+    const setting = createMockSetting();
+    tab.quickSetupEx().render(setting, createMockSettingGroup());
+
+    function getButtons(): HTMLButtonElement[] {
+      return [...setting.controlEl.querySelectorAll('button')];
+    }
+
+    return {
+      click: (index: number): void => {
+        getButtons()[index]?.click();
+      },
+      getButtonTexts: () => getButtons().map((button) => button.textContent),
+      mocks,
+      setting,
+      tab
+    };
+  }
+
+  it('should be a single button for a single preset', () => {
+    const { getButtonTexts, setting, tab } = setUp([FIRST]);
+
+    expect(getButtonTexts()).toEqual(['Use recommended settings']);
+    expect(setting.descEl.textContent).toBe('The first one.');
+    expect(setting.controlEl.querySelector('select')).toBeNull();
+    const definition = tab.quickSetupEx();
+    expect(definition.name).toBe('Quick setup');
+    expect(definition.desc).toBe('The first one.');
+    expect(definition.aliases).toEqual(['First']);
+  });
+
+  it('should hide the row when the plugin has no presets', () => {
+    const { getButtonTexts, setting } = setUp([]);
+
+    expect(getButtonTexts()).toEqual([]);
+    expect(setting.settingEl.style.display).toBe('none');
+  });
+
+  it('should start on the recommended preset, or on the first one', () => {
+    expect(setUp([FIRST, { ...SECOND, isRecommended: true }]).setting.descEl.textContent).toBe('The second one.');
+    expect(setUp([FIRST, SECOND]).setting.descEl.textContent).toBe('The first one.');
+  });
+
+  it('should apply the selected preset only after the button and a confirmation', async () => {
+    const { click, getButtonTexts, mocks, setting, tab } = setUp([FIRST, SECOND]);
+    mockShouldApplySettingsPreset.mockResolvedValue(true);
+    const selectEl = setting.controlEl.querySelector('select');
+    assertNonNullable(selectEl);
+    expect([...selectEl.options].map((option) => option.text)).toEqual(['First', 'Second']);
+
+    selectEl.value = 'second';
+    selectEl.dispatchEvent(new Event('change'));
+    expect(setting.descEl.textContent).toBe('The second one.');
+    expect(getButtonTexts()).toEqual(['Apply']);
+    expect(mocks.applyPreset).not.toHaveBeenCalled();
+    expect(tab.quickSetupEx().desc).toBe('The second one.');
+
+    click(0);
+    await vi.waitFor(() => {
+      expect(mockNotice).toHaveBeenCalledWith('The settings were applied. Undo in Quick setup puts the earlier ones back.');
+    });
+    expect(mockShouldApplySettingsPreset).toHaveBeenCalledWith(expect.objectContaining({ changes: [CHANGE], presetName: 'Second' }));
+    expect(mocks.applyPreset).toHaveBeenCalledExactlyOnceWith(SECOND, QUICK_SETUP_CONTEXT);
+    expect(tab.refresh).toHaveBeenCalled();
+  });
+
+  it('should leave the settings alone when the changes are not confirmed', async () => {
+    const { click, mocks } = setUp([FIRST]);
+    mockShouldApplySettingsPreset.mockResolvedValue(false);
+
+    click(0);
+    await waitForAllAsyncOperations();
+
+    expect(mockShouldApplySettingsPreset).toHaveBeenCalledOnce();
+    expect(mocks.applyPreset).not.toHaveBeenCalled();
+  });
+
+  it('should say so when every value is already in use', async () => {
+    const { click, mocks } = setUp([FIRST]);
+    mocks.getPresetChanges.mockReturnValue([]);
+
+    click(0);
+
+    await vi.waitFor(() => {
+      expect(mockNotice).toHaveBeenCalledWith('These settings are already in use.');
+    });
+    expect(mockShouldApplySettingsPreset).not.toHaveBeenCalled();
+    expect(mocks.applyPreset).not.toHaveBeenCalled();
+  });
+
+  it('should name the settings the plugin refused, in a notice that stays', async () => {
+    const { click, mocks, tab } = setUp([FIRST]);
+    mockShouldApplySettingsPreset.mockResolvedValue(true);
+    mocks.applyPreset.mockRejectedValue(new SettingsPresetError({ Enabled: 'Not today' }));
+
+    click(0);
+
+    await vi.waitFor(() => {
+      expect(mockNotice).toHaveBeenCalledWith('Nothing was changed, because the plugin refused these values: Enabled: Not today', 0);
+    });
+    expect(tab.refresh).not.toHaveBeenCalled();
+  });
+
+  it('should pass on any other failure', async () => {
+    const { mocks, tab } = setUp([FIRST]);
+    mockShouldApplySettingsPreset.mockResolvedValue(true);
+    mocks.applyPreset.mockRejectedValue(new Error('disk full'));
+
+    await expect(castTo<ApplyPresetEntryPoint>(tab).applyPreset(FIRST)).rejects.toThrow('disk full');
+  });
+
+  it('should offer an undo while there is one, and say what it did', async () => {
+    const { click, getButtonTexts, mocks, tab } = setUp([FIRST], true);
+    expect(getButtonTexts()).toEqual(['Use recommended settings', 'Undo']);
+
+    click(1);
+    await vi.waitFor(() => {
+      expect(mockNotice).toHaveBeenCalledWith('The earlier settings are back.');
+    });
+    expect(mocks.undoPreset).toHaveBeenCalledWith(QUICK_SETUP_CONTEXT);
+    expect(tab.refresh).toHaveBeenCalled();
+
+    mocks.undoPreset.mockResolvedValue([]);
+    click(1);
+    await vi.waitFor(() => {
+      expect(mockNotice).toHaveBeenCalledWith('These settings were changed again since, so there is nothing to undo.');
+    });
   });
 });
 

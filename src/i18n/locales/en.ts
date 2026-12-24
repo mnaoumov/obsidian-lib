@@ -249,6 +249,26 @@ export const en = {
       resetConfirmTitle: 'Reset the settings?',
       resetDone: 'The settings were reset to their defaults.'
     },
+    settingsPresets: {
+      applied: 'The settings were applied. Undo in Quick setup puts the earlier ones back.',
+      appliedChanges: 'These settings were changed:',
+      apply: 'Apply',
+      change: '{{name}}: {{oldValue}} → {{newValue}}',
+      confirmMessage: 'These settings will change. Every other setting stays as it is.',
+      empty: '(empty)',
+      firstRun: 'Installed, and doing nothing yet. Use the recommended settings, or choose your own.',
+      firstRunNoPresets: 'Installed, and doing nothing yet. Turn on what you need in the settings.',
+      goToSettings: 'Go to settings',
+      nothingToChange: 'These settings are already in use.',
+      nothingToUndo: 'These settings were changed again since, so there is nothing to undo.',
+      off: 'off',
+      on: 'on',
+      quickSetup: 'Quick setup',
+      refused: 'Nothing was changed, because the plugin refused these values: {{message}}',
+      selectTitle: 'Which settings do you want to use?',
+      undone: 'The earlier settings are back.',
+      useRecommended: 'Use recommended settings'
+    },
     validation: {
       controlCharacter: '{{name}} contains a control character.',
       emptyName: 'The name is empty.',

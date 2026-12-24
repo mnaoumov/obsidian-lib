@@ -45,6 +45,10 @@ import { ValueWrapper } from '@mnaoumov/typescript-lib/value-wrapper';
 
 import type { DataHandler } from '../data-handler.ts';
 import type { PluginEventSource } from '../plugin/plugin-event-source.ts';
+import type {
+  SettingsPreset,
+  SettingsPresetChange
+} from '../settings-presets.ts';
 import type { SettingsRecoveryCopy } from '../settings-recovery.ts';
 
 import {
@@ -52,6 +56,11 @@ import {
   PluginDataReadError
 } from '../data-handler.ts';
 import { getObsidianLibDebugger } from '../debug.ts';
+import {
+  formatSettingValue,
+  humanizeSettingName,
+  SettingsPresetError
+} from '../settings-presets.ts';
 import { SettingsRecoveryReason } from '../settings-recovery.ts';
 import { DurationTransformer } from '../transformers/duration-transformer.ts';
 import { registerAsyncEvent } from './async-events-component.ts';
@@ -190,6 +199,17 @@ export type SettingsValidator<PluginSettings extends object, PropertyName extend
   settings: PluginSettings
 ) => Promisable<MaybeReturn<null | string>>;
 
+/**
+ * What {@link PluginSettingsComponentBase.undoPreset} needs to put the earlier values back.
+ *
+ * @typeParam PluginSettings - The type of the plugin settings.
+ */
+interface AppliedPreset<PluginSettings extends object> {
+  readonly appliedSettings: PluginSettings;
+  readonly oldSettings: PluginSettings;
+  readonly propertyNames: readonly PropertyNames<PluginSettings>[];
+}
+
 interface PluginSettingsComponentBaseEventMap<PluginSettings extends object> {
   /**
    * The record this library keeps in `data.json` changed: read from the file, written by
@@ -255,6 +275,16 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
   public readonly defaultSettings: ReadonlyDeep<PluginSettings>;
 
   /**
+   * Whether {@link undoPreset} would put a value back: a preset was applied since the plugin loaded, and at least one
+   * setting still holds the value it set.
+   *
+   * @returns Whether there is something to undo.
+   */
+  public get canUndoPreset(): boolean {
+    return this.getPropertyNamesToUndo().length > 0;
+  }
+
+  /**
    * Whether the initial load found no stored settings at all: the plugin runs here for the first time, or its
    * `data.json` was deleted.
    *
@@ -305,6 +335,7 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
   private isFirstInstallValue = false;
   private isLoadedFromFile = false;
 
+  private lastAppliedPreset: AppliedPreset<PluginSettings> | null = null;
   private lastSavedState: PluginSettingsState<PluginSettings>;
 
   private readonly legacySettingsConverters: ((record: GenericObject) => void)[] = [];
@@ -337,6 +368,44 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
     this.propertyNames = getAllKeys(this.currentState.inputValues);
     this.registerValidators();
     this.registerLegacySettingsConverters();
+  }
+
+  /**
+   * Copies the values of a preset into the settings and saves them once. Every setting the preset leaves out keeps its
+   * value. {@link undoPreset} puts the earlier values back.
+   *
+   * @param preset - The preset, usually one of {@link getPresets}.
+   * @param context - The save context passed to the `saveSettings` event.
+   * @returns What changed; empty when every value was already in use, and then nothing is saved.
+   * @throws A {@link SettingsPresetError} if the plugin's own validation refuses the outcome. Nothing is changed then.
+   */
+  public async applyPreset(preset: SettingsPreset<PluginSettings>, context?: unknown): Promise<SettingsPresetChange[]> {
+    this.ensureLoaded();
+    const propertyNames = this.getPresetPropertyNamesToChange(preset);
+    if (propertyNames.length === 0) {
+      return [];
+    }
+
+    const changes = this.getPresetChanges(preset);
+    const oldSettings = await this.cloneSettings(this.currentState.inputValues);
+    const mergedSettings: PluginSettings = await this.cloneSettings(oldSettings);
+    for (const propertyName of propertyNames) {
+      mergedSettings[propertyName] = preset.settings[propertyName] as PropertyValues<PluginSettings>;
+    }
+    // Cloned, so neither the settings in use nor what undo compares them with shares an object with the preset.
+    const newSettings = await this.cloneSettings(mergedSettings);
+    const appliedSettings = await this.cloneSettings(mergedSettings);
+    await this.ensurePresetValid(newSettings, propertyNames);
+
+    // Set before the save, so a settings tab that re-renders on it already offers the undo.
+    await this.replaceAppliedPreset({ appliedSettings, oldSettings, propertyNames }, async () => {
+      await this.editAndSave((settings) => {
+        for (const propertyName of propertyNames) {
+          settings[propertyName] = newSettings[propertyName];
+        }
+      }, context);
+    });
+    return changes;
   }
 
   /**
@@ -391,6 +460,36 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
    */
   public getLibraryRecordValue(key: string): unknown {
     return this.libraryRecord[key];
+  }
+
+  /**
+   * Lists the settings a preset would change, from what to what.
+   *
+   * @param preset - The preset.
+   * @returns The changes; empty when every value is already in use.
+   */
+  public getPresetChanges(preset: SettingsPreset<PluginSettings>): SettingsPresetChange[] {
+    const defaults = this.defaultSettings as PluginSettings;
+    return this.getPresetPropertyNamesToChange(preset).map((propertyName) => {
+      const oldValue = this.currentState.inputValues[propertyName];
+      return {
+        isOldValueDefault: isDeepEqual(oldValue, defaults[propertyName]),
+        name: this.getSettingDisplayName(propertyName),
+        newValueText: this.getSettingValueText(propertyName, preset.settings[propertyName]),
+        oldValueText: this.getSettingValueText(propertyName, oldValue),
+        propertyName
+      };
+    });
+  }
+
+  /**
+   * The presets this plugin offers. Override it when the defaults deliberately do nothing, so a new user gets a working
+   * plugin without going through every setting; the `Quick setup` row and the first-run notice read it.
+   *
+   * @returns The presets, in the order they are shown. None by default.
+   */
+  public getPresets(): readonly SettingsPreset<PluginSettings>[] {
+    return [];
   }
 
   /**
@@ -816,6 +915,31 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
   }
 
   /**
+   * Puts back the values the last applied preset replaced, and saves them. A setting changed again since keeps its newer
+   * value.
+   *
+   * @param context - The save context passed to the `saveSettings` event.
+   * @returns The property names of the settings put back; empty when there was nothing to undo.
+   */
+  public async undoPreset(context?: unknown): Promise<readonly string[]> {
+    this.ensureLoaded();
+    const oldSettings = this.lastAppliedPreset?.oldSettings;
+    const propertyNames = this.getPropertyNamesToUndo();
+    if (!oldSettings || propertyNames.length === 0) {
+      return [];
+    }
+
+    await this.replaceAppliedPreset(null, async () => {
+      await this.editAndSave((settings) => {
+        for (const propertyName of propertyNames) {
+          settings[propertyName] = oldSettings[propertyName];
+        }
+      }, context);
+    });
+    return propertyNames;
+  }
+
+  /**
    * Validates the settings.
    *
    * @param settings - The settings.
@@ -856,6 +980,29 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
       : new Promise<void>((resolve) => {
         this.loadedFromFileResolvers.push(resolve);
       });
+  }
+
+  /**
+   * Names a setting in the list of changes a preset makes. Override it when the settings tab calls a setting something
+   * other than its property name in words.
+   *
+   * @param propertyName - The property name.
+   * @returns The name; by default `shouldHandleRenames` gives `Should handle renames`.
+   */
+  protected getSettingDisplayName(propertyName: StringKeys<PluginSettings>): string {
+    return humanizeSettingName(propertyName);
+  }
+
+  /**
+   * Shows a setting's value in the list of changes a preset makes. Override it for a value the settings tab shows as
+   * something else, such as the label of a dropdown option.
+   *
+   * @param _propertyName - The property name.
+   * @param value - The value.
+   * @returns The text.
+   */
+  protected getSettingValueText(_propertyName: StringKeys<PluginSettings>, value: unknown): string {
+    return formatSettingValue(value);
   }
 
   /**
@@ -978,6 +1125,39 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
           : this.currentState.inputValues[propertyName];
       }
     }
+  }
+
+  /**
+   * Refuses a preset that would leave a setting invalid. A setting that was invalid before, and that the preset does not
+   * touch, is not the preset's fault.
+   *
+   * @param newSettings - The settings with the preset applied.
+   * @param presetPropertyNames - The settings the preset changes.
+   */
+  private async ensurePresetValid(newSettings: PluginSettings, presetPropertyNames: readonly PropertyNames<PluginSettings>[]): Promise<void> {
+    const validationResult = await this.validate(newSettings);
+    const refused: Record<string, string> = {};
+    for (const propertyName of this.propertyNames) {
+      const validationMessage = validationResult[propertyName];
+      if (validationMessage && (presetPropertyNames.includes(propertyName) || this.currentState.validationMessages[propertyName] === '')) {
+        refused[this.getSettingDisplayName(propertyName)] = validationMessage;
+      }
+    }
+    if (Object.keys(refused).length > 0) {
+      throw new SettingsPresetError(refused);
+    }
+  }
+
+  private getPresetPropertyNamesToChange(preset: SettingsPreset<PluginSettings>): PropertyNames<PluginSettings>[] {
+    return this.propertyNames.filter((propertyName) => {
+      const value = preset.settings[propertyName];
+      return value !== undefined && !isDeepEqual(value, this.currentState.inputValues[propertyName]);
+    });
+  }
+
+  private getPropertyNamesToUndo(): PropertyNames<PluginSettings>[] {
+    const appliedPreset = this.lastAppliedPreset;
+    return appliedPreset?.propertyNames.filter((propertyName) => isDeepEqual(this.currentState.inputValues[propertyName], appliedPreset.appliedSettings[propertyName])) ?? [];
   }
 
   /**
@@ -1123,6 +1303,23 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
       await this.saveToFileImpl();
     }
     await this.saveToFile(context);
+  }
+
+  /**
+   * Replaces what an undo would revert, and puts it back when the save that goes with it fails.
+   *
+   * @param appliedPreset - The newly applied preset, or `null` for none.
+   * @param save - Saves the settings that go with it.
+   */
+  private async replaceAppliedPreset(appliedPreset: AppliedPreset<PluginSettings> | null, save: () => Promise<void>): Promise<void> {
+    const previousPreset = this.lastAppliedPreset;
+    this.lastAppliedPreset = appliedPreset;
+    try {
+      await save();
+    } catch (error) {
+      this.lastAppliedPreset = previousPreset;
+      throw error;
+    }
   }
 
   private async saveToFileImpl(): Promise<void> {

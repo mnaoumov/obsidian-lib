@@ -18,6 +18,7 @@ import {
 
 import type { DataHandler } from '../data-handler.ts';
 import type { PluginEventSource } from '../plugin/plugin-event-source.ts';
+import type { SettingsPreset } from '../settings-presets.ts';
 import type {
   SettingsRecoveryCopy,
   SettingsRecoveryStore,
@@ -1342,5 +1343,137 @@ describe('PluginSettingsComponentBase library record', () => {
     await component.resetToDefaults();
     expect(component.getLibraryRecordValue('commandSwitches')).toBeUndefined();
     expect(dataHandler.data).toEqual({ count: 0, name: 'default' });
+  });
+});
+
+describe('PluginSettingsComponentBase presets', () => {
+  class PresetSettings {
+    public count = 0;
+    public folders: string[] = [];
+    public shouldRun = false;
+  }
+
+  class PresetComponent extends PluginSettingsComponentBase<PresetSettings> {
+    protected override registerValidators(): void {
+      super.registerValidators();
+      this.registerValidator('count', (value) => value < 0 ? 'Must not be negative' : '');
+    }
+  }
+
+  interface PresetFixture {
+    readonly component: PresetComponent;
+    readonly dataHandler: MockDataHandler;
+  }
+
+  const PRESET: SettingsPreset<PresetSettings> = {
+    description: 'Turns it on.',
+    id: 'recommended',
+    name: 'Recommended',
+    settings: { folders: ['a'], shouldRun: true }
+  };
+
+  async function setUp(data: unknown): Promise<PresetFixture> {
+    const dataHandler = new MockDataHandler(data);
+    const component = new PresetComponent({
+      dataHandler,
+      pluginEventSource: createMockPluginEventSource(),
+      pluginSettingsClass: PresetSettings
+    });
+    await component.loadWithPromises();
+    dataHandler.saveData.mockClear();
+    return { component, dataHandler };
+  }
+
+  it('should offer no presets by default', async () => {
+    const { component } = await setUp(null);
+    expect(component.getPresets()).toEqual([]);
+    expect(component.canUndoPreset).toBe(false);
+  });
+
+  it('should list what a preset would change, and leave out what is already so', async () => {
+    const { component } = await setUp({ count: 3, folders: ['b'], shouldRun: false });
+
+    expect(component.getPresetChanges({ ...PRESET, settings: { ...PRESET.settings, count: 3 } })).toEqual([
+      { isOldValueDefault: false, name: 'Folders', newValueText: '["a"]', oldValueText: '["b"]', propertyName: 'folders' },
+      { isOldValueDefault: true, name: 'Should run', newValueText: 'on', oldValueText: 'off', propertyName: 'shouldRun' }
+    ]);
+  });
+
+  it('should copy the values, change nothing else and save once', async () => {
+    const { component, dataHandler } = await setUp({ count: 3, folders: ['b'], shouldRun: false });
+
+    const changes = await component.applyPreset(PRESET);
+
+    expect(changes.map((change) => change.propertyName)).toEqual(['folders', 'shouldRun']);
+    expect(dataHandler.saveData).toHaveBeenCalledOnce();
+    expect(dataHandler.data).toEqual({ count: 3, folders: ['a'], shouldRun: true });
+    expect(component.settings.folders).not.toBe(PRESET.settings.folders);
+  });
+
+  it('should save nothing when every value is already in use', async () => {
+    const { component, dataHandler } = await setUp({ count: 3, folders: ['a'], shouldRun: true });
+
+    expect(await component.applyPreset(PRESET)).toEqual([]);
+    expect(dataHandler.saveData).not.toHaveBeenCalled();
+    expect(component.canUndoPreset).toBe(false);
+  });
+
+  it('should put the earlier values back', async () => {
+    const { component, dataHandler } = await setUp({ count: 3, folders: ['b'], shouldRun: false });
+    await component.applyPreset(PRESET);
+    expect(component.canUndoPreset).toBe(true);
+
+    expect(await component.undoPreset()).toEqual(['folders', 'shouldRun']);
+
+    expect(dataHandler.data).toEqual({ count: 3, folders: ['b'], shouldRun: false });
+    expect(component.canUndoPreset).toBe(false);
+    expect(await component.undoPreset()).toEqual([]);
+  });
+
+  it('should keep a setting changed after the preset when undoing', async () => {
+    const { component } = await setUp({ count: 3, folders: ['b'], shouldRun: false });
+    await component.applyPreset(PRESET);
+    await component.editAndSave((settings) => {
+      settings.folders.push('mine');
+      settings.count = 4;
+    });
+
+    expect(await component.undoPreset()).toEqual(['shouldRun']);
+    expect(component.settings).toEqual({ count: 4, folders: ['a', 'mine'], shouldRun: false });
+  });
+
+  it('should have nothing to undo once every setting was changed again', async () => {
+    const { component } = await setUp({ count: 0, folders: ['a'], shouldRun: false });
+    await component.applyPreset(PRESET);
+    await component.setProperty('shouldRun', false);
+
+    expect(component.canUndoPreset).toBe(false);
+    expect(await component.undoPreset()).toEqual([]);
+  });
+
+  it('should change nothing when the validation refuses a value', async () => {
+    const { component, dataHandler } = await setUp({ count: 3, folders: [], shouldRun: false });
+
+    await expect(component.applyPreset({ ...PRESET, settings: { count: -1, shouldRun: true } })).rejects.toThrow('Count: Must not be negative');
+
+    expect(dataHandler.saveData).not.toHaveBeenCalled();
+    expect(component.settings).toEqual({ count: 3, folders: [], shouldRun: false });
+    expect(component.canUndoPreset).toBe(false);
+  });
+
+  it('should not blame the preset for a setting that was invalid before', async () => {
+    const { component } = await setUp({ count: -1, folders: [], shouldRun: false });
+
+    expect(await component.applyPreset(PRESET)).toHaveLength(2);
+  });
+
+  it('should have nothing to undo when the save failed', async () => {
+    const { component, dataHandler } = await setUp({ count: 3, folders: [], shouldRun: false });
+    dataHandler.saveData.mockRejectedValueOnce(new Error('disk full'));
+
+    await expect(component.applyPreset(PRESET)).rejects.toThrow('disk full');
+
+    expect(component.canUndoPreset).toBe(false);
+    expect(component.settings.shouldRun).toBe(false);
   });
 });

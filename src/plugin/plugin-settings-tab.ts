@@ -37,7 +37,10 @@ import {
   isDeepEqual,
   normalizeOptionalProperties
 } from '@mnaoumov/typescript-lib/object-utils';
-import { assertNonNullable } from '@mnaoumov/typescript-lib/type-guards';
+import {
+  assertNonNullable,
+  ensureNonNullable
+} from '@mnaoumov/typescript-lib/type-guards';
 import {
   debounce,
   Notice,
@@ -59,6 +62,7 @@ import type {
 } from '../components/plugin-settings-component.ts';
 import type { ValueComponentWithChangeTracking } from '../setting-components/value-component-with-change-tracking.ts';
 import type { SettingEx } from '../setting-ex.ts';
+import type { SettingsPreset } from '../settings-presets.ts';
 import type { SettingsRecoveryCopy } from '../settings-recovery.ts';
 import type { ValidationMessageHolder } from '../validation.ts';
 
@@ -74,6 +78,7 @@ import { t } from '../i18n/i18n.ts';
 import { confirm } from '../modals/confirm.ts';
 import { copyTextManually } from '../modals/copy-text-manually.ts';
 import { prompt } from '../modals/prompt.ts';
+import { shouldApplySettingsPreset } from '../modals/settings-preset-dialogs.ts';
 import {
   formatKeptAt,
   selectSettingsRecoveryCopy,
@@ -87,6 +92,10 @@ import {
   setSettingRowErrorMessage
 } from '../setting-error-message.ts';
 import { adoptSettingEx } from '../setting-ex.ts';
+import {
+  getRecommendedSettingsPreset,
+  SettingsPresetError
+} from '../settings-presets.ts';
 import { isValidationMessageHolder } from '../validation.ts';
 import { ChangelogNoticeController } from './changelog-notice-controller.ts';
 import { CommandSwitchesController } from './command-switches-controller.ts';
@@ -96,6 +105,12 @@ import { addPluginCssClasses } from './plugin-context.ts';
  * A context passed to the {@link PluginSettingsComponentBase.saveToFile} method.
  */
 export const SAVE_TO_FILE_CONTEXT = 'PluginSettingsTab';
+
+/**
+ * The save context of a preset applied or undone from the `Quick setup` row ({@link PluginSettingsTabBase.quickSetupEx}).
+ * It is not {@link SAVE_TO_FILE_CONTEXT}, so the tab re-renders.
+ */
+export const QUICK_SETUP_CONTEXT = 'PluginSettingsTab:quickSetup';
 
 /**
  * The save context of a reset or an import made from the settings management row
@@ -507,6 +522,7 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
   private currentRenderComponent: ComponentEx | null = null;
   private readonly refreshCommandsDebounced: Debouncer<[], void>;
   private readonly saveSettingsDebounced: Debouncer<[], void>;
+  private selectedPresetId: null | string = null;
 
   private get pluginSettings(): ReadonlyPluginSettings<PluginSettings> {
     return this.pluginSettingsComponent.settingsState.inputValues;
@@ -974,6 +990,73 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
   }
 
   /**
+   * Builds the search-indexable `Quick setup` row, which applies one of the plugin's presets
+   * ({@link PluginSettingsComponentBase.getPresets}). Add it to {@link getSettingDefinitionItems}, usually first.
+   *
+   * With one preset the row is a `Use recommended settings` button. With several it is a dropdown of them, the
+   * description of the selected one, and an `Apply` button: selecting alone changes nothing. What would change is shown
+   * first, and an `Undo` button is there while an applied preset can be undone. A plugin with no presets gets no row.
+   *
+   * @returns The setting definition.
+   */
+  protected quickSetupEx(): SettingDefinitionRender {
+    return this.settingEx({
+      aliases: this.pluginSettingsComponent.getPresets().map((preset) => preset.name),
+      desc: this.getSelectedPreset()?.description ?? '',
+      name: t(($) => $.obsidianLib.settingsPresets.quickSetup),
+      render: (setting) => {
+        this.renderQuickSetup(setting);
+      }
+    });
+  }
+
+  /**
+   * Renders the `Quick setup` row into a setting. The imperative counterpart of {@link quickSetupEx}, for a tab built in
+   * {@link displayLegacy}. With no presets the row is hidden.
+   *
+   * @param setting - The setting to render into.
+   */
+  protected renderQuickSetup(setting: Setting): void {
+    const presets = this.pluginSettingsComponent.getPresets();
+    const initialPreset = this.getSelectedPreset();
+    if (!initialPreset) {
+      setting.settingEl.hide();
+      return;
+    }
+
+    let selectedPreset = initialPreset;
+    setting
+      .setName(t(($) => $.obsidianLib.settingsPresets.quickSetup))
+      .setDesc(selectedPreset.description);
+    if (presets.length > 1) {
+      setting.addDropdown((dropdown) => {
+        for (const preset of presets) {
+          dropdown.addOption(preset.id, preset.name);
+        }
+        dropdown.setValue(selectedPreset.id);
+        dropdown.onChange((presetId) => {
+          this.selectedPresetId = presetId;
+          selectedPreset = ensureNonNullable(presets.find((preset) => preset.id === presetId));
+          setting.setDesc(selectedPreset.description);
+        });
+      });
+    }
+    setting.addButton((button) => {
+      button
+        .setButtonText(presets.length > 1 ? t(($) => $.obsidianLib.settingsPresets.apply) : t(($) => $.obsidianLib.settingsPresets.useRecommended))
+        .setCta()
+        .onClick(convertAsyncToSync(() => this.applyPreset(selectedPreset)));
+    });
+    if (this.pluginSettingsComponent.canUndoPreset) {
+      setting.addButton((button) => {
+        button
+          .setButtonText(t(($) => $.obsidianLib.buttons.undo))
+          .onClick(convertAsyncToSync(() => this.undoPreset()));
+      });
+    }
+  }
+
+  /**
    * Renders the settings management row into a setting: Reset to defaults, Export to clipboard and Import from
    * clipboard. The imperative counterpart of {@link settingsManagementEx}, for a tab built in {@link displayLegacy}.
    *
@@ -1079,6 +1162,31 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
         this.renderSettingsManagement(setting);
       }
     });
+  }
+
+  private async applyPreset(preset: SettingsPreset<PluginSettings>): Promise<void> {
+    const changes = this.pluginSettingsComponent.getPresetChanges(preset);
+    if (changes.length === 0) {
+      new Notice(t(($) => $.obsidianLib.settingsPresets.nothingToChange));
+      return;
+    }
+    if (!await shouldApplySettingsPreset({ app: this.app, changes, presetName: preset.name })) {
+      return;
+    }
+
+    try {
+      await this.pluginSettingsComponent.applyPreset(preset, QUICK_SETUP_CONTEXT);
+    } catch (error) {
+      if (!(error instanceof SettingsPresetError)) {
+        throw error;
+      }
+      // A duration of 0 keeps it on screen until the user clicks it.
+      new Notice(t(($) => $.obsidianLib.settingsPresets.refused, { message: error.message }), 0);
+      return;
+    }
+
+    this.refresh();
+    new Notice(t(($) => $.obsidianLib.settingsPresets.applied));
   }
 
   private beginRenderCycle(): void {
@@ -1244,6 +1352,11 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
     return this.currentRenderComponent;
   }
 
+  private getSelectedPreset(): null | SettingsPreset<PluginSettings> {
+    const presets = this.pluginSettingsComponent.getPresets();
+    return presets.find((preset) => preset.id === this.selectedPresetId) ?? getRecommendedSettingsPreset(presets) ?? presets[0] ?? null;
+  }
+
   private async importSettingsFromClipboard(): Promise<void> {
     const isConfirmed = await confirm({
       app: this.app,
@@ -1401,6 +1514,12 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
     } else {
       await this.copyRecoveryCopyText(selection.copy);
     }
+  }
+
+  private async undoPreset(): Promise<void> {
+    const propertyNames = await this.pluginSettingsComponent.undoPreset(QUICK_SETUP_CONTEXT);
+    this.refresh();
+    new Notice(propertyNames.length > 0 ? t(($) => $.obsidianLib.settingsPresets.undone) : t(($) => $.obsidianLib.settingsPresets.nothingToUndo));
   }
 
   private async updateValidations(validationMessages: Record<StringKeys<PluginSettings>, string>): Promise<void> {
