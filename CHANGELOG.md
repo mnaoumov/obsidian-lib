@@ -457,7 +457,7 @@ This release has 1 new feature and 1 fix. 1 maintenance commit (tests, build, CI
 
 ### New
 
-- **link:** let callers exclude chosen links from the reference-editing passes (<https://github.com/mnaoumov/obsidian-better-markdown-links/issues/45>)
+- **link:** let callers exclude chosen links from the reference-editing passes (<https://github.com/mnaoumov/obsidian-advanced-link-format/issues/45>)
 
 ### Fixed
 
@@ -491,7 +491,7 @@ This release has 3 new features, 1 fix and 1 documentation change. 2 maintenance
 
 - **components:** let an incremental file index await metadata changes and move records on rename
 - **data-stores:** clear and reseed a local store in one commit
-- **link:** leave links inside headings unchanged on request (<https://github.com/mnaoumov/obsidian-better-markdown-links/issues/44>)
+- **link:** leave links inside headings unchanged on request (<https://github.com/mnaoumov/obsidian-advanced-link-format/issues/44>)
 
 ### Fixed
 
@@ -511,7 +511,7 @@ This release has 1 breaking change and 2 fixes. 3 maintenance commits (tests, bu
 
 ### Fixed
 
-- escape angle-bracket Markdown link destinations (<https://github.com/mnaoumov/obsidian-better-markdown-links/issues/43>)
+- escape angle-bracket Markdown link destinations (<https://github.com/mnaoumov/obsidian-advanced-link-format/issues/43>)
 - preserve active modal toggle colors on hover
 
 ## 7.1.0
