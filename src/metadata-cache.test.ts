@@ -347,14 +347,6 @@ describe('getReferences', () => {
     expect(result).toHaveLength(3);
   });
 
-  it('should deduplicate reference caches with same start offset', () => {
-    const reference1 = makeReferenceCache('[[note]]', 0);
-    const reference2 = makeReferenceCache('[[note]]', 0);
-    const cache: CachedMetadata = { links: [reference1, reference2] };
-    const result = getReferences({ cache });
-    expect(result).toHaveLength(1);
-  });
-
   it('should keep reference caches with different start offsets', () => {
     const reference1 = makeReferenceCache('[[note1]]', 0);
     const reference2 = makeReferenceCache('[[note2]]', 20);
@@ -398,21 +390,12 @@ describe('getReferences', () => {
     expect(result).toEqual([link, embed]);
   });
 
-  it('should deduplicate canvas references that are the same in every part', () => {
-    const reference1 = makeCanvasEntryReferenceCache('note', 'node1', 0);
-    const reference2 = makeCanvasEntryReferenceCache('note', 'node1', 0);
-    const result = getReferences({ cache: { links: [reference1, reference2] } });
-    expect(result).toEqual([reference1]);
-  });
-
-  it('should deduplicate frontmatter links with same key and no offsets', () => {
-    const fmLink1 = makeFrontmatterLink('note', 'aliases');
-    const fmLink2 = makeFrontmatterLink('note', 'aliases');
-    const cache: CachedMetadata = {
-      frontmatterLinks: [fmLink1, fmLink2]
-    };
-    const result = getReferences({ cache });
-    expect(result).toHaveLength(1);
+  it('should keep two frontmatter links whose key paths read the same', () => {
+    // `a.b: "[[note1]]"` beside `a: { b: "[[note2]]" }`.
+    const fmLink1 = makeFrontmatterLink('note1', 'a.b');
+    const fmLink2 = makeFrontmatterLink('note2', 'a.b');
+    const result = getReferences({ cache: { frontmatterLinks: [fmLink1, fmLink2] } });
+    expect(result).toEqual([fmLink1, fmLink2]);
   });
 
   it('should keep frontmatter links with different keys', () => {
@@ -425,16 +408,6 @@ describe('getReferences', () => {
     expect(result).toHaveLength(2);
   });
 
-  it('should deduplicate frontmatter links with offsets when same key and same startOffset', () => {
-    const fmLink1 = makeFrontmatterLinkWithOffsets('note', 'aliases', 0, 4);
-    const fmLink2 = makeFrontmatterLinkWithOffsets('note', 'aliases', 0, 4);
-    const cache: CachedMetadata = {
-      frontmatterLinks: [fmLink1, fmLink2]
-    };
-    const result = getReferences({ cache });
-    expect(result).toHaveLength(1);
-  });
-
   it('should keep frontmatter links with offsets when different startOffsets', () => {
     const fmLink1 = makeFrontmatterLinkWithOffsets('note', 'aliases', 0, 4);
     const fmLink2 = makeFrontmatterLinkWithOffsets('other', 'aliases', 5, 10);
@@ -445,7 +418,7 @@ describe('getReferences', () => {
     expect(result).toHaveLength(2);
   });
 
-  it('should not deduplicate a frontmatter link with offsets against one without offsets for same key', () => {
+  it('should keep a frontmatter link with offsets and one without offsets for same key', () => {
     const fmLinkWithOffsets = makeFrontmatterLinkWithOffsets('note', 'aliases', 0, 4);
     const fmLinkWithout = makeFrontmatterLink('note', 'aliases');
     const cache: CachedMetadata = {
@@ -455,7 +428,7 @@ describe('getReferences', () => {
     expect(result).toHaveLength(2);
   });
 
-  it('should not deduplicate mixed types (reference + frontmatter)', () => {
+  it('should keep mixed types (reference + frontmatter)', () => {
     const referenceCache = makeReferenceCache('[[note]]', 0);
     const fmLink = makeFrontmatterLink('note', 'aliases');
     const cache: CachedMetadata = {
@@ -574,6 +547,21 @@ describe('getReferences external selection', () => {
       multiValueFrontmatterLinks: [multiValueFrontmatterLink]
     };
     expect(getReferences({ cache, shouldIncludeMultiValueFrontmatterLinks: true })).toContain(multiValueFrontmatterLink);
+  });
+
+  it('should include a multi-value frontmatter link once when a plugin also put it into frontmatterLinks', () => {
+    const { endOffset, key, original, startOffset } = multiValueFrontmatterLink;
+    const contributedLink = makeFrontmatterLinkWithOffsets(original, key, startOffset, endOffset);
+    const otherLink = { ...multiValueFrontmatterLink, endOffset: endOffset + 100, startOffset: startOffset + 100 };
+    const otherKeyLink = { ...multiValueFrontmatterLink, key: `${key}2` };
+    const cache: CachedMetadataEx = {
+      features: [CachedMetadataExFeature.MultiValueFrontmatterLinks],
+      frontmatterLinks: [contributedLink],
+      links: [makeReferenceCache('[[note]]', 0)],
+      multiValueFrontmatterLinks: [multiValueFrontmatterLink, otherLink, otherKeyLink]
+    };
+    expect(getReferences({ cache, shouldIncludeLinks: false, shouldIncludeMultiValueFrontmatterLinks: true })).toEqual([contributedLink, otherLink, otherKeyLink]);
+    expect(getReferences({ cache, shouldIncludeMultiValueFrontmatterLinks: true })).toHaveLength(4);
   });
 
   it('should throw for multi-value frontmatter links when the feature is absent', () => {
