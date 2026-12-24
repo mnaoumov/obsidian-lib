@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 15.1.0
+
+This release has 1 new feature. 1 maintenance commit (tests, build, CI, refactoring, dependencies) is not listed.
+
+### New
+
+- **settings:** add settings presets, a quick setup row and a first-run notice (<https://github.com/mnaoumov/obsidian-custom-attachment-location/issues/115>, <https://github.com/mnaoumov/obsidian-advanced-rename-and-delete-handler/issues/18>)
+
 ## 15.0.0
 
 This release has 5 breaking changes, 3 new features, 8 fixes and 1 documentation change. 2 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
