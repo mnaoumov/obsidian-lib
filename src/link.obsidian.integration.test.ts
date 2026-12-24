@@ -152,7 +152,7 @@ describe('angle-bracket heading destinations', () => {
 });
 
 /*
- * Issue mnaoumov/obsidian-better-markdown-links#44: a link inside a heading is part of that heading's text, so
+ * Issue mnaoumov/obsidian-advanced-link-format#44: a link inside a heading is part of that heading's text, so
  * converting it renames the heading and breaks every `#heading` subpath pointing at it, in the note itself
  * and in other notes. With `shouldSkipReferencesInHeadings` the heading links stay byte-for-byte as written, and
  * Obsidian's own parser still reports the same heading text and resolves both subpaths afterwards.
