@@ -3,6 +3,7 @@ import type {
   DataAdapter,
   PluginManifest,
   RequestUrlParam,
+  Stat,
   Vault
 } from 'obsidian';
 
@@ -35,8 +36,11 @@ import {
   updateCommunityPlugin,
   UpdateCommunityPluginResult
 } from './community-plugins.ts';
+import { FILE_SYSTEM_TIMEOUT_MESSAGE } from './file-system-timeout.ts';
 
 interface AppMock {
+  readonly adapterRead: DataAdapter['read'];
+  readonly adapterStat: DataAdapter['stat'];
   readonly adapterWrite: DataAdapter['write'];
   readonly app: App;
   readonly disablePluginAndSave: App['plugins']['disablePluginAndSave'];
@@ -109,6 +113,8 @@ const DIRECTORY_PLUGIN_A: RegistryEntry = {
 
 const LATEST_VERSION = '1.2.3';
 
+const FILE_STAT: Stat = { ctime: 0, mtime: 0, size: 1, type: 'file' };
+
 const MANIFEST: PluginManifest = {
   author: 'Author A',
   description: 'Description A',
@@ -160,6 +166,7 @@ function createApp(options: CreateAppOptions = {}): AppMock {
   const existingData = options.existingRawPluginData
     ?? (options.existingPluginData === undefined ? undefined : JSON.stringify(options.existingPluginData));
   const checkAdapterExists = vi.fn<DataAdapter['exists']>().mockResolvedValue(existingData !== undefined);
+  const adapterStat = vi.fn<DataAdapter['stat']>().mockResolvedValue(existingData === undefined ? null : FILE_STAT);
   const adapterRead = vi.fn<DataAdapter['read']>().mockResolvedValue(existingData ?? '{}');
   const adapterWrite = vi.fn<DataAdapter['write']>().mockResolvedValue();
 
@@ -177,6 +184,7 @@ function createApp(options: CreateAppOptions = {}): AppMock {
       adapter: strictProxy<DataAdapter>({
         exists: checkAdapterExists,
         read: adapterRead,
+        stat: adapterStat,
         write: adapterWrite
       }),
       // eslint-disable-next-line unicorn/name-replacements -- `configDir` is declared by `obsidian`; renaming it here would not match the API.
@@ -185,6 +193,8 @@ function createApp(options: CreateAppOptions = {}): AppMock {
   });
 
   return {
+    adapterRead,
+    adapterStat,
     adapterWrite,
     app,
     disablePluginAndSave,
@@ -444,6 +454,38 @@ describe('configureCommunityPlugin', () => {
     const { adapterWrite, app } = createApp({ existingRawPluginData: 'null' });
     await configureCommunityPlugin({ app, pluginId: 'plugin-a', settings: { modulesRoot: 'x' } });
     expect(adapterWrite).toHaveBeenCalledWith(DATA_PATH, `${JSON.stringify({ modulesRoot: 'x' }, null, 2)}\n`);
+  });
+
+  it('should write nothing when data.json is there but cannot be looked up', async () => {
+    const { adapterStat, adapterWrite, app } = createApp();
+    // Obsidian's `exists` answers `false` for a locked file too, which is what the mock does here.
+    const error = new Error('EBUSY: resource busy or locked');
+    vi.mocked(adapterStat).mockRejectedValue(error);
+    await expect(configureCommunityPlugin({ app, pluginId: 'plugin-a', settings: { modulesRoot: 'x' } })).rejects.toBe(error);
+    expect(adapterWrite).not.toHaveBeenCalled();
+  });
+
+  it('should write nothing when data.json cannot be read', async () => {
+    const { adapterRead, adapterWrite, app } = createApp({ existingPluginData: { existing: 1 } });
+    const error = new Error('EPERM: operation not permitted');
+    vi.mocked(adapterRead).mockRejectedValue(error);
+    await expect(configureCommunityPlugin({ app, pluginId: 'plugin-a', settings: { modulesRoot: 'x' } })).rejects.toBe(error);
+    expect(adapterWrite).not.toHaveBeenCalled();
+  });
+
+  it('should look data.json up again when the vault was too busy to answer', async () => {
+    vi.useFakeTimers();
+    try {
+      const { adapterStat, adapterWrite, app } = createApp({ existingPluginData: { existing: 1 } });
+      vi.mocked(adapterStat).mockRejectedValueOnce(new Error(FILE_SYSTEM_TIMEOUT_MESSAGE));
+      const promise = configureCommunityPlugin({ app, pluginId: 'plugin-a', settings: { modulesRoot: 'x' } });
+      await vi.runAllTimersAsync();
+      expect(await promise).toBe(ConfigureCommunityPluginResult.Success);
+      expect(adapterStat).toHaveBeenCalledTimes(2);
+      expect(adapterWrite).toHaveBeenCalledWith(DATA_PATH, `${JSON.stringify({ existing: 1, modulesRoot: 'x' }, null, 2)}\n`);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('should report success when it changes data.json', async () => {

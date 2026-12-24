@@ -22,6 +22,7 @@ import type {
 import { compare as compareVersions } from 'compare-versions';
 import { requestUrl } from 'obsidian';
 
+import { retryOnFileSystemTimeout } from './file-system-timeout.ts';
 import { getObsidianLibState } from './obsidian-lib-state.ts';
 
 /**
@@ -319,12 +320,16 @@ export class PluginEnableRefusedError extends Error {
  * is left untouched and {@link ConfigureCommunityPluginResult.Skipped} is returned, so a caller can avoid
  * reloading an already-correctly-configured plugin.
  *
+ * An existing `data.json` that cannot be read or parsed is never overwritten: the failure is thrown and
+ * nothing is written.
+ *
  * @param params - The {@link ConfigureCommunityPluginParams}.
  * @returns A {@link Promise} that resolves to {@link ConfigureCommunityPluginResult.AppliedLive} if the
  * running plugin applied them itself (no reload needed), {@link ConfigureCommunityPluginResult.Success} if
  * the `data.json` content changed (and was written), or {@link ConfigureCommunityPluginResult.Skipped} if
  * the settings were already present (nothing written).
  * @throws If selected by `pluginName` and the name is not listed in Obsidian's community plugins registry.
+ * @throws If the plugin's `data.json` exists but cannot be read or parsed.
  */
 export async function configureCommunityPlugin(params: ConfigureCommunityPluginParams): Promise<ConfigureCommunityPluginResult> {
   const { app, settings } = params;
@@ -341,8 +346,9 @@ export async function configureCommunityPlugin(params: ConfigureCommunityPluginP
   const dataPath = `${app.vault.configDir}/plugins/${pluginId}/data.json`;
 
   let data: object = {};
-  if (await app.vault.adapter.exists(dataPath)) {
-    const parsed: unknown = JSON.parse(await app.vault.adapter.read(dataPath));
+  const rawText = await readFileOrNull(app, dataPath);
+  if (rawText !== null) {
+    const parsed: unknown = JSON.parse(rawText);
     if (parsed !== null && typeof parsed === 'object') {
       data = parsed;
     }
@@ -718,6 +724,16 @@ function isAtLeastVersion(installedVersion: string, latestVersion: string): bool
   } catch {
     return false;
   }
+}
+
+// Reads a file's text, or `null` when the disk proves there is no such file. Never asks `exists`: it answers
+// `false` for a locked or denied file too, and the caller would then write over what it could not see.
+async function readFileOrNull(app: App, path: string): Promise<null | string> {
+  const { adapter } = app.vault;
+  return await retryOnFileSystemTimeout({
+    operationFunction: async () => await adapter.stat(path) === null ? null : await adapter.read(path),
+    operationName: `Read '${path}'`
+  });
 }
 
 async function resolveCommunityPluginId(reference: CommunityPluginRef): Promise<string> {
