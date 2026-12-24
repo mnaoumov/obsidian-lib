@@ -11,9 +11,7 @@ import type { CustomArrayDict } from '@obsidian-typings/obsidian-public-latest';
 import type {
   App,
   CachedMetadata,
-  Pos,
   Reference,
-  ReferenceCache,
   TAbstractFile
 } from 'obsidian';
 
@@ -245,6 +243,9 @@ export interface GetReferencesParams {
    * Whether to include the internal links parsed from multi-link (multi-value) note frontmatter values.
    * Requires the cache to be a {@link CachedMetadataEx}.
    *
+   * The `Frontmatter Markdown Links` plugin adds the same links to `cache.frontmatterLinks`. A link already
+   * included from there is not included twice.
+   *
    * @default `false`
    */
   readonly shouldIncludeMultiValueFrontmatterLinks?: boolean;
@@ -331,13 +332,6 @@ interface AdvancedMetadataCacheBacklinksApi {
    *   module is off.
    */
   readonly getBacklinksForFileSafe: (pathOrFile: PathOrFile) => Promise<CustomArrayDict<Reference> | null>;
-}
-
-/**
- * A position in a canvas metadata entry built by `Advanced Canvas`, which adds the id of the node the reference is in.
- */
-interface CanvasEntryPos extends Pos {
-  readonly nodeId: string;
 }
 
 /**
@@ -669,7 +663,7 @@ export function getReferences(params: GetReferencesParams): Reference[] {
     shouldIncludeMultiValueFrontmatterLinks = false
   } = params;
 
-  let references: Reference[] = [
+  const references: Reference[] = [
     ...(shouldIncludeLinks ? cache.links ?? [] : []),
     ...(shouldIncludeEmbeds ? cache.embeds ?? [] : []),
     ...(shouldIncludeFrontmatterLinks ? cache.frontmatterLinks ?? [] : [])
@@ -697,7 +691,7 @@ export function getReferences(params: GetReferencesParams): Reference[] {
     {
       description: 'multi-value frontmatter links',
       feature: CachedMetadataExFeature.MultiValueFrontmatterLinks,
-      select: (cacheEx) => ensureNonNullable(cacheEx.multiValueFrontmatterLinks),
+      select: (cacheEx) => ensureNonNullable(cacheEx.multiValueFrontmatterLinks).filter((multiValueLink) => references.every((reference) => !isSameMultiValueFrontmatterLink(multiValueLink, reference))),
       shouldInclude: shouldIncludeMultiValueFrontmatterLinks
     }
   ];
@@ -714,31 +708,7 @@ export function getReferences(params: GetReferencesParams): Reference[] {
     references.push(...featureLinkSelector.select(cache));
   }
 
-  sortReferences(references);
-
-  // BUG: https://forum.obsidian.md/t/bug-duplicated-links-in-metadatacache-inside-footnotes/85551
-  references = references.filter((reference, index) => {
-    if (index === 0) {
-      return true;
-    }
-
-    const previousReference = ensureNonNullable(references[index - 1]);
-
-    if (isReferenceCache(reference) && isReferenceCache(previousReference)) {
-      return !isSameReferenceCache(reference, previousReference);
-    }
-
-    if (isFrontmatterLinkCache(reference) && isFrontmatterLinkCache(previousReference)) {
-      const linkStartOffset = isFrontmatterLinkCacheWithOffsets(reference) ? reference.startOffset : 0;
-      const previousLinkStartOffset = isFrontmatterLinkCacheWithOffsets(previousReference) ? previousReference.startOffset : 0;
-      return reference.key !== previousReference.key || isFrontmatterLinkCacheWithOffsets(reference) !== isFrontmatterLinkCacheWithOffsets(previousReference)
-        || linkStartOffset !== previousLinkStartOffset;
-    }
-
-    return true;
-  });
-
-  return references;
+  return sortReferences(references);
 }
 
 /**
@@ -918,11 +888,6 @@ function findAdvancedMetadataCacheBacklinksApi(): AdvancedMetadataCacheBacklinks
   });
 }
 
-function getNodeId(position: CanvasEntryPos | Pos): null | string {
-  // An `in` check first, because reading a missing member of a consumer's test double can throw.
-  return 'nodeId' in position ? position.nodeId : null;
-}
-
 function getRegisteredFilesCounts(): Map<string, number> {
   return getObsidianLibState('registeredFilesCounts', new Map<string, number>()).value;
 }
@@ -942,24 +907,17 @@ function isNullableBacklinksDict(value: unknown): value is CustomArrayDict<Refer
 }
 
 /**
- * Checks whether two references are one and the same reference reported twice.
+ * Checks whether a reference is the given multi-value frontmatter link, read from another list of the same cache.
  *
- * A start offset alone does not tell them apart outside a note: `Advanced Canvas` gives every link of a canvas's
- * text nodes start offset 0, stores the node index as the end offset and adds the node id to the position. Links of
- * one text node share even all of that, so the link and its original text are compared too.
- *
+ * @param multiValueLink - The multi-value frontmatter link.
  * @param reference - The reference.
- * @param otherReference - The other reference.
- * @returns Whether the references are the same.
+ * @returns Whether both stand for the same link of the same property value.
  */
-function isSameReferenceCache(reference: ReferenceCache, otherReference: ReferenceCache): boolean {
-  const position = reference.position;
-  const otherPosition = otherReference.position;
-  return position.start.offset === otherPosition.start.offset
-    && position.end.offset === otherPosition.end.offset
-    && reference.link === otherReference.link
-    && reference.original === otherReference.original
-    && getNodeId(position) === getNodeId(otherPosition);
+function isSameMultiValueFrontmatterLink(multiValueLink: ParseLinkFrontmatterReferenceWithOffsets, reference: Reference): boolean {
+  return isFrontmatterLinkCache(reference)
+    && isFrontmatterLinkCacheWithOffsets(reference)
+    && reference.key === multiValueLink.key
+    && reference.startOffset === multiValueLink.startOffset;
 }
 
 function parseExternalBodyLinks(content: string, cache: CachedMetadata): ParseLinkReference[] {
