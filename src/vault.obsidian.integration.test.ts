@@ -68,8 +68,8 @@ describe('deleteEmptyFolder', () => {
             trashFileCallCount
           };
         } finally {
-          // Not an assignment, which require-atomic-updates reads as racing the awaits above: nothing else patches it here.
-          Object.assign(app.fileManager, { trashFile: checkOriginalTrashFile });
+          // Remove the own member rather than assign the original back: an own `trashFile` shadows every later patch of `FileManager.prototype`, in every file sharing this instance.
+          Reflect.deleteProperty(app.fileManager, 'trashFile');
           await adapter.rmdir(rootPath, true);
         }
       }
