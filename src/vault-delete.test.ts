@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   getAbstractFileOrNull: vi.fn(),
   getBacklinksForFileSafe: vi.fn(() => ({ clear: vi.fn(), count: vi.fn(() => 0), keys: vi.fn((): string[] => []) })),
   isEmptyFolder: vi.fn(() => true),
+  isMissingOnDisk: vi.fn(() => true),
   listSafe: vi.fn(() => ({ files: [] as TFileOriginal[], folders: [] as TFolderOriginal[] })),
   trashSafe: vi.fn()
 }));
@@ -63,6 +64,7 @@ vi.mock('./metadata-cache.ts', () => ({
 
 vi.mock('./vault.ts', () => ({
   isEmptyFolder: mocks.isEmptyFolder,
+  isMissingOnDisk: mocks.isMissingOnDisk,
   listSafe: mocks.listSafe,
   trashSafe: mocks.trashSafe
 }));
@@ -73,8 +75,9 @@ beforeEach(() => {
   app = App.createConfigured__().asOriginalType__();
   vi.clearAllMocks();
   mocks.isEmptyFolder.mockResolvedValue(true);
+  mocks.isMissingOnDisk.mockResolvedValue(true);
   mocks.listSafe.mockResolvedValue({ files: [], folders: [] });
-  mocks.trashSafe.mockResolvedValue(undefined);
+  mocks.trashSafe.mockResolvedValue(true);
 });
 
 describe('deleteIfNotUsed', () => {
@@ -186,6 +189,34 @@ describe('deleteIfNotUsed', () => {
       pathOrFile: file
     });
     expect(result).toBe(DeleteIfNotUsedResult.NotDeleted);
+  });
+
+  it('should report not-deleted when deleteAbstractFile resolves but the file is still there', async () => {
+    const file = TFile.create__(castTo(app.vault), 'note.md').asOriginalType2__();
+    mocks.getAbstractFileOrNull.mockReturnValue(file);
+    mocks.getBacklinksForFileSafe.mockResolvedValue({ clear: vi.fn(), count: vi.fn(() => 0), keys: vi.fn((): string[] => []) });
+    mocks.isMissingOnDisk.mockResolvedValue(false);
+
+    const result = await deleteIfNotUsed({
+      app,
+      deleteAbstractFile: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+      pathOrFile: file
+    });
+
+    expect(result).toBe(DeleteIfNotUsedResult.NotDeleted);
+    expect(mocks.isMissingOnDisk).toHaveBeenCalledWith(app, 'note.md');
+  });
+
+  it('should report not-deleted when trashSafe left the file in place', async () => {
+    const file = TFile.create__(castTo(app.vault), 'note.md').asOriginalType2__();
+    mocks.getAbstractFileOrNull.mockReturnValue(file);
+    mocks.getBacklinksForFileSafe.mockResolvedValue({ clear: vi.fn(), count: vi.fn(() => 0), keys: vi.fn((): string[] => []) });
+    mocks.trashSafe.mockResolvedValue(false);
+
+    const result = await deleteIfNotUsed({ app, pathOrFile: file });
+
+    expect(result).toBe(DeleteIfNotUsedResult.NotDeleted);
+    expect(mocks.trashSafe).toHaveBeenCalledWith(app, file);
   });
 
   it('should delete a still-used file that shouldProtectIfStillUsed rejects', async () => {

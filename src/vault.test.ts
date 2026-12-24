@@ -35,6 +35,7 @@ import type { PluginNoticeComponent } from './components/plugin-notice-component
 import type { ResourceLockComponent } from './resource-lock.ts';
 
 import { retryWithTimeoutNotice } from './async-with-notice.ts';
+import { FILE_SYSTEM_TIMEOUT_MESSAGE } from './file-system-timeout.ts';
 import { FileSystemType } from './file-system.ts';
 import {
   cleanupEmptyFolders,
@@ -60,6 +61,7 @@ import {
   isChild,
   isChildOrSelf,
   isEmptyFolder,
+  isMissingOnDisk,
   listSafe,
   process as processFile,
   readSafe,
@@ -1265,7 +1267,7 @@ describe('trashSafe', () => {
     mockApp = App.createConfigured__();
     app = mockApp.asOriginalType__();
     vi.spyOn(app.fileManager, 'trashFile');
-    await trashSafe(app, 'nonexistent.md');
+    await expect(trashSafe(app, 'nonexistent.md')).resolves.toBe(true);
     expect(app.fileManager.trashFile).not.toHaveBeenCalled();
   });
 
@@ -1273,26 +1275,85 @@ describe('trashSafe', () => {
     mockApp = App.createConfigured__({ files: { 'note.md': '' } });
     app = mockApp.asOriginalType__();
     vi.spyOn(app.fileManager, 'trashFile');
-    await trashSafe(app, 'note.md');
+    await expect(trashSafe(app, 'note.md')).resolves.toBe(true);
     expect(app.fileManager.trashFile).toHaveBeenCalled();
+    await expect(app.vault.exists('note.md')).resolves.toBe(false);
+  });
+
+  it('should answer false when Obsidian answers false and the file is still there', async () => {
+    mockApp = App.createConfigured__({ files: { 'note.md': '' } });
+    app = mockApp.asOriginalType__();
+    vi.spyOn(app.fileManager, 'trashFile').mockResolvedValue(false);
+
+    await expect(trashSafe(app, 'note.md')).resolves.toBe(false);
+  });
+
+  it('should answer true when Obsidian answers false but the file is gone', async () => {
+    mockApp = App.createConfigured__({ files: { 'note.md': '' } });
+    app = mockApp.asOriginalType__();
+    vi.spyOn(app.fileManager, 'trashFile').mockResolvedValue(false);
+    vi.spyOn(app.vault.adapter, 'stat').mockResolvedValue(null);
+
+    await expect(trashSafe(app, 'note.md')).resolves.toBe(true);
+  });
+
+  it('should ask the disk when Obsidian answers undefined, as before 1.16.0', async () => {
+    mockApp = App.createConfigured__({ files: { 'note.md': '' } });
+    app = mockApp.asOriginalType__();
+    vi.spyOn(app.fileManager, 'trashFile').mockResolvedValue(castTo<boolean>(undefined));
+
+    await expect(trashSafe(app, 'note.md')).resolves.toBe(false);
   });
 
   it('should suppress error when file no longer exists after failure', async () => {
     mockApp = App.createConfigured__({ files: { 'note.md': '' } });
     app = mockApp.asOriginalType__();
     vi.spyOn(app.fileManager, 'trashFile').mockRejectedValue(new Error('trash failed'));
-    vi.spyOn(app.vault, 'exists').mockResolvedValue(false);
+    vi.spyOn(app.vault.adapter, 'stat').mockResolvedValue(null);
 
-    await expect(trashSafe(app, 'note.md')).resolves.toBeUndefined();
+    await expect(trashSafe(app, 'note.md')).resolves.toBe(true);
   });
 
   it('should rethrow error when file still exists after failure', async () => {
     mockApp = App.createConfigured__({ files: { 'note.md': '' } });
     app = mockApp.asOriginalType__();
     vi.spyOn(app.fileManager, 'trashFile').mockRejectedValue(new Error('trash failed'));
-    vi.spyOn(app.vault, 'exists').mockResolvedValue(true);
 
     await expect(trashSafe(app, 'note.md')).rejects.toThrow('trash failed');
+  });
+});
+
+describe('isMissingOnDisk', () => {
+  it('should tell an existing path from a missing one', async () => {
+    mockApp = App.createConfigured__({ files: { 'note.md': '' } });
+    app = mockApp.asOriginalType__();
+
+    await expect(isMissingOnDisk(app, 'note.md')).resolves.toBe(false);
+    await expect(isMissingOnDisk(app, 'missing.md')).resolves.toBe(true);
+  });
+
+  it('should not take a denied file for a missing one', async () => {
+    mockApp = App.createConfigured__({ files: { 'note.md': '' } });
+    app = mockApp.asOriginalType__();
+    vi.spyOn(app.vault.adapter, 'stat').mockRejectedValue(new Error('EPERM: operation not permitted'));
+
+    await expect(isMissingOnDisk(app, 'note.md')).resolves.toBe(false);
+  });
+
+  it('should rethrow an exhausted file-system timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      mockApp = App.createConfigured__({ files: { 'note.md': '' } });
+      app = mockApp.asOriginalType__();
+      vi.spyOn(console, 'warn').mockImplementation(noop);
+      vi.spyOn(app.vault.adapter, 'stat').mockRejectedValue(new Error(FILE_SYSTEM_TIMEOUT_MESSAGE));
+
+      const assertion = expect(isMissingOnDisk(app, 'note.md')).rejects.toThrow(FILE_SYSTEM_TIMEOUT_MESSAGE);
+      await vi.runAllTimersAsync();
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
