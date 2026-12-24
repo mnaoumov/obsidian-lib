@@ -30,6 +30,8 @@ Show a badge, a color and a tooltip on File Explorer items, merged with the deco
 
 Tell users once, after an update, what changed, with a non-blocking notice and a per-plugin `Show changelog on` setting, with the [changelog notice](https://mnaoumov.dev/obsidian-lib/guides/changelog-notice/).
 
+Give a plugin whose defaults do nothing a one-click start, with named presets, a `Quick setup` row and a first-run notice, with [settings presets](https://mnaoumov.dev/obsidian-lib/guides/settings-presets/).
+
 ## Where it fits
 
 It is one of five packages that replace [`obsidian-dev-utils`](https://github.com/mnaoumov/obsidian-dev-utils): [`@mnaoumov/typescript-lib`](https://github.com/mnaoumov/typescript-lib), [`@mnaoumov/typescript-test-toolkit`](https://github.com/mnaoumov/typescript-test-toolkit), [`@mnaoumov/typescript-dev-toolkit`](https://github.com/mnaoumov/typescript-dev-toolkit), [`@mnaoumov/obsidian-lib`](https://github.com/mnaoumov/obsidian-lib) and [`@mnaoumov/obsidian-dev-toolkit`](https://github.com/mnaoumov/obsidian-dev-toolkit). It depends on [`@mnaoumov/typescript-lib`](https://github.com/mnaoumov/typescript-lib). It moved here from that repository with its history.
