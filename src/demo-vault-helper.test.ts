@@ -101,6 +101,7 @@ interface AdapterMembers {
   readonly exists: DataAdapter['exists'];
   readonly mkdir: DataAdapter['mkdir'];
   readonly read: DataAdapter['read'];
+  readonly stat: DataAdapter['stat'];
   readonly write: DataAdapter['write'];
 }
 
@@ -210,6 +211,7 @@ function createApp(options: CreateAppOptions = {}): AppMock {
       }
     }
   });
+  const adapterStat = vi.fn<DataAdapter['stat']>().mockImplementation(async (path: string) => await checkAdapterExists(path) ? { ctime: 0, mtime: 0, size: 1, type: 'file' } : null);
   const adapterRead = vi.fn<DataAdapter['read']>().mockImplementation((path: string) => {
     switch (path) {
       case FOLDER_NOTES_DATA_PATH: {
@@ -250,7 +252,7 @@ function createApp(options: CreateAppOptions = {}): AppMock {
   const plugins = castTo<App['plugins']['plugins']>({});
   Object.setPrototypeOf(plugins, null);
 
-  const adapterMembers: AdapterMembers = { exists: checkAdapterExists, mkdir: adapterMkdir, read: adapterRead, write: adapterWrite };
+  const adapterMembers: AdapterMembers = { exists: checkAdapterExists, mkdir: adapterMkdir, read: adapterRead, stat: adapterStat, write: adapterWrite };
 
   const settingClose = vi.fn<App['setting']['close']>();
 
