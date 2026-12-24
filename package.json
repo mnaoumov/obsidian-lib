@@ -409,7 +409,7 @@
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
     "@lezer/common": "1.5.2",
-    "@mnaoumov/obsidian-dev-toolkit": "^19.0.0",
+    "@mnaoumov/obsidian-dev-toolkit": "^19.1.0",
     "@mnaoumov/typescript-dev-toolkit": "^16.0.0",
     "@mnaoumov/typescript-test-toolkit": "^1.2.0",
     "@obsidian-typings/obsidian-public-latest": "^6.69.0",
