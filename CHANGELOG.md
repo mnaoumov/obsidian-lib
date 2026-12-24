@@ -1,5 +1,38 @@
 # CHANGELOG
 
+## 15.0.0
+
+This release has 5 breaking changes, 3 new features, 8 fixes and 1 documentation change. 2 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
+
+### Breaking changes
+
+- **notices:** show notice buttons in one spaced row that wraps
+- **release-notes:** announce release notes in the update notice, not in a modal at start
+- **plugin:** register the community commands and add palette command switches
+- **templates-language:** load Prism after layout ready, not in onload
+- **link:** name link options by syntax and path format, not style
+
+### New
+
+- **note-settings:** read per-note plugin settings from the camelCase name key
+- **request-url:** cancel a request for real through fetch
+- **demo-vault:** remove an extracted demo vault from the vault list on close
+
+### Fixed
+
+- **settings:** never take a data.json that cannot be read for a missing one (<https://github.com/mnaoumov/obsidian-custom-attachment-location/issues/115>, <https://github.com/mnaoumov/obsidian-advanced-rename-and-delete-handler/issues/18>)
+- **file-system-timeout:** retry the library's own start-up reads on a busy vault
+- **rename-delete:** answer Obsidian whether a deleted folder is gone
+- **plugin:** undo what a plugin registers on itself when its gate closes
+- **trusted-input:** refuse a click whose center belongs to another element
+- **metadata-cache:** keep canvas references that share a start offset
+- **frontmatter:** write a front matter change that only reorders keys, nested ones included (<https://github.com/mnaoumov/obsidian-preserve-frontmatter-formatting/issues/1>)
+- **demo-vault:** keep bootstrapping when the vault-list removal cannot be registered
+
+### Documentation
+
+- **changelog:** link issue references
+
 ## 14.1.0
 
 This release has 6 new features, 2 fixes and 1 improvement. 4 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
