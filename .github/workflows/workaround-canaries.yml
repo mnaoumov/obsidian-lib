@@ -138,7 +138,7 @@ jobs:
           if [ "${{ inputs.dry-run-issues }}" = "true" ]; then
             dry_run=(--dry-run)
           fi
-          npx jiti scripts/report-red-canaries.ts --report canary-report.json --version "${{ matrix.version }}" --channel "${{ matrix.channel }}" "${dry_run[@]}"
+          node scripts/report-red-canaries.ts --report canary-report.json --version "${{ matrix.version }}" --channel "${{ matrix.channel }}" "${dry_run[@]}"
 
       # Recorded once the canaries really ran, red or green, so a scheduled run re-tests only a new version or commit,
       # while a run that never booted is retried the next day.
