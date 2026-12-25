@@ -248,7 +248,7 @@ A workaround for an Obsidian bug or gap must not outlive the bug. Each one is ma
 
 ## Commands
 
-Every script is a thin entry point under `scripts/`, run with `jiti`, over the shared tooling in `@mnaoumov/typescript-dev-toolkit` (and `@mnaoumov/obsidian-dev-toolkit` for an Obsidian package).
+Every script is a thin entry point under `scripts/`, run with plain `node`, over the shared tooling in `@mnaoumov/typescript-dev-toolkit` (and `@mnaoumov/obsidian-dev-toolkit` for an Obsidian package).
 
 - `npm run gate` — **the branch gate: run it before committing.** It is the same code `npm run release` runs as its release preflight: the lockfile check, `format:check`, `spellcheck`, `lint:md`, `build`, `lint`, `find-overexposed`, `test:coverage`. `npm run gate -- --no-build` skips the build when the output is current. CI (`.github/workflows/ci.yml`) runs the whole gate.
 - `npm run build` — every `build:*` step this package defines, in order (`scripts/build.ts`).

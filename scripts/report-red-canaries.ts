@@ -4,7 +4,7 @@
  * Reads the JSON report of a `test:canaries` run and opens or updates one GitHub issue per red workaround canary,
  * through the `gh` CLI. Run by `.github/workflows/workaround-canaries.yml` after the canaries:
  *
- * `jiti scripts/report-red-canaries.ts --report <path> --version <x.y.z> --channel <spec> [--dry-run]`
+ * `node scripts/report-red-canaries.ts --report <path> --version <x.y.z> --channel <spec> [--dry-run]`
  *
  * It exits 1 when the run proves nothing about the canaries (the instance did not boot, nothing ran), so the workflow
  * shows that on its own message rather than as a red canary. `--dry-run` prints each issue action instead of taking it.
