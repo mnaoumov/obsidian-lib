@@ -88,6 +88,13 @@
       "check": "npm view micromark-extension-math@latest dependencies.katex",
       "expect": "^0.16.0"
     },
+    "obsidian-integration-testing": {
+      "section": "devDependencies",
+      "why": "19.1.0 turns on CDP focus emulation for a hidden desktop instance on Windows, so its page always answers document.hasFocus() with true and never reports itself hidden. Three desktop integration cases need the real window state: loop.desktop (a hidden window) and two of embeddable-markdown-editor-component.desktop (another window has the operating system focus). They fail on 19.1.0 and pass on 19.0.1 (2026-12-26).",
+      "check": "npm view obsidian-integration-testing version",
+      "expect": "19.1.0",
+      "manualCheck": "Float back to a caret range once a release lets a test turn the focus emulation off, use that in the three cases, then run both files."
+    },
     "parse5": {
       "section": "overrides",
       "why": "Clears GHSA-wp8c-jm64-5g84 (parse5 >=7.0.0 <8.1.1, denial of service through incorrect low-surrogate pairing, patched in 8.1.1), which failed the gate's npm audit on 2026-12-22. Reached only through dev tooling: obsidian-integration-testing -> webdriverio -> cheerio 1.2.0 (and its parse5-htmlparser2-tree-adapter 7 and parse5-parser-stream 7), which declare parse5 ^7. 8.x is ESM-only; webdriverio loads cheerio as ESM.",
