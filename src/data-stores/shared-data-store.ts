@@ -25,6 +25,7 @@ import {
 } from './data-store-replica.ts';
 import { DataStoreTransport } from './data-store-transport.ts';
 import { cloneDataStoreValue } from './data-store-value-clone.ts';
+import { forEachInTimeSlices } from './time-slices.ts';
 
 const DEFAULT_ACTIVE_DEVICE_MILLISECONDS = 2_592_000_000;
 
@@ -296,10 +297,7 @@ export class SharedDataStore {
         return;
       }
       const files = await this.transport.list();
-      // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- realm-independent, and the main window outlives every popout
-      const base = `${this.deviceRoot()}/snapshot-${window.crypto.randomUUID()}-manifest`;
-      await this.transport.writeSnapshot({ base, payload: this.checkpoint() });
-      this.mergedManifests.add(`${base}${this.transport.extension}`);
+      await this.publishSnapshot();
       const acknowledgements = await this.acknowledgements(files);
       for (const path of files) {
         if (!path.startsWith(`${this.deviceRoot()}/log-`)) {
@@ -598,34 +596,68 @@ export class SharedDataStore {
   }
 
   /**
+   * Checks from its manifest alone whether a snapshot holds nothing this replica lacks. Its chunks hold the whole store
+   * and are parsed in one piece, and this device's own snapshot is always one it has already committed locally.
+   *
+   * @param transport - The transport holding it.
+   * @param path - Its manifest.
+   * @returns Whether every sequence it covers is already merged; `false` when the manifest does not say.
+   */
+  private async isSnapshotCovered(transport: DataStoreTransport, path: string): Promise<boolean> {
+    const vector = await transport.readSnapshotVector(path);
+    return isVector(vector) && vector.every(([device, sequence]) => sequence <= (this.vector.get(device) ?? 0));
+  }
+
+  /**
+   * Joins a checkpoint accepted by {@link SharedDataStore.validateCheckpoint}, which gives its operations up.
+   *
+   * @param checkpoint - The checkpoint.
+   * @param replica - The replica to join it into.
+   */
+  private joinCheckpoint(checkpoint: Checkpoint, replica: DataStoreReplica): void {
+    for (const operation of checkpoint.operations) {
+      replica.adopt(operation);
+    }
+    for (const [device, sequence] of checkpoint.vector) {
+      this.vector.set(device, Math.max(sequence, this.vector.get(device) ?? 0));
+    }
+    this.observeClock(checkpoint.time, checkpoint.counter);
+  }
+
+  /**
    * Brings the replica up to the local store. Nothing is read while the stored checkpoint still carries this instance's
    * last commit id; another connection's commit is joined into the live replica, which that commit contains.
+   *
+   * The records are checked in time slices and then joined in one synchronous step, so a large store never holds the
+   * main thread for long and a reader never sees part of it: until that step it sees the replica as it was.
    *
    * @returns A promise that resolves once the replica holds every local record.
    */
   private async loadLocal(): Promise<void> {
+    let replica = this.replica;
     if (this.isLoaded) {
-      const checkpoint = await this.params.local.get(CHECKPOINT_KEY);
-      if (this.commitId !== null && isObject(checkpoint) && checkpoint['commitId'] === this.commitId) {
+      const current = await this.params.local.get(CHECKPOINT_KEY);
+      if (this.commitId !== null && isObject(current) && current['commitId'] === this.commitId) {
         return;
       }
     } else {
       // Start past every revision handed out, so `changedKeys` answers `null` for them.
-      this.replica = new DataStoreReplica(this.params.kind, this.replica.revision + 1);
+      replica = new DataStoreReplica(this.params.kind, this.replica.revision + 1);
       this.vector.clear();
       this.time = 0;
       this.counter = 0;
     }
     this.persistedIdentities.clear();
-    this.knownTransportRoots.clear();
     this.hasUnpublishedChanges = false;
     this.commitId = null;
+    const knownTransportRoots: string[] = [];
+    const operations: DataStoreOperation[] = [];
+    const checkpoints: unknown[] = [];
     const records = await this.params.local.entries();
-    for (const [key, value] of records) {
+    await forEachInTimeSlices(records, ([key, value]) => {
       switch (key) {
         case CHECKPOINT_KEY: {
-          this.mergeCheckpoint(value);
-          this.commitId = isObject(value) && typeof value['commitId'] === 'string' ? value['commitId'] : null;
+          checkpoints.push(value);
 
           break;
         }
@@ -640,7 +672,7 @@ export class SharedDataStore {
             }
             // Validate remembered paths without reading the adapter or activating a writer.
             const transport = new DataStoreTransport({ ...this.params, folder: root.slice(0, -suffix.length) });
-            this.knownTransportRoots.add(transport.root);
+            knownTransportRoots.push(transport.root);
           }
 
           break;
@@ -652,13 +684,31 @@ export class SharedDataStore {
         }
         default: {
           if (key.startsWith(RECORD_PREFIX)) {
-            this.replica.apply(value);
-            if (this.params.kind === 'observed-remove-set' && isDataStoreOperation(value)) {
+            this.replica.validate(value);
+            operations.push(value);
+            if (this.params.kind === 'observed-remove-set') {
               this.rememberIdentity(value.key, key);
             }
           }
         }
       }
+    });
+    const validCheckpoints: Checkpoint[] = [];
+    for (const checkpoint of checkpoints) {
+      validCheckpoints.push(await this.validateCheckpoint(checkpoint));
+    }
+    // Synchronous from here to the end. The records are fresh from IndexedDB, so nobody else holds them.
+    for (const operation of operations) {
+      replica.adopt(operation);
+    }
+    for (const checkpoint of validCheckpoints) {
+      this.joinCheckpoint(checkpoint, replica);
+      this.commitId = typeof checkpoint.commitId === 'string' ? checkpoint.commitId : null;
+    }
+    this.replica = replica;
+    this.knownTransportRoots.clear();
+    for (const root of knownTransportRoots) {
+      this.knownTransportRoots.add(root);
     }
     // Every key the replica holds is now in the local store.
     this.persistedRevision = this.replica.revision;
@@ -685,23 +735,6 @@ export class SharedDataStore {
         throw error;
       }
     });
-  }
-
-  private mergeCheckpoint(value: unknown): void {
-    if (
-      !isObject(value) || value['format'] !== 1 || value['kind'] !== this.params.kind
-      || !Array.isArray(value['operations']) || !value['operations'].every(isDataStoreOperation)
-      || !isVector(value['vector']) || !Number.isSafeInteger(value['time']) || !Number.isSafeInteger(value['counter'])
-    ) {
-      throw new Error('Invalid data-store checkpoint or incompatible merge rule');
-    }
-    for (const operation of value['operations']) {
-      this.replica.apply(operation);
-    }
-    for (const [device, sequence] of value['vector']) {
-      this.vector.set(device, Math.max(sequence, this.vector.get(device) ?? 0));
-    }
-    this.observeClock(Number(value['time']), Number(value['counter']));
   }
 
   private async mergeFiles(): Promise<void> {
@@ -780,11 +813,16 @@ export class SharedDataStore {
       if (this.mergedManifests.has(path)) {
         continue;
       }
+      if (await this.isSnapshotCovered(transport, path)) {
+        this.pendingManifests.add(path);
+        continue;
+      }
       const snapshot = await transport.readSnapshot(path);
       if (snapshot === undefined) {
         continue;
       }
-      this.mergeCheckpoint(snapshot);
+      const checkpoint = await this.validateCheckpoint(snapshot);
+      this.joinCheckpoint(checkpoint, this.replica);
       this.pendingManifests.add(path);
     }
     await this.mergeSegments(transport, files);
@@ -862,10 +900,7 @@ export class SharedDataStore {
       return;
     }
     if (this.hasUnpublishedChanges) {
-      // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- realm-independent, and the main window outlives every popout
-      const base = `${this.deviceRoot()}/snapshot-${window.crypto.randomUUID()}-manifest`;
-      await this.transport.writeSnapshot({ base, payload: this.checkpoint() });
-      this.mergedManifests.add(`${base}${this.transport.extension}`);
+      await this.publishSnapshot();
       await this.params.local.set('shared-unpublished-v1', false);
       this.hasUnpublishedChanges = false;
     }
@@ -913,6 +948,14 @@ export class SharedDataStore {
     await this.transport.write(path, { format: 1, time: Date.now(), vector: [...this.vector] });
   }
 
+  private async publishSnapshot(): Promise<void> {
+    // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- realm-independent, and the main window outlives every popout
+    const base = `${this.deviceRoot()}/snapshot-${window.crypto.randomUUID()}-manifest`;
+    const payload = this.checkpoint();
+    await this.transport.writeSnapshot({ base, payload, vector: payload.vector });
+    this.mergedManifests.add(`${base}${this.transport.extension}`);
+  }
+
   private rememberIdentity(key: string, recordKey: string): void {
     let recordKeys = this.persistedIdentities.get(key);
     if (!recordKeys) {
@@ -924,6 +967,27 @@ export class SharedDataStore {
 
   private segmentPath(firstSequence: number): string {
     return `${this.deviceRoot()}/log-${String(firstSequence)}${this.transport.extension}`;
+  }
+
+  /**
+   * Checks an untrusted checkpoint, its operations in time slices.
+   *
+   * @param value - Parsed JSON or a local record, which nobody else holds.
+   * @returns The checkpoint, ready for {@link SharedDataStore.joinCheckpoint}.
+   */
+  private async validateCheckpoint(value: unknown): Promise<Checkpoint> {
+    const message = 'Invalid data-store checkpoint or incompatible merge rule';
+    if (!isCheckpoint(value) || value.kind !== this.params.kind) {
+      throw new Error(message);
+    }
+    try {
+      await forEachInTimeSlices(value.operations, (operation) => {
+        this.replica.validate(operation);
+      });
+    } catch (error) {
+      throw new Error(message, { cause: error });
+    }
+    return value;
   }
 }
 
@@ -940,6 +1004,17 @@ function forgetMissing(remembered: Map<string, unknown> | Set<string>, root: str
       remembered.delete(path);
     }
   }
+}
+
+/**
+ * Checks the version-one checkpoint shape, except each operation, which the caller checks in time slices.
+ *
+ * @param value - Parsed JSON.
+ * @returns Whether it is a checkpoint.
+ */
+function isCheckpoint(value: unknown): value is Checkpoint {
+  return isObject(value) && value['format'] === 1 && Array.isArray(value['operations']) && isVector(value['vector'])
+    && Number.isSafeInteger(value['time']) && Number.isSafeInteger(value['counter']);
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
