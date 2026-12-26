@@ -1087,7 +1087,7 @@ export async function showErrorAndDisablePlugin(plugin: Plugin, message: string)
     app: plugin.app,
     pluginName: plugin.manifest.name
   });
-  pluginNoticeComponent.showNotice(message);
+  pluginNoticeComponent.showNotice(message, { shouldAutoHide: false });
   printError(new Error(message));
   await plugin.app.plugins.disablePlugin(plugin.manifest.id);
 }

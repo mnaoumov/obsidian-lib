@@ -793,7 +793,7 @@ describe('showErrorAndDisablePlugin', () => {
     const showNoticeSpy = vi.spyOn(PluginNoticeComponent.prototype, 'showNotice');
     const plugin = createMockPlugin();
     await showErrorAndDisablePlugin(plugin, 'Test error');
-    expect(showNoticeSpy).toHaveBeenCalledWith('Test error');
+    expect(showNoticeSpy).toHaveBeenCalledWith('Test error', { shouldAutoHide: false });
     expect(plugin.app.plugins.disablePlugin).toHaveBeenCalledWith('test-plugin');
     showNoticeSpy.mockRestore();
   });

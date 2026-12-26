@@ -6,7 +6,10 @@
 
 import type { DisposableEx } from '@mnaoumov/typescript-lib/disposable';
 import type { ValueProvider } from '@mnaoumov/typescript-lib/value-provider';
-import type { App } from 'obsidian';
+import type {
+  App,
+  Notice
+} from 'obsidian';
 import type { Promisable } from 'type-fest';
 
 import { snapshot } from '@mnaoumov/typescript-lib/array';
@@ -21,12 +24,16 @@ import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 import { resolveValue } from '@mnaoumov/typescript-lib/value-provider';
 import {
   ButtonComponent,
-  Notice,
   setIcon
 } from 'obsidian';
 
 import type { NoticeButton } from '../notice-buttons.ts';
 
+import {
+  AUTO_HIDE_NOTICE_DURATION_IN_MILLISECONDS,
+  setNoticeAutoHide,
+  showAutoHideNotice
+} from '../auto-hide-notice.ts';
 import { CssClass } from '../css-class.ts';
 import { appendCodeBlock } from '../html-element.ts';
 import { t } from '../i18n/i18n.ts';
@@ -39,10 +46,6 @@ import { MonkeyAroundComponent } from './monkey-around-component.ts';
 const PERMANENT_NOTICES_STATE_KEY = 'plugin-notice-component:permanent-notices';
 const PERMANENT_NOTICE_DURATION_IN_MILLISECONDS = 0;
 const DEFAULT_DELAY_BEFORE_SHOW_IN_MILLISECONDS = 500;
-// Obsidian's own default notice duration, applied by the `Notice` constructor when none is given. It is
-// repeated here because restarting the countdown on an append goes through `setAutoHide`, which takes an
-// explicit duration and so cannot fall back to that default itself.
-const OBSIDIAN_DEFAULT_NOTICE_DURATION_IN_MILLISECONDS = 4000;
 
 // Elements a user clicks to act on them rather than to dismiss the notice. A click landing on (or
 // inside) one of these is kept from bubbling to the notice, so the notice stays open.
@@ -216,9 +219,11 @@ export interface PluginNoticeComponentShowNoticeOptions {
   readonly onHide?: (info: PluginNoticeHideInfo) => Promisable<void>;
 
   /**
-   * Whether the notice hides itself after Obsidian's default duration. Pass `false` for a notice the user must read,
-   * such as one about another plugin: it then stays until the user clicks it, a later notice replaces it, or the
-   * component unloads. Combine it with {@link PluginNoticeMode.Separate} when several such notices may arrive at
+   * Whether the notice hides by itself after {@link AUTO_HIDE_NOTICE_DURATION_IN_MILLISECONDS}. It stays while the
+   * mouse is over it, its time starts again when the mouse leaves, and its time runs only while the window is visible.
+   *
+   * Pass `false` only when something is broken, a decision is needed, or an operation is still running: the notice then
+   * stays until the user clicks it, a later notice replaces it, or the component unloads. Combine it with {@link PluginNoticeMode.Separate} when several such notices may arrive at
    * once, so none replaces another unread.
    *
    * Unlike {@link PluginNoticeComponentShowNoticeOptions.shouldHideOnClick} `= false`, the notice still hides on a
@@ -309,7 +314,7 @@ interface PluginNoticeComponentAppendCloseButtonParams {
 }
 
 interface PluginNoticeComponentAppendToCurrentNoticeParams {
-  readonly durationInMilliseconds: null | number;
+  readonly durationInMilliseconds: number;
   readonly message: DocumentFragment | string;
   readonly onHide?: (info: PluginNoticeHideInfo) => Promisable<void>;
   readonly shouldRegisterAsPermanent: boolean;
@@ -420,7 +425,7 @@ interface PluginNoticeComponentShownNotice {
 }
 
 interface PluginNoticeComponentShowNoticeWithDurationParams {
-  readonly durationInMilliseconds: null | number;
+  readonly durationInMilliseconds: number;
   readonly message: DocumentFragment | string;
   readonly mode: PluginNoticeMode;
   readonly onCloseClick: (($event: PluginNoticeCloseClickEvent) => Promisable<void>) | undefined;
@@ -512,7 +517,7 @@ export class PluginNoticeComponent extends ComponentEx {
     }
 
     const shouldAutoHide = options.shouldAutoHide ?? true;
-    const durationInMilliseconds = isPermanent || requiresExplicitClose || !shouldAutoHide ? PERMANENT_NOTICE_DURATION_IN_MILLISECONDS : null;
+    const durationInMilliseconds = isPermanent || requiresExplicitClose || !shouldAutoHide ? PERMANENT_NOTICE_DURATION_IN_MILLISECONDS : AUTO_HIDE_NOTICE_DURATION_IN_MILLISECONDS;
     // The buttons have to know where their message ended up, which is known only once it is shown, so
     // they read this holder at click time.
     let shown: null | PluginNoticeComponentShownNotice = null;
@@ -692,7 +697,7 @@ export class PluginNoticeComponent extends ComponentEx {
    * repeating it on every line reads as noise. It is wrapped like any other notice content, so a link or
    * button inside it still keeps the notice open when clicked.
    *
-   * Appending restarts the notice's countdown ({@link Notice.setAutoHide}), so the new message gets a
+   * Appending restarts the notice's countdown ({@link setNoticeAutoHide}), so the new message gets a
    * full duration instead of inheriting what was left of the current one — a line appended a moment
    * before the notice expires would otherwise flash and vanish.
    *
@@ -712,9 +717,7 @@ export class PluginNoticeComponent extends ComponentEx {
 
     const { contentEl, fragment } = this.buildNoticeContent({ message, shouldPrefixWithPluginName: false });
     currentNotice.messageEl.append(fragment);
-    // A `null` duration means "Obsidian's own default", which only the constructor applies — so restart
-    // the countdown with that same default rather than leaving the current one running.
-    currentNotice.setAutoHide(durationInMilliseconds ?? OBSIDIAN_DEFAULT_NOTICE_DURATION_IN_MILLISECONDS);
+    setNoticeAutoHide(currentNotice, durationInMilliseconds);
     this.wireOnHide(currentNotice, onHide);
     // Only ever registers, never clears: the notice being appended to may already be this plugin's
     // permanent notice, and a later appended message is no reason to forget that.
@@ -1011,9 +1014,6 @@ export class PluginNoticeComponent extends ComponentEx {
    */
   private showNoticeWithDuration(params: PluginNoticeComponentShowNoticeWithDurationParams): PluginNoticeComponentShownNotice {
     const { durationInMilliseconds, message, mode, onCloseClick, onHide, requiresExplicitClose, shouldRegisterAsPermanent, shouldShowCloseButton } = params;
-    // Obsidian's `Notice` treats an omitted duration as its default, so map the `null` "no explicit
-    // duration" value to `undefined`.
-    const noticeDurationInMilliseconds = durationInMilliseconds ?? undefined;
 
     if (mode === PluginNoticeMode.Append) {
       const appendedNotice = this.appendToCurrentNotice(normalizeOptionalProperties<PluginNoticeComponentAppendToCurrentNoticeParams>({
@@ -1042,7 +1042,7 @@ export class PluginNoticeComponent extends ComponentEx {
     }));
 
     if (mode === PluginNoticeMode.Separate) {
-      builtNotice = new Notice(fragment, noticeDurationInMilliseconds);
+      builtNotice = showAutoHideNotice(fragment, durationInMilliseconds);
       this.installExplicitCloseGuards(builtNotice, requiresExplicitClose);
       this.installUserClickTracking(builtNotice);
       this.wireOnHide(builtNotice, onHide);
@@ -1051,7 +1051,7 @@ export class PluginNoticeComponent extends ComponentEx {
     }
 
     this.notice?.hide();
-    builtNotice = new Notice(fragment, noticeDurationInMilliseconds);
+    builtNotice = showAutoHideNotice(fragment, durationInMilliseconds);
     this.notice = builtNotice;
     this.installExplicitCloseGuards(builtNotice, requiresExplicitClose);
     this.installUserClickTracking(builtNotice);

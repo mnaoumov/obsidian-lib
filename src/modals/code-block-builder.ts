@@ -43,7 +43,6 @@ import {
 } from '@mnaoumov/typescript-lib/type-guards';
 import {
   DropdownComponent,
-  Notice,
   Setting,
   TextAreaComponent
 } from 'obsidian';
@@ -53,6 +52,7 @@ import type {
   ModalParamsBase
 } from './modal.ts';
 
+import { showAutoHideNotice } from '../auto-hide-notice.ts';
 import { CssClass } from '../css-class.ts';
 import { t } from '../i18n/i18n.ts';
 import { MultipleDropdownComponent } from '../setting-components/multiple-dropdown-component.ts';
@@ -463,15 +463,15 @@ class CodeBlockBuilderModal extends ModalBase<null | string> {
   private async copy(): Promise<void> {
     try {
       await this.containerEl.win.navigator.clipboard.writeText(this.codeBlock);
-      new Notice(t(($) => $.obsidianLib.codeBlockBuilder.copied));
+      showAutoHideNotice(t(($) => $.obsidianLib.codeBlockBuilder.copied));
     } catch {
-      new Notice(t(($) => $.obsidianLib.codeBlockBuilder.copyFailed));
+      showAutoHideNotice(t(($) => $.obsidianLib.codeBlockBuilder.copyFailed));
     }
   }
 
   private insert(): void {
     if (!this.editor) {
-      new Notice(t(($) => $.obsidianLib.codeBlockBuilder.insertUnavailable));
+      showAutoHideNotice(t(($) => $.obsidianLib.codeBlockBuilder.insertUnavailable));
       return;
     }
 

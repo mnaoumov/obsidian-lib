@@ -168,20 +168,21 @@ describe('PluginSettingsTabComponent', () => {
     const pluginSettingsTab = createLibraryTab();
     const component = new PluginSettingsTabComponent({ plugin: createMockPlugin(), pluginSettingsTab });
     component.load();
-    expect(pluginSettingsTab.attachChangelogNotice).toHaveBeenCalledWith({ defaultShowChangelogOn: ShowChangelogOn.MajorAndMinorUpdates });
+    expect(pluginSettingsTab.attachChangelogNotice).toHaveBeenCalledWith({ changelogUrlProvider: undefined, defaultShowChangelogOn: ShowChangelogOn.MajorAndMinorUpdates, gitHubRepo: undefined });
     expect(component._children.some((child) => child instanceof ChangelogNoticeComponent)).toBe(true);
     component.unload();
     expect(pluginSettingsTab.detachChangelogNotice).toHaveBeenCalledOnce();
 
     const majorTab = createLibraryTab();
+    const changelogUrlProvider = vi.fn(() => null);
     new PluginSettingsTabComponent({
-      changelogUrlProvider: (): null => null,
+      changelogUrlProvider,
       defaultShowChangelogOn: ShowChangelogOn.MajorUpdates,
       gitHubRepo: 'owner/repo',
       plugin: createMockPlugin(),
       pluginSettingsTab: majorTab
     }).load();
-    expect(majorTab.attachChangelogNotice).toHaveBeenCalledWith({ defaultShowChangelogOn: ShowChangelogOn.MajorUpdates });
+    expect(majorTab.attachChangelogNotice).toHaveBeenCalledWith({ changelogUrlProvider, defaultShowChangelogOn: ShowChangelogOn.MajorUpdates, gitHubRepo: 'owner/repo' });
   });
 
   it('should attach no changelog notice when switched off or for a tab of another kind', () => {

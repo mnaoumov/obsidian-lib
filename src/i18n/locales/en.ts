@@ -45,6 +45,8 @@ export const en = {
       loadContent: 'Load content for callout'
     },
     changelogNotice: {
+      changelogDescription: 'What changed in version {{version}} and before it.',
+      changelogName: 'Changelog',
       close: 'Close',
       everyUpdate: 'Every update',
       heading: 'Updates',
@@ -52,7 +54,7 @@ export const en = {
       majorUpdates: 'Major updates',
       never: 'Never',
       neverShowAgain: 'Don\'t show again',
-      showChangelogOnDescription: 'After the plugin updates, which updates show a notice linking to what changed. A major update changes the first number of the version (2.0.0), a minor update the second (1.3.0), and every other update is a fix (1.2.1). A release with notes to read, such as one that moves a setting, shows it for any choice but Never. The notice never opens a window over your workspace, and its Don\'t show again button sets this to never.',
+      showChangelogOnDescription: 'After the plugin updates, which updates show a notice linking to what changed. A major update changes the first number of the version (2.0.0), a minor update the second (1.3.0), and every other update is a fix (1.2.1). A release with notes to read, such as one that moves a setting, shows it for any choice but Never. The notice never opens a window over your workspace and hides by itself, and its Don\'t show again button sets this to never.',
       showChangelogOnName: 'Show changelog on',
       updated: '{{pluginName}} updated to {{version}}.',
       whatsNew: 'What\'s new'

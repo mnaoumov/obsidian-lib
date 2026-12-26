@@ -96,9 +96,8 @@ const {
   mockShouldApplySettingsPreset: vi.fn()
 }));
 
-vi.mock('obsidian', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('obsidian')>()),
-  Notice: mockNotice
+vi.mock('../auto-hide-notice.ts', () => ({
+  showAutoHideNotice: mockNotice
 }));
 
 vi.mock('../modals/confirm.ts', () => ({
@@ -187,7 +186,7 @@ class TestSettingsTab extends PluginSettingsTabBase<TestSettings> {
 function createMockPlugin(appInstance: AppOriginal): Plugin {
   return strictProxy<Plugin>({
     app: appInstance,
-    manifest: { id: 'test-plugin' }
+    manifest: { id: 'test-plugin', version: '1.2.3' }
   });
 }
 
@@ -2001,7 +2000,7 @@ describe('PluginSettingsTabBase changelog notice', () => {
     const definitions = tab.getSettingDefinitions();
     expect(definitions).toHaveLength(2);
     const group = castTo<SettingDefinitionGroup>(definitions[1]);
-    expect(group.items).toHaveLength(1);
+    expect(group.items).toHaveLength(2);
 
     const setting = createMockSetting();
     castTo<SettingDefinitionRender>(group.items?.[0]).render(setting, createMockSettingGroup());
@@ -2028,7 +2027,33 @@ describe('PluginSettingsTabBase changelog notice', () => {
 
     tab.attachChangelogNotice({ defaultShowChangelogOn: ShowChangelogOn.MajorUpdates });
     tab.display();
-    expect(tab.containerEl.childElementCount).toBe(rowCountWithout + 2);
+    expect(tab.containerEl.childElementCount).toBe(rowCountWithout + 3);
+  });
+
+  it('should open the changelog from the Updates section, or the release notes while the plugin has some', async () => {
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(null);
+    const plugin = createMockPlugin(app);
+    const tab = new DeclarativeSettingsTab({ plugin, pluginSettingsComponent: createMockSettingsComponent({ getLibraryRecordValue: vi.fn(() => undefined) }) });
+    const controller = tab.attachChangelogNotice({ defaultShowChangelogOn: ShowChangelogOn.MajorUpdates, gitHubRepo: 'owner/repo' });
+    tab.definitionItems = [tab.settingEx({ name: 'Name', render: noop })];
+
+    const group = castTo<SettingDefinitionGroup>(tab.getSettingDefinitions()[1]);
+    const definition = castTo<SettingDefinitionRender>(group.items?.[1]);
+    expect(definition.desc).toBe('What changed in version 1.2.3 and before it.');
+    const setting = createMockSetting();
+    definition.render(setting, createMockSettingGroup());
+    const button = castTo<ButtonComponent>(setting.components[0]);
+
+    button.simulateClick__();
+    await waitForAllAsyncOperations();
+    expect(openSpy).toHaveBeenCalledExactlyOnceWith('https://github.com/owner/repo/blob/HEAD/CHANGELOG.md#123', '_blank');
+
+    const openReleaseNotes = vi.fn(noopAsync);
+    controller.setReleaseNotesOpener(openReleaseNotes);
+    button.simulateClick__();
+    await waitForAllAsyncOperations();
+    expect(openReleaseNotes).toHaveBeenCalledOnce();
+    expect(openSpy).toHaveBeenCalledOnce();
   });
 });
 function createDeclarativeTab(): DeclarativeSettingsTab {

@@ -21,6 +21,7 @@ import {
   vi
 } from 'vitest';
 
+import { AUTO_HIDE_NOTICE_DURATION_IN_MILLISECONDS } from '../auto-hide-notice.ts';
 import { CssClass } from '../css-class.ts';
 import {
   PluginNoticeComponent,
@@ -118,7 +119,7 @@ describe('PluginNoticeComponent', () => {
     const [content, duration] = mocks.NoticeMock.mock.calls[0] ?? [];
     expect(content).toBeInstanceOf(DocumentFragment);
     expect(castTo<DocumentFragment>(content).textContent).toBe('My Plugin\nSomething happened');
-    expect(duration).toBeUndefined();
+    expect(duration).toBe(AUTO_HIDE_NOTICE_DURATION_IN_MILLISECONDS);
   });
 
   it('should render the plugin name in a styled element distinct from the message body', () => {
@@ -512,9 +513,8 @@ describe('PluginNoticeComponent', () => {
 
     component.showNotice('bravo', { mode: PluginNoticeMode.Append });
 
-    // Obsidian's own default duration, so the appended message is readable for a full duration rather
-    // than inheriting what was left of the current one.
-    expect(currentNotice.setAutoHide).toHaveBeenCalledWith(4000);
+    // The appended message is readable for a full duration rather than inheriting what was left of the current one.
+    expect(currentNotice.setAutoHide).toHaveBeenCalledWith(AUTO_HIDE_NOTICE_DURATION_IN_MILLISECONDS);
   });
 
   it('should keep an appended permanent notice from expiring', () => {
@@ -622,13 +622,13 @@ describe('PluginNoticeComponent', () => {
     expect(noticeElementStub.querySelector('button')).toBeNull();
   });
 
-  it('should keep Obsidian\'s default duration for an ordinary notice', () => {
+  it('should let an ordinary notice hide by itself', () => {
     const component = new PluginNoticeComponent({ app, pluginName: PLUGIN_NAME });
     component.load();
     component.showNotice('Ordinary');
 
     const [, duration] = mocks.NoticeMock.mock.calls[0] ?? [];
-    expect(duration).toBeUndefined();
+    expect(duration).toBe(AUTO_HIDE_NOTICE_DURATION_IN_MILLISECONDS);
   });
 
   it('should make a requires-explicit-close notice standalone by default', () => {

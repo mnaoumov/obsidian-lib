@@ -166,7 +166,6 @@ export class FirstRunNoticeComponent<PluginSettings extends object> extends Comp
         f.append(createSettingsPresetChangeList(changes));
       }),
       {
-        shouldAutoHide: false,
         undo: {
           onUndo: async (): Promise<string> => {
             const propertyNames = await this.pluginSettingsComponent.undoPreset(FIRST_RUN_NOTICE_CONTEXT);

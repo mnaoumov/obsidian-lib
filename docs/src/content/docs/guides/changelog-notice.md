@@ -7,7 +7,7 @@ After a plugin updates, users rarely learn what the new version brought. The cha
 
 1. On load, the plugin's version is compared with the version recorded at the previous load. A first install records the version and shows nothing.
 2. When the update qualifies under the user's `Show changelog on` setting, a notice says `<Plugin> updated to X.Y.Z.` with three buttons: `What's new` opens the changelog in the browser, `Close` opens nothing, and `Don't show again` sets the setting to `Never`. Each of them closes the notice, and only `Don't show again` changes the setting.
-3. The notice appears after the workspace layout is ready and stays until it is dismissed. It never opens a modal over the workspace.
+3. The notice appears after the workspace layout is ready and hides by itself after ten seconds. It stays while the mouse is over it, and its time runs only while the window is visible, so an update installed in the background is not missed. It never opens a modal over the workspace.
 4. Plugins that update at the same time share one notice: it lists each of them with its own `What's new`, which takes that plugin off the notice. One `Close` and one `Don't show again` answer for every plugin still listed. A plugin still on a copy of this library older than the batch shows a notice of its own below it.
 
 One plugin updated:
@@ -18,7 +18,7 @@ Two plugins updated at the same time:
 
 ![An update notice listing two plugins, each with its own What's new, above one Close and one Don't show again](./images/changelog-notice/changelog-notice-batch.png)
 
-The settings tab gains an `Updates` section with the `Show changelog on` dropdown:
+The settings tab gains an `Updates` section with two rows. `Changelog` has a `What's new` button that opens the same thing as the notice's button at any time, so nothing is lost when the notice hides unread. For a plugin with [release notes of its own](#announce-release-notes-of-your-own), it opens all of them. `Show changelog on` chooses which updates show the notice:
 
 | Value | Shows the notice when |
 | --- | --- |

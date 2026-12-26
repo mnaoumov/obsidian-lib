@@ -37,9 +37,8 @@ const {
   mockReviewBugReportDiagnostics: vi.fn()
 }));
 
-vi.mock('obsidian', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('obsidian')>()),
-  Notice: mockNotice
+vi.mock('../auto-hide-notice.ts', () => ({
+  showAutoHideNotice: mockNotice
 }));
 
 vi.mock('../bug-report.ts', () => ({

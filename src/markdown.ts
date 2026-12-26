@@ -36,13 +36,13 @@ import {
   Keymap,
   MarkdownPreviewRenderer,
   MarkdownRenderer,
-  Menu,
-  Notice
+  Menu
 } from 'obsidian';
 
 import type { PathOrAbstractFile } from './file-system.ts';
 import type { FolderNoteLocation } from './folder-note.ts';
 
+import { showAutoHideNotice } from './auto-hide-notice.ts';
 import { MonkeyAroundComponent } from './components/monkey-around-component.ts';
 import { revealInFileExplorer } from './file-explorer.ts';
 import {
@@ -385,7 +385,7 @@ class LinkDomEventsHandlers implements DomEventsHandlers {
   public onExternalLinkClick($event: MouseEvent, targetEl: HTMLElement, linkText: string): void {
     $event.preventDefault();
     if (!isUrl(linkText)) {
-      new Notice(t(($) => $.obsidianLib.notices.failedToOpenUrl, { url: linkText }));
+      showAutoHideNotice(t(($) => $.obsidianLib.notices.failedToOpenUrl, { url: linkText }));
       return;
     }
 
