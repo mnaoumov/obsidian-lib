@@ -23,6 +23,7 @@ import {
   it
 } from 'vitest';
 
+import type { PluginSettingsComponentBase } from '../components/plugin-settings-component.ts';
 import type { PluginBase } from './plugin.ts';
 
 const PLUGIN_ID = 'obsidian-lib-reload-mid-load-test';
@@ -358,5 +359,163 @@ module.exports.default = CleanupWaitTestPlugin;
     expect(probe.afterNextEnable).toEqual({ isCommandRegistered: true, isViewRegistered: true, onloadImplCount: 1 });
     expect(probe.isLiveInstanceLoaded).toBe(true);
     expect(probe.failureMessages).toEqual([]);
+  });
+});
+
+/**
+ * The settings of the written plugin.
+ */
+interface UnreadableSettings {
+  readonly name: string;
+}
+
+/**
+ * What the unreadable-settings probe reports back.
+ */
+interface UnreadableSettingsProbe {
+  readonly enableOutcomeWhileUnreadable: string;
+  readonly isLoadedOnceReadable: boolean;
+  readonly nameOnceReadable: string;
+  readonly noticeTexts: readonly string[];
+}
+
+/**
+ * The written plugin, as the probe reads it.
+ */
+interface UnreadableSettingsTestPlugin extends PluginBase {
+  readonly probeSettingsComponent: PluginSettingsComponentBase<UnreadableSettings>;
+}
+
+const UNREADABLE_SETTINGS_PLUGIN_ID = 'obsidian-lib-unreadable-settings-test';
+
+describe('PluginBase whose child awaits settings that cannot be read', () => {
+  it('should let enablePlugin return, add no second error notice, and load once the file is readable', async () => {
+    const probe = await evalInObsidian({
+      async callback({
+        app,
+        lib: { castTo, getObsidianLibState, LAST_LIBRARY_VERSION_KEY },
+        pluginId,
+        waitTimeoutInMilliseconds
+      }): Promise<UnreadableSettingsProbe> {
+        // See the first test: the harness's unstamped version placeholder cannot be compared as semver.
+        function forgetLibraryStylesVersion(): void {
+          getObsidianLibState<null | string>(LAST_LIBRARY_VERSION_KEY, null).value = null;
+        }
+
+        type FileCalls = Record<string, (...$arguments: unknown[]) => Promise<unknown>>;
+
+        // The first child awaits the settings inside its own load, the way a real plugin's modules do. The detached wait
+        // is what a layout-ready handler does. Both start before the settings component does.
+        const mainJs = `
+const { AsyncEvents, ComponentEx, invokeAsyncSafely, PluginBase, PluginDataHandler, PluginSettingsComponentBase } =
+  window.__obsidianDevToolkit.obsidianLibModule.__merged;
+class Settings {
+  name = 'default';
+}
+class WaitingComponent extends ComponentEx {
+  constructor(settingsComponent) {
+    super();
+    this.settingsComponent = settingsComponent;
+  }
+  async onloadAsync() {
+    await this.settingsComponent.whenLoadedFromFile();
+  }
+}
+class UnreadableSettingsTestPlugin extends PluginBase {
+  onloadImpl() {
+    this.probeSettingsComponent = new PluginSettingsComponentBase({
+      dataHandler: new PluginDataHandler(this),
+      pluginEventSource: new AsyncEvents(),
+      pluginSettingsClass: Settings
+    });
+    this.addChild(new WaitingComponent(this.probeSettingsComponent));
+    invokeAsyncSafely(() => this.probeSettingsComponent.whenLoadedFromFile());
+    this.addChild(this.probeSettingsComponent);
+  }
+}
+module.exports = UnreadableSettingsTestPlugin;
+module.exports.default = UnreadableSettingsTestPlugin;
+`;
+        const pluginFolderPath = `${app.vault.configDir}/plugins/${pluginId}`;
+        const dataPath = `${pluginFolderPath}/data.json`;
+        const manifest = {
+          author: 'obsidian-lib',
+          description: 'Integration-test plugin.',
+          id: pluginId,
+          minAppVersion: '0.0.0',
+          name: 'Unreadable settings test',
+          version: '1.0.0'
+        };
+
+        const holder = castTo<Record<'fsPromises', FileCalls>>(app.vault.adapter);
+        const originalFsPromises = holder.fsPromises;
+        function breakReads(): void {
+          const overrides: FileCalls = {};
+          for (const name of ['access', 'readFile', 'stat']) {
+            overrides[name] = async (...$arguments): Promise<unknown> => {
+              if (String($arguments[0]).replaceAll('\\', '/').endsWith(dataPath)) {
+                throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+              }
+              return await originalFsPromises[name]?.(...$arguments);
+            };
+          }
+          holder.fsPromises = Object.assign(castTo<FileCalls>(Object.create(originalFsPromises)), overrides);
+        }
+        function restoreReads(): void {
+          holder.fsPromises = originalFsPromises;
+        }
+
+        // Under the transport's ~30s per-closure cap, not at it: two waits of 10 s at most, spent only when an enable hangs.
+        async function enable(): Promise<string> {
+          forgetLibraryStylesVersion();
+          return await Promise.race([
+            app.plugins.enablePlugin(pluginId).then(() => 'returned').catch(() => 'returned'),
+            sleep(waitTimeoutInMilliseconds).then(() => 'hung')
+          ]);
+        }
+
+        try {
+          if (!(await app.vault.adapter.exists(pluginFolderPath))) {
+            await app.vault.adapter.mkdir(pluginFolderPath);
+          }
+          await app.vault.adapter.write(`${pluginFolderPath}/manifest.json`, JSON.stringify(manifest));
+          await app.vault.adapter.write(`${pluginFolderPath}/main.js`, mainJs);
+          await app.vault.adapter.write(dataPath, '{"name":"stored"}');
+          await app.plugins.loadManifests();
+
+          breakReads();
+          const enableOutcomeWhileUnreadable = await enable();
+          restoreReads();
+          const noticeTexts = [...activeDocument.querySelectorAll('.notice')].map((noticeEl) => noticeEl.textContent);
+
+          await app.plugins.disablePlugin(pluginId);
+          await enable();
+          const plugin = castTo<null | UnreadableSettingsTestPlugin>(app.plugins.getPlugin(pluginId));
+          return {
+            enableOutcomeWhileUnreadable,
+            isLoadedOnceReadable: plugin?._loaded ?? false,
+            nameOnceReadable: plugin?.probeSettingsComponent.settings.name ?? '',
+            noticeTexts
+          };
+        } finally {
+          restoreReads();
+          await app.plugins.disablePluginAndSave(pluginId);
+          await app.vault.adapter.rmdir(pluginFolderPath, true);
+          await app.plugins.loadManifests();
+        }
+      },
+      input: {
+        pluginId: UNREADABLE_SETTINGS_PLUGIN_ID,
+        waitTimeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
+      }
+    });
+
+    expect(probe.enableOutcomeWhileUnreadable).toBe('returned');
+    // The failed read and Obsidian's failed load are announced; the two rejected waits announce nothing.
+    const unreadableNoticeTexts = probe.noticeTexts.filter((text) => text.includes('could not be read'));
+    expect(unreadableNoticeTexts).not.toEqual([]);
+    expect(probe.noticeTexts.filter((text) => !unreadableNoticeTexts.includes(text))).toEqual([expect.stringContaining('Failed to load plugin')]);
+    expect(probe.isLoadedOnceReadable).toBe(true);
+    expect(probe.nameOnceReadable).toBe('stored');
   });
 });

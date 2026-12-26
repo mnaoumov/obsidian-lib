@@ -1,6 +1,7 @@
 import type { AsyncEventRef } from '@mnaoumov/typescript-lib/async-events';
 import type { Plugin } from 'obsidian';
 
+import { SilentError } from '@mnaoumov/typescript-lib/error';
 import {
   noop,
   noopAsync
@@ -32,9 +33,11 @@ import {
 } from '../data-handler.ts';
 import { FILE_SYSTEM_TIMEOUT_MESSAGE } from '../file-system-timeout.ts';
 import { SettingsRecoveryReason } from '../settings-recovery.ts';
+import { ComponentEx } from './component-ex.ts';
 import {
   PluginSettingsComponentBase,
-  PluginSettingsImportError
+  PluginSettingsImportError,
+  PluginSettingsNotLoadedError
 } from './plugin-settings-component.ts';
 
 vi.mock('../../../debug.ts', () => ({
@@ -1085,6 +1088,51 @@ describe('PluginSettingsComponentBase on a data.json that cannot be read', () =>
     await component.loadFromFile(false);
     await component.setLibraryRecordValue('key', 1);
     expect(JSON.parse(disk.text ?? '')).toStrictEqual({ __obsidianLib: { key: 1 }, count: 7, name: 'stored' });
+  });
+
+  it('should reject whenLoadedFromFile when the first read fails, and resolve it once a retry succeeds', async () => {
+    const disk = new FakeDisk();
+    const component = createDiskComponent(disk, new MemoryRecoveryStore());
+    const readError = new Error('EPERM: operation not permitted');
+    disk.readError = readError;
+
+    const earlyWait = settle(component.whenLoadedFromFile());
+    expect(await settle(component.loadWithPromises())).toBeInstanceOf(Error);
+
+    for (const error of [await earlyWait, await settle(component.whenLoadedFromFile())]) {
+      expect(error).toBeInstanceOf(PluginSettingsNotLoadedError);
+      // The type `invokeAsyncSafely` drops, so a waiter adds no error notice to the one the failed read showed.
+      expect(error).toBeInstanceOf(SilentError);
+      expect((error as PluginSettingsNotLoadedError).cause).toMatchObject({ cause: readError, name: 'PluginDataReadError' });
+    }
+
+    disk.readError = null;
+    await component.loadFromFile(true);
+    await expect(component.whenLoadedFromFile()).resolves.toBeUndefined();
+    expect(component.settings).toEqual({ count: 7, name: 'stored' });
+
+    // A reload that fails later does not take the answer back.
+    disk.readError = readError;
+    await settle(component.onExternalSettingsChange());
+    await expect(component.whenLoadedFromFile()).resolves.toBeUndefined();
+  });
+
+  it('should let the load end when a sibling awaits the settings inside it', async () => {
+    class WaitingComponent extends ComponentEx {
+      public override async onloadAsync(): Promise<void> {
+        await component.whenLoadedFromFile();
+      }
+    }
+
+    const disk = new FakeDisk();
+    const component = createDiskComponent(disk, new MemoryRecoveryStore());
+    disk.readError = new Error('EPERM: operation not permitted');
+    const parent = new ComponentEx();
+    parent.load();
+    parent.addChild(new WaitingComponent());
+    parent.addChild(component);
+
+    expect(await settle(parent.loadWithPromises())).toBeInstanceOf(AggregateError);
   });
 
   it.each(errorMessages)('should keep the settings in memory on a reload, so a later save writes them: %s', async (message) => {
