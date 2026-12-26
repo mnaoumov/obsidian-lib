@@ -27,7 +27,8 @@ const HEX_BYTE_LENGTH = 2;
 const JOURNAL_SEGMENT_REG_EXP = /\/log-\d+\.(?:md|json)$/;
 
 /**
- * The adapter calls a transport makes.
+ * The adapter calls a transport makes. Unlike Obsidian's own, `exists` answers `false` only for a path proven missing,
+ * and rejects when the disk cannot tell.
  */
 export type DataStoreTransportAdapter = Pick<DataAdapter, 'exists' | 'list' | 'mkdir' | 'read' | 'remove' | 'write'>;
 
@@ -532,6 +533,18 @@ export class DataStoreTransport {
 }
 
 /**
+ * Looks a path up without `DataAdapter.exists`, which answers `false` for a locked or denied path too. A write that
+ * trusted that answer could replace a stored document nobody compared.
+ *
+ * @param adapter - The vault adapter.
+ * @param path - Vault-relative path.
+ * @returns Whether the path exists; rejects when the disk cannot tell.
+ */
+async function checkExists(adapter: DataAdapter, path: string): Promise<boolean> {
+  return await adapter.stat(path) !== null;
+}
+
+/**
  * Wraps an adapter so that each call is repeated while the busy vault times it out. Every call is safe to repeat: a
  * write sends the same bytes again, and Obsidian creates folders recursively.
  *
@@ -540,7 +553,7 @@ export class DataStoreTransport {
  */
 function createRetryingAdapter(adapter: DataAdapter): DataStoreTransportAdapter {
   return {
-    exists: async (path) => await retry('Look up', path, () => adapter.exists(path)),
+    exists: async (path) => await retry('Look up', path, () => checkExists(adapter, path)),
     list: async (path) => await retry('List', path, () => adapter.list(path)),
     mkdir: async (path): Promise<void> => {
       await retry('Create', path, () => adapter.mkdir(path));
@@ -552,7 +565,7 @@ function createRetryingAdapter(adapter: DataAdapter): DataStoreTransportAdapter 
           await adapter.remove(path);
         } catch (error) {
           // The disk may have finished a removal Obsidian stopped waiting for, so an absent file is a removed one.
-          if (isFileSystemTimeoutError(error) || await adapter.exists(path)) {
+          if (isFileSystemTimeoutError(error) || await checkExists(adapter, path)) {
             throw error;
           }
         }

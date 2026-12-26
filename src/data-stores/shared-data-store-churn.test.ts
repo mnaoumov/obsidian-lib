@@ -41,7 +41,6 @@ interface FileEvents {
 function createCountingAdapter(files: Map<string, string>, events: FileEvents): DataAdapter {
   const directories = new Set<string>();
   return strictProxy<DataAdapter>({
-    exists: (path) => Promise.resolve(files.has(path) || directories.has(path) || [...files.keys()].some((file) => file.startsWith(`${path}/`))),
     list: (path) => {
       const prefix = `${path}/`;
       const descendants = [...files.keys()].filter((file) => file.startsWith(prefix));
@@ -69,6 +68,10 @@ function createCountingAdapter(files: Map<string, string>, events: FileEvents): 
       files.delete(path);
       events.delete++;
       return noopAsync();
+    },
+    stat: (path) => {
+      const isFolder = directories.has(path) || [...files.keys()].some((file) => file.startsWith(`${path}/`));
+      return Promise.resolve(isFolder || files.has(path) ? { ctime: 0, mtime: 0, size: 0, type: isFolder ? 'folder' : 'file' } : null);
     },
     write: (path, value) => {
       if (files.has(path)) {
@@ -234,7 +237,6 @@ describe('DataStoreTransport history copy from a root a sync tool is deleting', 
     const base = createCountingAdapter(params.files, { create: 0, delete: 0, modify: 0 });
     const reads = new Map<string, number>();
     return strictProxy<DataAdapter>({
-      exists: async (path) => !params.vanishedFolders?.has(path) && await base.exists(path),
       list: async (path) => {
         const failure = params.listFailures?.get(path);
         if (failure) {
@@ -259,6 +261,7 @@ describe('DataStoreTransport history copy from a root a sync tool is deleting', 
       remove: async (path) => {
         await base.remove(path);
       },
+      stat: async (path) => params.vanishedFolders?.has(path) ? null : await base.stat(path),
       write: async (path, value) => {
         await base.write(path, value);
       }

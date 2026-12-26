@@ -28,7 +28,6 @@ vi.mock('./data-store-value-clone.ts', { spy: true });
 function createAdapter(files: Map<string, string>): DataAdapter {
   const directories = new Set<string>();
   return strictProxy<DataAdapter>({
-    exists: (path) => Promise.resolve(files.has(path) || directories.has(path) || [...files.keys()].some((file) => file.startsWith(`${path}/`))),
     list: (path) => {
       const prefix = `${path}/`;
       const descendants = [...files.keys()].filter((file) => file.startsWith(prefix));
@@ -55,6 +54,10 @@ function createAdapter(files: Map<string, string>): DataAdapter {
     remove: (path) => {
       files.delete(path);
       return noopAsync();
+    },
+    stat: (path) => {
+      const isFolder = directories.has(path) || [...files.keys()].some((file) => file.startsWith(`${path}/`));
+      return Promise.resolve(isFolder || files.has(path) ? { ctime: 0, mtime: 0, size: 0, type: isFolder ? 'folder' : 'file' } : null);
     },
     write: (path, value) => {
       files.set(path, value);
@@ -930,7 +933,6 @@ describe('SharedDataStore', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECON
       const reads: string[] = [];
       const adapter = createAdapter(files);
       const counting = strictProxy<DataAdapter>({
-        exists: async (path) => await adapter.exists(path),
         list: async (path) => await adapter.list(path),
         mkdir: async (path) => {
           await adapter.mkdir(path);
@@ -942,6 +944,7 @@ describe('SharedDataStore', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECON
         remove: async (path) => {
           await adapter.remove(path);
         },
+        stat: async (path) => await adapter.stat(path),
         write: async (path, value) => {
           await adapter.write(path, value);
         }
