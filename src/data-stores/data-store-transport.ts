@@ -7,8 +7,8 @@
 import type { DataAdapter } from 'obsidian';
 
 import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
-import { Notice } from 'obsidian';
 
+import { showAutoHideNotice } from '../auto-hide-notice.ts';
 import { getObsidianLibDebugger } from '../debug.ts';
 import {
   isFileSystemTimeoutError,
@@ -482,7 +482,7 @@ export class DataStoreTransport {
       return size;
     }
     const message = `Plugin data store: ${String(size)} bytes exceeds the ${String(this.maxFileBytes)} byte file limit.`;
-    new Notice(message);
+    showAutoHideNotice(message);
     getObsidianLibDebugger('DataStore')(message);
     throw new Error(message);
   }

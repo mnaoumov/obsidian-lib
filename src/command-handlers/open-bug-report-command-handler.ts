@@ -7,10 +7,9 @@
 import type { App } from 'obsidian';
 import type { Promisable } from 'type-fest';
 
-import { Notice } from 'obsidian';
-
 import type { BugReportDiagnosticSection } from '../bug-report-diagnostics.ts';
 
+import { showAutoHideNotice } from '../auto-hide-notice.ts';
 import {
   getBugReportScrubbedPaths,
   scrubBugReportDiagnosticSections
@@ -171,7 +170,7 @@ export class OpenBugReportCommandHandler extends OpenGitHubCommandHandler {
     try {
       // The clipboard of the focused window: a popout's document is the one that holds the focus.
       await activeWindow.navigator.clipboard.writeText(text);
-      new Notice(t(($) => $.obsidianLib.bugReport.clipboardCopied), CLIPBOARD_NOTICE_DURATION_IN_MILLISECONDS);
+      showAutoHideNotice(t(($) => $.obsidianLib.bugReport.clipboardCopied), CLIPBOARD_NOTICE_DURATION_IN_MILLISECONDS);
       return true;
     } catch {
       return await copyTextManually({

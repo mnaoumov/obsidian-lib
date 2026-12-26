@@ -44,6 +44,7 @@ import {
   CoreCommandReplacementComponent,
   parseCoreCommandReplacementRecord
 } from './core-command-replacement-component.ts';
+import { PluginNoticeMode } from './plugin-notice-component.ts';
 
 interface CommandsStub {
   readonly commands: Record<string, Command>;
@@ -268,7 +269,7 @@ describe('CoreCommandReplacementComponent', () => {
     const second = await loadComponent({ pluginId: 'other-plugin', pluginName: 'Other Plugin' });
 
     expect(commands.findCommand(CORE_COMMAND_ID)?.id).toBe(FULL_PLUGIN_COMMAND_ID);
-    expect(second.showNotice).toHaveBeenCalledOnce();
+    expect(second.showNotice).toHaveBeenCalledExactlyOnceWith(expect.anything(), { mode: PluginNoticeMode.Separate, shouldAutoHide: false });
     expect(getNoticeText(second.showNotice)).toBe(
       `${PLUGIN_NAME} already replaces the built-in command ${CORE_COMMAND_ID}, so Other Plugin leaves it to that plugin.`
     );

@@ -30,6 +30,10 @@ export interface ChangelogNoticeControllerConstructorParams {
   readonly pluginSettingsComponent: PluginSettingsComponentBase<object>;
 }
 
+// Shared by every controller of one plugin: the settings tab and the release notes component build their own. The
+// settings component is what they have in common.
+const releaseNotesOpeners = new WeakMap<PluginSettingsComponentBase<object>, () => Promise<void>>();
+
 /**
  * The changelog notice state: the plugin version the user last ran, and the `Show changelog on` setting.
  */
@@ -41,6 +45,15 @@ export class ChangelogNoticeController {
    */
   public get lastSeenVersion(): null | string {
     return this.record.lastSeenVersion ?? null;
+  }
+
+  /**
+   * Opens the plugin's own release notes, or `null` while it has none.
+   *
+   * @returns The function.
+   */
+  public get releaseNotesOpener(): (() => Promise<void>) | null {
+    return releaseNotesOpeners.get(this.pluginSettingsComponent) ?? null;
   }
 
   /**
@@ -80,6 +93,20 @@ export class ChangelogNoticeController {
       return;
     }
     await this.save({ ...this.record, lastSeenVersion: version });
+  }
+
+  /**
+   * Sets how the plugin's own release notes are opened, for the settings tab to offer them again after the notice that
+   * announced them is gone.
+   *
+   * @param releaseNotesOpener - The function, or `null` when the notes can no longer be opened.
+   */
+  public setReleaseNotesOpener(releaseNotesOpener: (() => Promise<void>) | null): void {
+    if (releaseNotesOpener) {
+      releaseNotesOpeners.set(this.pluginSettingsComponent, releaseNotesOpener);
+    } else {
+      releaseNotesOpeners.delete(this.pluginSettingsComponent);
+    }
   }
 
   /**

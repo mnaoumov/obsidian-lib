@@ -6,7 +6,8 @@
  * It never opens a window over the workspace by itself. The notes the user has not seen yet are announced as the
  * plugin's entry in the notice every updated plugin shares (see `changelog-notice-batch.ts`), in place of the plain
  * changelog entry, and only that entry's `What's new` button opens them: the latest note in full, the earlier ones
- * collapsed under it, and a link to the changelog.
+ * collapsed under it, and a link to the changelog. That notice hides by itself, so the `Updates` section of the
+ * plugin's settings tab opens all the notes again.
  *
  * The user's `Show changelog on` setting silences them only when it is `Never`, because a setting that moved, which is
  * what such a note usually announces, can ship in any release. The setting is read from the record the host's settings
@@ -109,7 +110,8 @@ export interface ReleaseNotesComponentConstructorParams {
    * Builds the release notes.
    *
    * Called at layout ready rather than at construction, so the fragments are built only when they may be
-   * shown, and a localized string is read after the host's translations are set up.
+   * shown, and a localized string is read after the host's translations are set up. Called again each time the user
+   * opens the notes from the settings tab, so it must build new fragments on every call.
    *
    * Every key must be a valid semantic version. The notes are shown newest first, whatever order the keys were
    * written in.
@@ -231,9 +233,18 @@ export class ReleaseNotesComponent extends ComponentEx {
 
     const shownVersions = this.getShownReleaseNoteVersions();
     const shownVersionSet = new Set(shownVersions);
-    const unseenReleaseNotes = Object.entries(this.releaseNotesProvider())
-      .filter(([version]) => !shownVersionSet.has(version))
-      .sort(([version1], [version2]) => compareVersions(version1, version2));
+    const releaseNotes = this.getSortedReleaseNotes();
+    const unseenReleaseNotes = releaseNotes.filter(([version]) => !shownVersionSet.has(version));
+
+    if (releaseNotes.length > 0) {
+      this.changelogNoticeController.setReleaseNotesOpener(async () => {
+        // Built again for every opening, because a modal takes the fragments' content away.
+        await this.showReleaseNotes(this.getSortedReleaseNotes().reverse());
+      });
+      this.register(() => {
+        this.changelogNoticeController.setReleaseNotesOpener(null);
+      });
+    }
 
     if (unseenReleaseNotes.length === 0) {
       return;
@@ -302,5 +313,9 @@ export class ReleaseNotesComponent extends ComponentEx {
       message,
       title: createFragmentWithCodeBlocks(t(($) => $.obsidianLib.releaseNotes.title, { pluginName: asCodeBlock(this.manifest.name) }))
     });
+  }
+
+  private getSortedReleaseNotes(): [version: string, releaseNote: DocumentFragment][] {
+    return Object.entries(this.releaseNotesProvider()).sort(([version1], [version2]) => compareVersions(version1, version2));
   }
 }

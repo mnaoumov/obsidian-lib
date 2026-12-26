@@ -35,6 +35,7 @@ import { getObsidianLibState } from '../obsidian-lib-state.ts';
 import { ComponentEx } from './component-ex.ts';
 import { CorePluginToggleComponent } from './core-plugin-toggle-component.ts';
 import { MonkeyAroundComponent } from './monkey-around-component.ts';
+import { PluginNoticeMode } from './plugin-notice-component.ts';
 
 /**
  * One built-in command a plugin command takes over.
@@ -391,11 +392,14 @@ export class CoreCommandReplacementComponent extends ComponentEx {
     for (const { coreCommandId, pluginCommandId } of this.replacements) {
       const owner = owners.get(coreCommandId);
       if (owner && owner.pluginId !== this.pluginId) {
-        this.pluginNoticeComponent.showNotice(createFragmentWithCodeBlocks(t(($) => $.obsidianLib.coreCommandReplacement.conflict, {
-          coreCommandId: asCodeBlock(coreCommandId),
-          ownerPluginName: asCodeBlock(owner.pluginName),
-          pluginName: asCodeBlock(this.pluginName)
-        })));
+        this.pluginNoticeComponent.showNotice(
+          createFragmentWithCodeBlocks(t(($) => $.obsidianLib.coreCommandReplacement.conflict, {
+            coreCommandId: asCodeBlock(coreCommandId),
+            ownerPluginName: asCodeBlock(owner.pluginName),
+            pluginName: asCodeBlock(this.pluginName)
+          })),
+          { mode: PluginNoticeMode.Separate, shouldAutoHide: false }
+        );
         continue;
       }
 

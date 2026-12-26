@@ -16,18 +16,22 @@
  *
  * For one plugin the three buttons share one row. For several, each plugin's line carries its own `What's new`, and one
  * `Close` and one `Don't show again` at the bottom answer for every plugin still listed.
+ *
+ * The notice only informs, so it hides by itself. The `Updates` section of each plugin's settings tab opens the same
+ * changelog later.
  */
 
 import type { ValueWrapper } from '@mnaoumov/typescript-lib/value-wrapper';
+import type { Notice } from 'obsidian';
 
 import { noop } from '@mnaoumov/typescript-lib/function';
-import { Notice } from 'obsidian';
 
 import type {
   CreateNoticeButtonsParams,
   NoticeButton
 } from './notice-buttons.ts';
 
+import { showAutoHideNotice } from './auto-hide-notice.ts';
 import { CssClass } from './css-class.ts';
 import {
   asCodeBlock,
@@ -170,7 +174,7 @@ export function flushChangelogNotices(): Notice | null {
     fragmentEl.append(createChangelogNoticeButtons({ buttons: footerButtons, hideNotice }));
   });
 
-  notice = new Notice(fragment, 0);
+  notice = showAutoHideNotice(fragment);
   return notice;
 }
 

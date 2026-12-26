@@ -33,9 +33,11 @@ import type { PluginSettingsComponentBase } from './plugin-settings-component.ts
 import type { ReleaseNotes } from './release-notes-component.ts';
 
 import { ShowChangelogOn } from '../changelog-notice.ts';
+import { ChangelogNoticeController } from '../plugin/changelog-notice-controller.ts';
 import { ReleaseNotesComponent } from './release-notes-component.ts';
 
 interface ComponentContext {
+  readonly changelogNoticeController: ChangelogNoticeController;
   readonly component: ReleaseNotesComponent;
   /**
    * Completes the host's pending settings load, optionally with the shown versions the file turned out to
@@ -107,27 +109,30 @@ function createComponent(options: CreateComponentOptions = {}): ComponentContext
     : noopAsync();
 
   let record: unknown;
+  const pluginSettingsComponent = strictProxy<PluginSettingsComponentBase<object>>({
+    getLibraryRecordValue: (): unknown => record,
+    isFirstInstall: options.isFirstInstall ?? false,
+    setLibraryRecordValue: (_key: string, value: unknown): Promise<void> => {
+      record = value;
+      return noopAsync();
+    },
+    whenLoadedFromFile: (): Promise<void> => settingsLoadPromise
+  });
   const component = new ReleaseNotesComponent({
     app,
     defaultShowChangelogOn: options.defaultShowChangelogOn,
     getShownReleaseNoteVersions: (): readonly string[] => shownVersions,
     gitHubRepo: 'owner/repo',
     manifest: castTo<PluginManifest>({ id: 'sample-plugin', name: PLUGIN_NAME, version: '2.1.0' }),
-    pluginSettingsComponent: strictProxy<PluginSettingsComponentBase<object>>({
-      getLibraryRecordValue: (): unknown => record,
-      isFirstInstall: options.isFirstInstall ?? false,
-      setLibraryRecordValue: (_key: string, value: unknown): Promise<void> => {
-        record = value;
-        return noopAsync();
-      },
-      whenLoadedFromFile: (): Promise<void> => settingsLoadPromise
-    }),
+    pluginSettingsComponent,
     releaseNotesProvider: (): ReleaseNotes => options.releaseNotes ?? createReleaseNotes('1.0.0', '2.0.0'),
     setShownReleaseNoteVersions,
     ...(options.shouldShowReleaseNotes && { shouldShowReleaseNotes: options.shouldShowReleaseNotes })
   });
 
   return {
+    // The settings tab builds a controller of its own over the same settings component.
+    changelogNoticeController: new ChangelogNoticeController({ defaultShowChangelogOn: ShowChangelogOn.MajorUpdates, pluginSettingsComponent }),
     component,
     finishSettingsLoad: (shownVersionsFromFile?: readonly string[]): void => {
       if (shownVersionsFromFile) {
@@ -231,6 +236,25 @@ describe('ReleaseNotesComponent', () => {
     const container = await openReleaseNotes();
     expect(container.textContent).not.toContain('1.0.0');
     expect(context.setShownReleaseNoteVersions).toHaveBeenCalledWith(['1.0.0', '2.0.0']);
+  });
+
+  it('should let the settings tab open every note, the ones already shown included, until it unloads', async () => {
+    const context = createComponent({ shownVersions: ['1.0.0', '2.0.0'] });
+    expect(context.changelogNoticeController.releaseNotesOpener).toBeNull();
+    await loadAndReachLayoutReady(context);
+    expect(mockQueueChangelogNotice).not.toHaveBeenCalled();
+
+    await context.changelogNoticeController.releaseNotesOpener?.();
+    expect((getAlertParams().message as DocumentFragment).textContent).toBe('2.0.0Note 2.0.01.0.0Note 1.0.0Full changelog');
+
+    context.component.unload();
+    expect(context.changelogNoticeController.releaseNotesOpener).toBeNull();
+  });
+
+  it('should leave the settings tab on the changelog for a plugin with no notes', async () => {
+    const context = createComponent({ releaseNotes: {} });
+    await loadAndReachLayoutReady(context);
+    expect(context.changelogNoticeController.releaseNotesOpener).toBeNull();
   });
 
   it('should announce nothing when every note has been shown', async () => {

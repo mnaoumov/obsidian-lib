@@ -21,6 +21,7 @@ import {
 
 import type { ChangelogNoticeBatchEntry } from './changelog-notice-batch.ts';
 
+import { AUTO_HIDE_NOTICE_DURATION_IN_MILLISECONDS } from './auto-hide-notice.ts';
 import {
   CHANGELOG_NOTICE_BATCH_DELAY_IN_MILLISECONDS,
   flushChangelogNotices,
@@ -92,7 +93,8 @@ describe('changelog notice batch', () => {
 
     vi.advanceTimersByTime(1);
     expect(constructorSpy).toHaveBeenCalledOnce();
-    expect(constructorSpy.mock.calls[0]?.[1]).toBe(0);
+    // It only informs, so it hides by itself.
+    expect(constructorSpy.mock.calls[0]?.[1]).toBe(AUTO_HIDE_NOTICE_DURATION_IN_MILLISECONDS);
     const text = getShownFragment().textContent;
     expect(text).toContain('Plugin b updated to 3.1.0.');
     expect(text).toContain('Plugin a updated to 2.1.0.');

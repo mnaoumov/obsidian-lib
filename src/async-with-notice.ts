@@ -187,7 +187,9 @@ function onTimeoutNotice(context: TimeoutContext, pluginNoticeComponent: PluginN
           window.clearInterval(cleanup.intervalId);
         },
         text: t(($) => $.obsidianLib.buttons.cancel)
-      }]
+      }],
+      // The operation is still running, and the notice holds its Cancel button.
+      shouldAutoHide: false
     }
   );
 

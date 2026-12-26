@@ -185,7 +185,11 @@ export class PluginSettingsTabComponent extends ComponentEx {
     this.addChild(
       new ChangelogNoticeComponent({
         app: this.plugin.app,
-        changelogNoticeController: this.pluginSettingsTab.attachChangelogNotice({ defaultShowChangelogOn: this.defaultShowChangelogOn }),
+        changelogNoticeController: this.pluginSettingsTab.attachChangelogNotice({
+          changelogUrlProvider: this.changelogUrlProvider,
+          defaultShowChangelogOn: this.defaultShowChangelogOn,
+          gitHubRepo: this.gitHubRepo
+        }),
         changelogUrlProvider: this.changelogUrlProvider,
         gitHubRepo: this.gitHubRepo,
         manifest: this.plugin.manifest

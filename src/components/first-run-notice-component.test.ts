@@ -218,7 +218,8 @@ describe('FirstRunNoticeComponent', () => {
     expect(applyPreset).toHaveBeenCalledExactlyOnceWith(recommended, FIRST_RUN_NOTICE_CONTEXT);
     expect(notices[0]?.hide).toHaveBeenCalledOnce();
     expect(notices[1]?.text).toBe('These settings were changed:Is enabled: off → on');
-    expect(notices[1]?.options?.shouldAutoHide).toBe(false);
+    // It only informs, and Quick setup keeps the undo.
+    expect(notices[1]?.options?.shouldAutoHide).toBeUndefined();
   });
 
   it('should undo from the notice, and say when nothing is left to undo', async () => {

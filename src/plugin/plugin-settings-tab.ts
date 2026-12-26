@@ -43,7 +43,6 @@ import {
 } from '@mnaoumov/typescript-lib/type-guards';
 import {
   debounce,
-  Notice,
   PluginSettingTab,
   Setting as SettingClass,
   setTooltip
@@ -66,7 +65,9 @@ import type { SettingsPreset } from '../settings-presets.ts';
 import type { SettingsRecoveryCopy } from '../settings-recovery.ts';
 import type { ValidationMessageHolder } from '../validation.ts';
 
+import { showAutoHideNotice } from '../auto-hide-notice.ts';
 import {
+  getChangelogUrl,
   isShowChangelogOn,
   ShowChangelogOn
 } from '../changelog-notice.ts';
@@ -187,9 +188,21 @@ export interface BindOptionsExtended<
  */
 export interface PluginSettingsTabBaseAttachChangelogNoticeParams {
   /**
+   * Builds the link to the changelog, for a plugin whose changelog lives elsewhere, such as its documentation site.
+   * Returning `null` falls back to `CHANGELOG.md` on GitHub.
+   */
+  readonly changelogUrlProvider?: ((version: string) => null | string) | undefined;
+
+  /**
    * Which updates show a changelog notice while the user has not chosen.
    */
   readonly defaultShowChangelogOn: ShowChangelogOn;
+
+  /**
+   * The plugin's `owner/name` GitHub repository. Without it, the repository is looked up in Obsidian's community plugin
+   * list when the user asks for the changelog.
+   */
+  readonly gitHubRepo?: string | undefined;
 }
 
 /**
@@ -334,6 +347,11 @@ export interface PluginSettingsTabBaseSettingExParams {
  * {@link PluginSettingsTabBase.settingGroupEx} sets.
  */
 export type PluginSettingsTabBaseSettingGroupExParams = Except<SettingDefinitionGroup, 'type'>;
+
+interface AttachedChangelogNotice {
+  readonly controller: ChangelogNoticeController;
+  readonly params: PluginSettingsTabBaseAttachChangelogNoticeParams;
+}
 
 /**
  * A section the library adds to the tab (`Commands and menus`, `Updates`), rendered declaratively or imperatively
@@ -515,11 +533,12 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
   }
 
   private _isOpen = false;
-  private changelogNoticeController: ChangelogNoticeController | null = null;
+  private changelogNotice: AttachedChangelogNotice | null = null;
   private commandsSubscription: DisposableEx | null = null;
   private commandSwitchesController: CommandSwitchesController | null = null;
   private readonly component: PluginSettingsTabEventsComponent<PluginSettings>;
   private currentRenderComponent: ComponentEx | null = null;
+  private readonly ownerPlugin: Plugin;
   private readonly refreshCommandsDebounced: Debouncer<[], void>;
   private readonly saveSettingsDebounced: Debouncer<[], void>;
   private selectedPresetId: null | string = null;
@@ -535,6 +554,7 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
    */
   public constructor(params: PluginSettingsTabBaseConstructorParams<PluginSettings>) {
     super(params.plugin.app, params.plugin);
+    this.ownerPlugin = params.plugin;
     this.pluginSettingsComponent = params.pluginSettingsComponent;
     addPluginCssClasses(this.containerEl, CssClass.PluginSettingsTab);
     this.saveSettingsDebounced = debounce(
@@ -553,8 +573,9 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
   }
 
   /**
-   * Attaches the changelog notice state: the tab gains an `Updates` section with the `Show changelog on` setting,
-   * stored in the plugin's `data.json`, and the returned controller is what the changelog notice reads.
+   * Attaches the changelog notice state: the tab gains an `Updates` section that opens the changelog, and that
+   * holds the `Show changelog on` setting, stored in the plugin's `data.json`. The returned
+   * controller is what the changelog notice reads.
    *
    * `PluginSettingsTabComponent` calls it on load when its `shouldShowChangelogNotice` option is on; nothing else
    * should.
@@ -563,11 +584,12 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
    * @returns The controller.
    */
   public attachChangelogNotice(params: PluginSettingsTabBaseAttachChangelogNoticeParams): ChangelogNoticeController {
-    this.changelogNoticeController = new ChangelogNoticeController({
+    const controller = new ChangelogNoticeController({
       defaultShowChangelogOn: params.defaultShowChangelogOn,
       pluginSettingsComponent: castTo<PluginSettingsComponentBase<object>>(this.pluginSettingsComponent)
     });
-    return this.changelogNoticeController;
+    this.changelogNotice = { controller, params };
+    return controller;
   }
 
   /**
@@ -817,7 +839,7 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
    * Detaches the changelog notice state {@link attachChangelogNotice} attached, removing the section.
    */
   public detachChangelogNotice(): void {
-    this.changelogNoticeController = null;
+    this.changelogNotice = null;
   }
 
   /**
@@ -1167,7 +1189,7 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
   private async applyPreset(preset: SettingsPreset<PluginSettings>): Promise<void> {
     const changes = this.pluginSettingsComponent.getPresetChanges(preset);
     if (changes.length === 0) {
-      new Notice(t(($) => $.obsidianLib.settingsPresets.nothingToChange));
+      showAutoHideNotice(t(($) => $.obsidianLib.settingsPresets.nothingToChange));
       return;
     }
     if (!await shouldApplySettingsPreset({ app: this.app, changes, presetName: preset.name })) {
@@ -1181,12 +1203,12 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
         throw error;
       }
       // A duration of 0 keeps it on screen until the user clicks it.
-      new Notice(t(($) => $.obsidianLib.settingsPresets.refused, { message: error.message }), 0);
+      showAutoHideNotice(t(($) => $.obsidianLib.settingsPresets.refused, { message: error.message }), 0);
       return;
     }
 
     this.refresh();
-    new Notice(t(($) => $.obsidianLib.settingsPresets.applied));
+    showAutoHideNotice(t(($) => $.obsidianLib.settingsPresets.applied));
   }
 
   private beginRenderCycle(): void {
@@ -1194,7 +1216,8 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
     this.currentRenderComponent = this.createRenderComponent();
   }
 
-  private changelogNoticeRows(controller: ChangelogNoticeController): LibrarySectionRow[] {
+  private changelogNoticeRows(changelogNotice: AttachedChangelogNotice): LibrarySectionRow[] {
+    const { controller } = changelogNotice;
     return [{
       desc: t(($) => $.obsidianLib.changelogNotice.showChangelogOnDescription),
       name: t(($) => $.obsidianLib.changelogNotice.showChangelogOnName),
@@ -1212,6 +1235,17 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
               invokeAsyncSafely(() => controller.setShowChangelogOn(value));
             }
           });
+        });
+      }
+    }, {
+      desc: t(($) => $.obsidianLib.changelogNotice.changelogDescription, { version: this.ownerPlugin.manifest.version }),
+      name: t(($) => $.obsidianLib.changelogNotice.changelogName),
+      render: (setting): void => {
+        setting.addButton((button) => {
+          button.setButtonText(t(($) => $.obsidianLib.changelogNotice.whatsNew));
+          button.onClick(convertAsyncToSync(async () => {
+            await this.openChangelog(changelogNotice);
+          }));
         });
       }
     }];
@@ -1286,7 +1320,7 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
     try {
       // The clipboard of the focused window: a popout's document is the one that holds the focus.
       await activeWindow.navigator.clipboard.writeText(copy.rawText);
-      new Notice(t(($) => $.obsidianLib.settingsManagement.recoveryCopyTextCopied));
+      showAutoHideNotice(t(($) => $.obsidianLib.settingsManagement.recoveryCopyTextCopied));
     } catch {
       await copyTextManually({
         app: this.app,
@@ -1318,7 +1352,7 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
     try {
       // The clipboard of the focused window: a popout's document is the one that holds the focus.
       await activeWindow.navigator.clipboard.writeText(json);
-      new Notice(t(($) => $.obsidianLib.settingsManagement.exported));
+      showAutoHideNotice(t(($) => $.obsidianLib.settingsManagement.exported));
     } catch {
       await copyTextManually({
         app: this.app,
@@ -1334,8 +1368,8 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
     if (this.commandSwitchesController) {
       sections.push(...this.commandSwitchesSections(this.commandSwitchesController));
     }
-    if (this.changelogNoticeController) {
-      sections.push({ heading: t(($) => $.obsidianLib.changelogNotice.heading), rows: this.changelogNoticeRows(this.changelogNoticeController) });
+    if (this.changelogNotice) {
+      sections.push({ heading: t(($) => $.obsidianLib.changelogNotice.heading), rows: this.changelogNoticeRows(this.changelogNotice) });
     }
     return sections;
   }
@@ -1389,17 +1423,17 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
       if (!(error instanceof PluginSettingsImportError)) {
         throw error;
       }
-      new Notice(t(($) => $.obsidianLib.settingsManagement.importFailed, { message: error.message }));
+      showAutoHideNotice(t(($) => $.obsidianLib.settingsManagement.importFailed, { message: error.message }));
       return;
     }
 
     this.refresh();
-    new Notice(t(($) => $.obsidianLib.settingsManagement.imported));
+    showAutoHideNotice(t(($) => $.obsidianLib.settingsManagement.imported));
     if (result.invalidPropertyNames.length > 0) {
-      new Notice(t(($) => $.obsidianLib.settingsManagement.importedInvalid, { propertyNames: result.invalidPropertyNames.join(', ') }));
+      showAutoHideNotice(t(($) => $.obsidianLib.settingsManagement.importedInvalid, { propertyNames: result.invalidPropertyNames.join(', ') }));
     }
     if (result.unknownPropertyNames.length > 0) {
-      new Notice(t(($) => $.obsidianLib.settingsManagement.importedUnknown, { propertyNames: result.unknownPropertyNames.join(', ') }));
+      showAutoHideNotice(t(($) => $.obsidianLib.settingsManagement.importedUnknown, { propertyNames: result.unknownPropertyNames.join(', ') }));
     }
   }
 
@@ -1415,6 +1449,31 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
     }
 
     this.refresh();
+  }
+
+  /**
+   * Opens what the update notice's `What's new` opens: the plugin's own release notes, else its changelog.
+   *
+   * @param changelogNotice - The attached changelog notice.
+   */
+  private async openChangelog(changelogNotice: AttachedChangelogNotice): Promise<void> {
+    const { controller, params } = changelogNotice;
+    const releaseNotesOpener = controller.releaseNotesOpener;
+    if (releaseNotesOpener) {
+      await releaseNotesOpener();
+      return;
+    }
+
+    const { id, version } = this.ownerPlugin.manifest;
+    window.open(
+      await getChangelogUrl({
+        changelogUrlProvider: params.changelogUrlProvider,
+        gitHubRepo: params.gitHubRepo,
+        pluginId: id,
+        version
+      }),
+      '_blank'
+    );
   }
 
   private paletteCommandRows(controller: CommandSwitchesController, paletteCommands: readonly PaletteCommandInfo[]): LibrarySectionRow[] {
@@ -1466,7 +1525,7 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
     await this.pluginSettingsComponent.resetToDefaults(SETTINGS_MANAGEMENT_CONTEXT);
     // Also when nothing was saved: a value typed since the last save is in memory, and the rows must show the defaults.
     this.refresh();
-    new Notice(t(($) => $.obsidianLib.settingsManagement.resetDone));
+    showAutoHideNotice(t(($) => $.obsidianLib.settingsManagement.resetDone));
   }
 
   private async restoreRecoveryCopy(copy: SettingsRecoveryCopy): Promise<void> {
@@ -1487,12 +1546,12 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
         throw error;
       }
       // The copy may have been dropped by a newer one, or be damaged: say why rather than fail silently.
-      new Notice(t(($) => $.obsidianLib.settingsManagement.recoveryCopyRestoreFailed, { message: error.message }));
+      showAutoHideNotice(t(($) => $.obsidianLib.settingsManagement.recoveryCopyRestoreFailed, { message: error.message }));
       return;
     }
 
     this.refresh();
-    new Notice(t(($) => $.obsidianLib.settingsManagement.recoveryCopyRestored));
+    showAutoHideNotice(t(($) => $.obsidianLib.settingsManagement.recoveryCopyRestored));
   }
 
   private saveCommandSwitchesAndRefresh(action: () => Promise<void>): void {
@@ -1519,7 +1578,7 @@ export abstract class PluginSettingsTabBase<PluginSettings extends object> exten
   private async undoPreset(): Promise<void> {
     const propertyNames = await this.pluginSettingsComponent.undoPreset(QUICK_SETUP_CONTEXT);
     this.refresh();
-    new Notice(propertyNames.length > 0 ? t(($) => $.obsidianLib.settingsPresets.undone) : t(($) => $.obsidianLib.settingsPresets.nothingToUndo));
+    showAutoHideNotice(propertyNames.length > 0 ? t(($) => $.obsidianLib.settingsPresets.undone) : t(($) => $.obsidianLib.settingsPresets.nothingToUndo));
   }
 
   private async updateValidations(validationMessages: Record<StringKeys<PluginSettings>, string>): Promise<void> {
