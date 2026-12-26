@@ -15,6 +15,7 @@ import type {
   DataStoreMergeKind,
   DataStoreOperation
 } from './data-store-replica.ts';
+import type { DataStoreDocumentStamp } from './data-store-transport.ts';
 import type { LocalDataStore } from './local-data-store.ts';
 
 import { DataStoreLocations } from './data-store-locations.ts';
@@ -23,6 +24,7 @@ import {
   isDataStoreOperation
 } from './data-store-replica.ts';
 import { DataStoreTransport } from './data-store-transport.ts';
+import { cloneDataStoreValue } from './data-store-value-clone.ts';
 
 const DEFAULT_ACTIVE_DEVICE_MILLISECONDS = 2_592_000_000;
 
@@ -158,6 +160,10 @@ interface PendingOperation {
   promise: Promise<void>;
 }
 
+interface ReadSegment extends JournalSegmentFile {
+  readonly stamp: DataStoreDocumentStamp | null;
+}
+
 type VersionVector = [string, number][];
 
 /**
@@ -206,7 +212,17 @@ export class SharedDataStore {
    * complete, so reading it again would change nothing.
    */
   private readonly mergedManifests = new Set<string>();
-  private readonly ownSegments = new Map<string, JournalSegmentFile[]>();
+  /**
+   * The stamp of every journal segment whose operations are all in the replica, by path. While a segment still has that
+   * stamp, reading it again would change nothing. A segment that was incomplete, or that a sequence gap holds back, is
+   * never here. Any failure under the lock empties it, so an entry never outlives a merge that was not committed.
+   */
+  private readonly mergedSegments = new Map<string, DataStoreDocumentStamp>();
+  /**
+   * This device's newest segment of each transport root, the only one a write may extend. The operations of the older
+   * ones are not kept.
+   */
+  private readonly newestOwnSegments = new Map<string, JournalSegmentFile>();
   /**
    * The writes waiting for the lock. A burst of writes holds one batch, never one payload per call.
    */
@@ -664,6 +680,7 @@ export class SharedDataStore {
       } catch (error) {
         this.isLoaded = false;
         this.mergedManifests.clear();
+        this.mergedSegments.clear();
         this.pendingManifests.clear();
         throw error;
       }
@@ -697,15 +714,68 @@ export class SharedDataStore {
     }
   }
 
+  /**
+   * Merges the journal segments that changed since they were last merged.
+   *
+   * @param transport - The transport holding them.
+   * @param files - Its device files.
+   * @returns A promise that resolves once every contiguous operation is in the replica.
+   */
+  private async mergeSegments(transport: DataStoreTransport, files: readonly string[]): Promise<void> {
+    const segments = new Set(files.filter((file) => /\/log-\d+\.(?:md|json)$/.test(file)));
+    forgetMissing(this.mergedSegments, transport.root, segments);
+    const previousNewest = this.newestOwnSegments.get(transport.root);
+    let newest: JournalSegmentFile | undefined;
+    let newestSequence = 0;
+    const read: ReadSegment[] = [];
+    for (const path of segments) {
+      const mergedStamp = this.mergedSegments.get(path);
+      let segment: JournalSegmentFile | undefined;
+      if (mergedStamp && isSameStamp(mergedStamp, await transport.getStamp(path))) {
+        if (path !== previousNewest?.path) {
+          continue;
+        }
+        segment = previousNewest;
+      } else {
+        this.mergedSegments.delete(path);
+        const document = await transport.readStamped(path);
+        if (document.value === undefined) {
+          continue;
+        }
+        segment = { operations: parseSegment(path, document.value), path };
+        read.push({ ...segment, stamp: document.stamp });
+      }
+      const [firstOperation] = segment.operations;
+      if (firstOperation?.device !== this.device || firstOperation.sequence <= newestSequence) {
+        continue;
+      }
+      newest = segment;
+      newestSequence = firstOperation.sequence;
+    }
+    if (newest) {
+      this.newestOwnSegments.set(transport.root, newest);
+    } else {
+      this.newestOwnSegments.delete(transport.root);
+    }
+    const operations = read.flatMap((segment) => segment.operations);
+    operations.sort((first, second) => first.device.localeCompare(second.device) || first.sequence - second.sequence);
+    for (const operation of operations) {
+      if (operation.sequence === (this.vector.get(operation.device) ?? 0) + 1) {
+        this.apply(operation);
+      }
+    }
+    for (const segment of read) {
+      if (segment.stamp && segment.operations.every((operation) => operation.sequence <= (this.vector.get(operation.device) ?? 0))) {
+        this.mergedSegments.set(segment.path, segment.stamp);
+      }
+    }
+  }
+
   private async mergeTransport(transport: DataStoreTransport): Promise<void> {
     const allFiles = await transport.list();
     const files = allFiles.filter((path) => path.startsWith(`${transport.root}/devices/`));
     const manifests = new Set(files.filter((file) => /\/snapshot-[\w-]+-manifest\.(?:md|json)$/.test(file)));
-    for (const path of this.mergedManifests) {
-      if (path.startsWith(`${transport.root}/`) && !manifests.has(path)) {
-        this.mergedManifests.delete(path);
-      }
-    }
+    forgetMissing(this.mergedManifests, transport.root, manifests);
     for (const path of manifests) {
       if (this.mergedManifests.has(path)) {
         continue;
@@ -717,35 +787,7 @@ export class SharedDataStore {
       this.mergeCheckpoint(snapshot);
       this.pendingManifests.add(path);
     }
-    const operations: DataStoreOperation[] = [];
-    const segments = files.filter((file) => /\/log-\d+\.(?:md|json)$/.test(file));
-    const ownSegments: [number, JournalSegmentFile][] = [];
-    for (const path of segments) {
-      const segment = await transport.read(path);
-      if (segment === undefined) {
-        continue;
-      }
-      if (!Array.isArray(segment) || !segment.every(isDataStoreOperation)) {
-        throw new Error('Invalid data-store journal segment');
-      }
-      const owner = path.split('/').at(OWNER_PATH_INDEX);
-      if (segment.some((operation) => operation.device !== owner)) {
-        throw new Error('Journal segment has a different writer');
-      }
-      const [firstOperation] = segment;
-      if (owner === this.device && firstOperation) {
-        ownSegments.push([firstOperation.sequence, { operations: segment, path }]);
-      }
-      operations.push(...segment);
-    }
-    ownSegments.sort(([first], [second]) => first - second);
-    this.ownSegments.set(transport.root, ownSegments.map(([, segment]) => segment));
-    operations.sort((first, second) => first.device.localeCompare(second.device) || first.sequence - second.sequence);
-    for (const operation of operations) {
-      if (operation.sequence === (this.vector.get(operation.device) ?? 0) + 1) {
-        this.apply(operation);
-      }
-    }
+    await this.mergeSegments(transport, files);
   }
 
   private observeClock(time: number, counter: number): void {
@@ -770,7 +812,7 @@ export class SharedDataStore {
    * @returns The open segment, or `null` when the next operation starts a new file.
    */
   private openSegment(): JournalSegment | null {
-    const newest = this.ownSegments.get(this.transport.root)?.at(-1);
+    const newest = this.newestOwnSegments.get(this.transport.root);
     if (!newest) {
       return null;
     }
@@ -831,9 +873,17 @@ export class SharedDataStore {
   }
 
   private async publish(segment: JournalSegment): Promise<void> {
-    await this.transport.writeAppendOnly(segment.path, [...segment.operations, ...segment.added]);
+    // Detached, because the added values belong to the caller, who may change them after this write.
+    const operations = [...segment.operations, ...segment.added.map((operation) => cloneDataStoreValue(operation))];
+    const stamp = await this.transport.writeAppendOnly(segment.path, operations);
     for (const operation of segment.added) {
       this.apply(operation);
+    }
+    this.newestOwnSegments.set(this.transport.root, { operations, path: segment.path });
+    if (stamp) {
+      this.mergedSegments.set(segment.path, stamp);
+    } else {
+      this.mergedSegments.delete(segment.path);
     }
   }
 
@@ -877,8 +927,27 @@ export class SharedDataStore {
   }
 }
 
+/**
+ * Drops what is remembered about files a listing no longer holds.
+ *
+ * @param remembered - Paths of every transport root.
+ * @param root - The root that was listed.
+ * @param listed - The paths it holds.
+ */
+function forgetMissing(remembered: Map<string, unknown> | Set<string>, root: string, listed: ReadonlySet<string>): void {
+  for (const path of remembered.keys()) {
+    if (path.startsWith(`${root}/`) && !listed.has(path)) {
+      remembered.delete(path);
+    }
+  }
+}
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isSameStamp(stamp: DataStoreDocumentStamp, current: DataStoreDocumentStamp | null): boolean {
+  return stamp.mtime === current?.mtime && stamp.size === current.size;
 }
 
 function isVector(value: unknown): value is VersionVector {
@@ -890,4 +959,15 @@ function isVector(value: unknown): value is VersionVector {
 
 function otherDevices(vector: VersionVector, device: string): VersionVector {
   return vector.filter(([entryDevice]) => entryDevice !== device).sort(([first], [second]) => first.localeCompare(second));
+}
+
+function parseSegment(path: string, value: unknown): DataStoreOperation[] {
+  if (!Array.isArray(value) || !value.every(isDataStoreOperation)) {
+    throw new Error('Invalid data-store journal segment');
+  }
+  const owner = path.split('/').at(OWNER_PATH_INDEX);
+  if (value.some((operation) => operation.device !== owner)) {
+    throw new Error('Journal segment has a different writer');
+  }
+  return value;
 }

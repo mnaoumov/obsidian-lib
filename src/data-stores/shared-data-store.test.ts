@@ -983,6 +983,194 @@ describe('SharedDataStore', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECON
     });
   });
 
+  describe('unchanged journal segments', () => {
+    const BATCH_COUNT = 5;
+    // Larger than the open-segment size, so every batch seals its own file.
+    const SEALING_VALUE = 'x'.repeat(70_000);
+
+    interface Disk {
+      readonly adapter: DataAdapter;
+      readonly files: Map<string, string>;
+      // Paths of the journal segments read since the last call.
+      readonly takeLogReads: () => string[];
+      readonly touch: (path: string) => void;
+    }
+
+    // Unlike the other fake, this one reports the size and the modification time a real disk does.
+    function createDisk(): Disk {
+      const files = new Map<string, string>();
+      const base = createAdapter(files);
+      const times = new Map<string, number>();
+      let time = 1;
+      let reads: string[] = [];
+      const adapter = strictProxy<DataAdapter>({
+        list: async (path) => await base.list(path),
+        mkdir: async (path) => {
+          await base.mkdir(path);
+        },
+        read: async (path) => {
+          reads.push(path);
+          return await base.read(path);
+        },
+        remove: async (path) => {
+          await base.remove(path);
+        },
+        stat: async (path) => {
+          const stat = await base.stat(path);
+          return stat && { ...stat, mtime: times.get(path) ?? 0, size: new TextEncoder().encode(files.get(path) ?? '').length };
+        },
+        write: async (path, value) => {
+          times.set(path, time++);
+          await base.write(path, value);
+        }
+      });
+      return {
+        adapter,
+        files,
+        takeLogReads(): string[] {
+          const logReads = reads.filter((path) => path.includes('/log-'));
+          reads = [];
+          return logReads;
+        },
+        touch(path): void {
+          times.set(path, time++);
+        }
+      };
+    }
+
+    function logPaths(disk: Disk): string[] {
+      return [...disk.files.keys()].filter((path) => path.includes('/log-'));
+    }
+
+    async function writeSegments(store: SharedDataStore): Promise<void> {
+      for (let batch = 0; batch < BATCH_COUNT; batch++) {
+        await store.set(`key-${String(batch)}`, SEALING_VALUE);
+      }
+    }
+
+    it('are never read again, by their own device or by another', async () => {
+      const disk = createDisk();
+      const writer = await openDevice(disk.files, { adapter: disk.adapter });
+      await writeSegments(writer);
+      expect(logPaths(disk)).toHaveLength(BATCH_COUNT);
+      // A new file is written without reading any other.
+      expect(disk.takeLogReads()).toEqual([]);
+      await writer.synchronize();
+      expect(disk.takeLogReads()).toEqual([]);
+      const reader = await openDevice(disk.files, { adapter: disk.adapter });
+      expect(disk.takeLogReads()).toHaveLength(BATCH_COUNT);
+      await reader.synchronize();
+      await reader.synchronize();
+      expect(disk.takeLogReads()).toEqual([]);
+      await writer.set('small', 1);
+      await reader.synchronize();
+      expect(disk.takeLogReads()).toHaveLength(1);
+      expect(reader.entries()).toEqual(writer.entries());
+    });
+
+    it('are read once more when only their modification time moved', async () => {
+      const disk = createDisk();
+      const store = await openDevice(disk.files, { adapter: disk.adapter });
+      await writeSegments(store);
+      const [path = ''] = logPaths(disk);
+      disk.takeLogReads();
+      disk.touch(path);
+      await store.synchronize();
+      expect(disk.takeLogReads()).toEqual([path]);
+      await store.synchronize();
+      expect(disk.takeLogReads()).toEqual([]);
+    });
+
+    it('are read again while incomplete or behind a sequence gap', async () => {
+      const source = createDisk();
+      const writer = await openDevice(source.files, { adapter: source.adapter });
+      await writeSegments(writer);
+      const [first = '', second = '', third = ''] = logPaths(source);
+      const secondText = source.files.get(second) ?? '';
+      const disk = createDisk();
+      disk.files.set(first, source.files.get(first) ?? '');
+      disk.files.set(second, secondText.slice(0, -1));
+      disk.files.set(third, source.files.get(third) ?? '');
+      const reader = await openDevice(disk.files, { adapter: disk.adapter });
+      expect(reader.entries().map(([key]) => key)).toEqual(['key-0']);
+      disk.takeLogReads();
+      await reader.synchronize();
+      expect(disk.takeLogReads()).toEqual([second, third]);
+      disk.files.set(second, secondText);
+      await reader.synchronize();
+      expect(reader.entries().map(([key]) => key)).toEqual(['key-0', 'key-1', 'key-2']);
+      disk.takeLogReads();
+      await reader.synchronize();
+      expect(disk.takeLogReads()).toEqual([]);
+    });
+
+    it('are read again while the first segment of their device has not arrived', async () => {
+      const source = createDisk();
+      const writer = await openDevice(source.files, { adapter: source.adapter });
+      await writeSegments(writer);
+      const [first = '', second = ''] = logPaths(source);
+      const disk = createDisk();
+      disk.files.set(second, source.files.get(second) ?? '');
+      const reader = await openDevice(disk.files, { adapter: disk.adapter });
+      expect(reader.entries()).toEqual([]);
+      disk.files.set(first, source.files.get(first) ?? '');
+      await reader.synchronize();
+      expect(reader.entries().map(([key]) => key)).toEqual(['key-0', 'key-1']);
+    });
+
+    it('are read again after a failed commit', async () => {
+      const disk = createDisk();
+      const local = await openLocal();
+      const store = await openDevice(disk.files, { adapter: disk.adapter, local });
+      await writeSegments(store);
+      vi.spyOn(local, 'commit').mockRejectedValueOnce(new Error('Disk full'));
+      await expect(store.set('late', 1)).rejects.toThrow('Disk full');
+      disk.takeLogReads();
+      await store.synchronize();
+      expect(disk.takeLogReads()).toHaveLength(BATCH_COUNT + 1);
+      expect(store.get('late')).toBe(1);
+    });
+
+    it('let two connections of one device extend the same open segment in turn', async () => {
+      const disk = createDisk();
+      const local = await openLocal();
+      const first = await openDevice(disk.files, { adapter: disk.adapter, local });
+      const second = await openDevice(disk.files, { adapter: disk.adapter, local });
+      await first.set('a', 1);
+      await second.set('b', 2);
+      await first.set('c', 3);
+      await second.synchronize();
+      expect(logPaths(disk)).toHaveLength(1);
+      expect(second.entries()).toEqual([['a', 1], ['b', 2], ['c', 3]]);
+      const reader = await openDevice(disk.files, { adapter: disk.adapter });
+      expect(reader.entries()).toEqual(second.entries());
+    });
+
+    it('start a new file after the open segment was compacted away', async () => {
+      const disk = createDisk();
+      const store = await openDevice(disk.files, { adapter: disk.adapter });
+      await store.set('a', 1);
+      await store.compact();
+      expect(logPaths(disk)).toEqual([]);
+      await store.set('b', 2);
+      expect(logPaths(disk)).toHaveLength(1);
+      const reader = await openDevice(disk.files, { adapter: disk.adapter });
+      expect(reader.entries()).toEqual([['a', 1], ['b', 2]]);
+    });
+
+    it('stay extendable after a caller changed a value it had written', async () => {
+      const disk = createDisk();
+      const store = await openDevice(disk.files, { adapter: disk.adapter });
+      const value = { count: 1 };
+      await store.set('a', value);
+      value.count = 2;
+      await store.set('b', 1);
+      expect(logPaths(disk)).toHaveLength(1);
+      const reader = await openDevice(disk.files, { adapter: disk.adapter });
+      expect(reader.entries()).toEqual([['a', { count: 1 }], ['b', 1]]);
+    });
+  });
+
   interface OfflineStore {
     readonly local: LocalDataStore;
     readonly store: SharedDataStore;

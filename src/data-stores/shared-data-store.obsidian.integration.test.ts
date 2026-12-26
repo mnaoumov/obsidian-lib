@@ -158,6 +158,55 @@ describe('shared data stores in Obsidian', () => {
     expect(result.third).toEqual(result.first);
   });
 
+  it('reads no journal segment again while the real disk reports it unchanged', async () => {
+    const result = await evalInObsidian({
+      async callback({ app, lib: { LocalDataStore, SharedDataStore } }) {
+        const storeId = `integration-${window.crypto.randomUUID()}`;
+        const params = { pluginId: 'obsidian-lib-test', storeId, vaultId: app.appId };
+        const writerLocal = await LocalDataStore.open(params);
+        const readerLocal = await LocalDataStore.open({ ...params, vaultId: `${app.appId}-other` });
+        let logReads = 0;
+        // Handed to the stores only, because Obsidian's own indexer reads each new Markdown file through the vault adapter.
+        const adapter = new Proxy(app.vault.adapter, {
+          get(target, name): unknown {
+            if (name === 'read') {
+              return async (path: string): Promise<string> => {
+                if (path.includes('/log-')) {
+                  logReads++;
+                }
+                return await target.read(path);
+              };
+            }
+            const member: unknown = Reflect.get(target, name);
+            return typeof member === 'function' ? member.bind(target) : member;
+          }
+        });
+        try {
+          const shared = { adapter, kind: 'last-write-wins' as const, pluginId: params.pluginId, storeId };
+          const writer = await SharedDataStore.open({ ...shared, local: writerLocal });
+          for (let batch = 0; batch < 3; batch++) {
+            // Not ASCII only, so the size is one of bytes, not of characters.
+            await writer.set(`key-${String(batch)}`, 'é'.repeat(40_000));
+          }
+          await writer.synchronize();
+          const writerReads = logReads;
+          const reader = await SharedDataStore.open({ ...shared, local: readerLocal });
+          const openReads = logReads - writerReads;
+          await reader.synchronize();
+          const unchangedReads = logReads - writerReads - openReads;
+          await writer.set('late', 1);
+          await reader.synchronize();
+          return { count: reader.entries().length, openReads, unchangedReads, writerReads };
+        } finally {
+          writerLocal.close();
+          readerLocal.close();
+          await app.vault.adapter.rmdir(`Plugin data/${params.pluginId}/${storeId}`, true);
+        }
+      }
+    });
+    expect(result).toEqual({ count: 4, openReads: 3, unchangedReads: 0, writerReads: 0 });
+  });
+
   it('coalesces a burst of writes of one key behind a real Web Lock', async () => {
     const result = await evalInObsidian({
       async callback({ app, lib: { LocalDataStore, SharedDataStore } }) {

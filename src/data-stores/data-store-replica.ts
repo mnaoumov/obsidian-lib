@@ -129,6 +129,9 @@ export class DataStoreReplica {
     if (sinceRevision < this._baseRevision) {
       return null;
     }
+    if (sinceRevision >= this._revision) {
+      return [];
+    }
     const keys: string[] = [];
     for (const [key, revision] of this.changedRevisions) {
       if (revision > sinceRevision) {
