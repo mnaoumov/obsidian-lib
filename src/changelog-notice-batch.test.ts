@@ -34,6 +34,12 @@ interface EntryFixture {
   readonly openChangelog: ReturnType<typeof vi.fn>;
 }
 
+interface ShownNotice {
+  readonly clickOnHost: ReturnType<typeof vi.fn>;
+  readonly fragmentHost: HTMLElement;
+  readonly hideSpy: MockInstance;
+}
+
 let constructorSpy: MockInstance;
 
 beforeEach(() => {
@@ -43,6 +49,7 @@ beforeEach(() => {
 
 afterEach(() => {
   flushChangelogNotices();
+  document.body.empty();
   vi.useRealTimers();
 });
 
@@ -62,6 +69,16 @@ function getButtons(parentNode: ParentNode, text: string): HTMLButtonElement[] {
 
 function getShownFragment(): DocumentFragment {
   return constructorSpy.mock.calls[0]?.[0] as DocumentFragment;
+}
+
+function showInHost(): ShownNotice {
+  flushChangelogNotices();
+  const hideSpy = vi.spyOn(Notice.prototype, 'hide');
+  const fragmentHost = document.body.createDiv();
+  fragmentHost.append(getShownFragment());
+  const clickOnHost = vi.fn();
+  fragmentHost.addEventListener('click', clickOnHost);
+  return { clickOnHost, fragmentHost, hideSpy };
 }
 
 describe('changelog notice batch', () => {
@@ -92,7 +109,9 @@ describe('changelog notice batch', () => {
     }
     vi.advanceTimersByTime(CHANGELOG_NOTICE_BATCH_DELAY_IN_MILLISECONDS);
 
-    expect(getShownFragment().textContent).toBe(['Plugin a', 'Plugin a', 'Plugin b'].map((name) => `${name} updated to 2.0.0.What's newCloseDon't show again`).join(''));
+    expect(getShownFragment().textContent).toBe(
+      `${['Plugin a', 'Plugin a', 'Plugin b'].map((name) => `${name} updated to 2.0.0.What's new`).join('')}CloseDon't show again`
+    );
   });
 
   it.each([
@@ -144,37 +163,73 @@ describe('changelog notice batch', () => {
     expect(constructorSpy).not.toHaveBeenCalled();
   });
 
+  it('should give one plugin all three buttons in one row', () => {
+    queueChangelogNotice(createEntry('a').entry);
+    flushChangelogNotices();
+    const rows = [...getShownFragment().querySelectorAll('.plugin-notice-buttons')];
+    expect(rows.map((row) => [...row.querySelectorAll('button')].map((button) => button.textContent))).toEqual([['What\'s new', 'Close', 'Don\'t show again']]);
+  });
+
   it.each([
-    ['What\'s new', { isChangelogOpened: true, isNeverShowAgainSaved: false }],
-    ['Close', { isChangelogOpened: false, isNeverShowAgainSaved: false }],
-    ['Don\'t show again', { isChangelogOpened: false, isNeverShowAgainSaved: true }]
-  ])('should drop the entry on %s, keep the other entries in view and hide the notice once none is left', async (buttonText, expected) => {
+    ['What\'s new', { openedCount: 1, savedCount: 0 }],
+    ['Close', { openedCount: 0, savedCount: 0 }],
+    ['Don\'t show again', { openedCount: 0, savedCount: 1 }]
+  ])('should hide the notice of one plugin on %s', async (buttonText, { openedCount, savedCount }) => {
+    const { entry, neverShowAgain, openChangelog } = createEntry('a');
+    queueChangelogNotice(entry);
+    const { clickOnHost, fragmentHost, hideSpy } = showInHost();
+
+    getButtons(fragmentHost, buttonText)[0]?.click();
+    await vi.runAllTimersAsync();
+    expect(openChangelog).toHaveBeenCalledTimes(openedCount);
+    expect(neverShowAgain).toHaveBeenCalledTimes(savedCount);
+    expect(clickOnHost).not.toHaveBeenCalled();
+    expect(hideSpy).toHaveBeenCalledOnce();
+  });
+
+  it('should drop only the plugin whose What\'s new was clicked, and hide the notice once none is left', async () => {
     const first = createEntry('a');
     const second = createEntry('b');
     queueChangelogNotice(first.entry);
     queueChangelogNotice(second.entry);
-    const notice = flushChangelogNotices();
-    expect(notice).not.toBeNull();
-    const hideSpy = vi.spyOn(Notice.prototype, 'hide');
-    const fragmentHost = document.body.createDiv();
-    fragmentHost.append(getShownFragment());
-    const clickOnHost = vi.fn();
-    fragmentHost.addEventListener('click', clickOnHost);
+    const { clickOnHost, fragmentHost, hideSpy } = showInHost();
 
-    getButtons(fragmentHost, buttonText)[0]?.click();
+    getButtons(fragmentHost, 'What\'s new')[0]?.click();
     await vi.runAllTimersAsync();
-    expect(first.openChangelog).toHaveBeenCalledTimes(expected.isChangelogOpened ? 1 : 0);
-    expect(first.neverShowAgain).toHaveBeenCalledTimes(expected.isNeverShowAgainSaved ? 1 : 0);
+    expect(first.openChangelog).toHaveBeenCalledOnce();
+    expect(second.openChangelog).not.toHaveBeenCalled();
     expect(clickOnHost).not.toHaveBeenCalled();
     expect(hideSpy).not.toHaveBeenCalled();
-    expect(fragmentHost.textContent).not.toContain('Plugin a');
-    expect(fragmentHost.textContent).toContain('Plugin b');
+    expect(fragmentHost.textContent).toBe('Plugin b updated to 2.0.0.What\'s newCloseDon\'t show again');
 
+    getButtons(fragmentHost, 'What\'s new')[0]?.click();
+    await vi.runAllTimersAsync();
+    expect(second.openChangelog).toHaveBeenCalledOnce();
+    expect(hideSpy).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['Close', 0],
+    ['Don\'t show again', 1]
+  ])('should answer for every plugin still listed on %s', async (buttonText, savedCount) => {
+    const dismissed = createEntry('a');
+    const listed = [createEntry('b'), createEntry('c')];
+    for (const { entry } of [dismissed, ...listed]) {
+      queueChangelogNotice(entry);
+    }
+    const { clickOnHost, fragmentHost, hideSpy } = showInHost();
+    getButtons(fragmentHost, 'What\'s new')[0]?.click();
+    await vi.runAllTimersAsync();
+
+    expect(getButtons(fragmentHost, buttonText)).toHaveLength(1);
     getButtons(fragmentHost, buttonText)[0]?.click();
     await vi.runAllTimersAsync();
-    expect(second.openChangelog).toHaveBeenCalledTimes(expected.isChangelogOpened ? 1 : 0);
-    expect(second.neverShowAgain).toHaveBeenCalledTimes(expected.isNeverShowAgainSaved ? 1 : 0);
+    expect(dismissed.neverShowAgain).not.toHaveBeenCalled();
+    for (const { neverShowAgain, openChangelog } of listed) {
+      expect(neverShowAgain).toHaveBeenCalledTimes(savedCount);
+      expect(openChangelog).not.toHaveBeenCalled();
+    }
+    expect(clickOnHost).not.toHaveBeenCalled();
     expect(hideSpy).toHaveBeenCalledOnce();
-    fragmentHost.remove();
   });
 });

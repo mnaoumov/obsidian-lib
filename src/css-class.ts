@@ -29,6 +29,11 @@ export enum CssClass {
   CancelButton = 'cancel-button',
 
   /**
+   * A CSS class for one plugin's line in the batched changelog notice.
+   */
+  ChangelogNoticeEntry = 'changelog-notice-entry',
+
+  /**
    * A CSS class for the checkbox component.
    */
   CheckboxComponent = 'checkbox-component',

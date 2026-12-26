@@ -13,6 +13,9 @@
  *
  * The notice lists the plugins by name, then id, never in the order they loaded. The queue is kept in that order too,
  * so an older copy whose timer fires lists them the same way.
+ *
+ * For one plugin the three buttons share one row. For several, each plugin's line carries its own `What's new`, and one
+ * `Close` and one `Don't show again` at the bottom answer for every plugin still listed.
  */
 
 import type { ValueWrapper } from '@mnaoumov/typescript-lib/value-wrapper';
@@ -20,6 +23,12 @@ import type { ValueWrapper } from '@mnaoumov/typescript-lib/value-wrapper';
 import { noop } from '@mnaoumov/typescript-lib/function';
 import { Notice } from 'obsidian';
 
+import type {
+  CreateNoticeButtonsParams,
+  NoticeButton
+} from './notice-buttons.ts';
+
+import { CssClass } from './css-class.ts';
 import {
   asCodeBlock,
   createFragmentWithCodeBlocks
@@ -27,6 +36,7 @@ import {
 import { t } from './i18n/i18n.ts';
 import { createNoticeButtons } from './notice-buttons.ts';
 import { getObsidianLibState } from './obsidian-lib-state.ts';
+import { addPluginCssClasses } from './plugin/plugin-context.ts';
 
 /**
  * One plugin's entry in the batched changelog notice.
@@ -105,52 +115,59 @@ export function flushChangelogNotices(): Notice | null {
   function hideNotice(): void {
     notice?.hide();
   }
+  const shownEntries = new Set(sortedEntries);
+  const isBatch = sortedEntries.length > 1;
   const fragment = createFragment((fragmentEl) => {
-    const entriesEl = fragmentEl.createDiv();
+    const footerButtons: NoticeButton[] = [];
     for (const entry of sortedEntries) {
-      const entryEl = entriesEl.createDiv();
-      entryEl.append(createFragmentWithCodeBlocks(t(($) => $.obsidianLib.changelogNotice.updated, {
+      const entryEl = fragmentEl.createDiv();
+      addPluginCssClasses(entryEl, CssClass.ChangelogNoticeEntry);
+      entryEl.createDiv().append(createFragmentWithCodeBlocks(t(($) => $.obsidianLib.changelogNotice.updated, {
         pluginName: asCodeBlock(entry.pluginName),
         version: entry.version
       })));
 
-      // Every button completes what its entry asks of the user, so each one takes the entry off the notice, and the
-      // last entry to go takes the notice with it.
-      function dismissEntry(): void {
-        entryEl.remove();
-        if (entriesEl.childElementCount === 0) {
-          hideNotice();
-        }
+      const whatsNewButton: NoticeButton = {
+        isCta: true,
+        onClick: async (): Promise<void> => {
+          await entry.openChangelog();
+        },
+        text: t(($) => $.obsidianLib.changelogNotice.whatsNew)
+      };
+      if (!isBatch) {
+        footerButtons.push(whatsNewButton);
+        continue;
       }
 
-      const buttonsEl = createNoticeButtons({
-        buttons: [
-          {
-            isCta: true,
-            onClick: async (): Promise<void> => {
-              await entry.openChangelog();
-            },
-            text: t(($) => $.obsidianLib.changelogNotice.whatsNew)
-          },
-          {
-            onClick: noop,
-            text: t(($) => $.obsidianLib.changelogNotice.close)
-          },
-          {
-            onClick: async (): Promise<void> => {
-              await entry.neverShowAgain();
-            },
-            text: t(($) => $.obsidianLib.changelogNotice.neverShowAgain)
+      entryEl.append(createChangelogNoticeButtons({
+        buttons: [whatsNewButton],
+        // The button completes what its entry asks of the user, so it takes the entry off the notice, and the last
+        // entry to go takes the notice with it.
+        hideNotice: () => {
+          entryEl.remove();
+          shownEntries.delete(entry);
+          if (shownEntries.size === 0) {
+            hideNotice();
           }
-        ],
-        hideNotice: dismissEntry
-      });
-      // A click on the notice hides it; a click on a button must leave the other plugins' entries in view.
-      buttonsEl.addEventListener('click', ($event) => {
-        $event.stopPropagation();
-      });
-      entryEl.append(buttonsEl);
+        }
+      }));
     }
+
+    footerButtons.push(
+      {
+        onClick: noop,
+        text: t(($) => $.obsidianLib.changelogNotice.close)
+      },
+      {
+        onClick: async (): Promise<void> => {
+          await Promise.all([...shownEntries].map(async (entry) => {
+            await entry.neverShowAgain();
+          }));
+        },
+        text: t(($) => $.obsidianLib.changelogNotice.neverShowAgain)
+      }
+    );
+    fragmentEl.append(createChangelogNoticeButtons({ buttons: footerButtons, hideNotice }));
   });
 
   notice = new Notice(fragment, 0);
@@ -200,6 +217,15 @@ function compareStrings(a: string, b: string): number {
   }
 
   return a < b ? -1 : 1;
+}
+
+function createChangelogNoticeButtons(params: CreateNoticeButtonsParams): HTMLElement {
+  const buttonsEl = createNoticeButtons(params);
+  // A click on the notice hides it; a click on a button must leave the other plugins' entries in view.
+  buttonsEl.addEventListener('click', ($event) => {
+    $event.stopPropagation();
+  });
+  return buttonsEl;
 }
 
 function getBatchStateWrapper(): ValueWrapper<ChangelogNoticeBatchState> {
