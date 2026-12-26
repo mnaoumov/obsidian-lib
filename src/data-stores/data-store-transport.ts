@@ -27,10 +27,39 @@ const HEX_BYTE_LENGTH = 2;
 const JOURNAL_SEGMENT_REG_EXP = /\/log-\d+\.(?:md|json)$/;
 
 /**
+ * Identifies one version of a stored document without reading it.
+ */
+export interface DataStoreDocumentStamp {
+  /**
+   * Modification time, in milliseconds.
+   */
+  readonly mtime: number;
+  /**
+   * Size in bytes.
+   */
+  readonly size: number;
+}
+
+/**
+ * A document together with the stamp of the version that was read.
+ */
+export interface DataStoreStampedDocument {
+  /**
+   * The stamp taken before the read, or `null` when the bytes read do not have its size, so nothing proves that both
+   * describe one version.
+   */
+  readonly stamp: DataStoreDocumentStamp | null;
+  /**
+   * Parsed JSON, or `undefined` for an incomplete or missing document.
+   */
+  readonly value: unknown;
+}
+
+/**
  * The adapter calls a transport makes. Unlike Obsidian's own, `exists` answers `false` only for a path proven missing,
  * and rejects when the disk cannot tell.
  */
-export type DataStoreTransportAdapter = Pick<DataAdapter, 'exists' | 'list' | 'mkdir' | 'read' | 'remove' | 'write'>;
+export type DataStoreTransportAdapter = Pick<DataAdapter, 'exists' | 'list' | 'mkdir' | 'read' | 'remove' | 'stat' | 'write'>;
 
 /**
  * Parameters for the shared-store vault transport.
@@ -184,6 +213,18 @@ export class DataStoreTransport {
   }
 
   /**
+   * Looks up the current version of a document without reading it.
+   *
+   * @param path - Vault-relative file within this store.
+   * @returns Its stamp, or `null` when the document is missing.
+   */
+  public async getStamp(path: string): Promise<DataStoreDocumentStamp | null> {
+    this.checkPath(path);
+    const stat = await this.adapter.stat(path);
+    return stat && { mtime: stat.mtime, size: stat.size };
+  }
+
+  /**
    * Lists the store's files recursively, never leaving its folder.
    *
    * @returns Vault-relative paths.
@@ -229,37 +270,8 @@ export class DataStoreTransport {
    * @returns Parsed JSON, or `undefined` for an incomplete document.
    */
   public async read(path: string): Promise<unknown> {
-    this.checkPath(path);
-    if (!await this.adapter.exists(path)) {
-      return undefined;
-    }
-    let text: string;
-    try {
-      text = await this.adapter.read(path);
-    } catch (error) {
-      if (isFileSystemTimeoutError(error) || await this.adapter.exists(path)) {
-        throw error;
-      }
-      return undefined;
-    }
-    this.checkSize(text);
-    if (path.endsWith('.json')) {
-      let document: unknown;
-      try {
-        document = JSON.parse(text);
-      } catch {
-        return undefined;
-      }
-      if (typeof document !== 'object' || document === null || !('format' in document) || document.format !== 1 || !('payload' in document)) {
-        throw new Error('Invalid JSON data-store document');
-      }
-      return document.payload;
-    }
-    if (!text.startsWith(DOCUMENT_PREFIX) || !text.endsWith(DOCUMENT_SUFFIX)) {
-      return undefined;
-    }
-    const parsed: unknown = JSON.parse(text.slice(DOCUMENT_PREFIX.length, -DOCUMENT_SUFFIX.length));
-    return parsed;
+    const document = await this.readStamped(path);
+    return document.value;
   }
 
   /**
@@ -296,6 +308,32 @@ export class DataStoreTransport {
   }
 
   /**
+   * Reads a document as {@link DataStoreTransport.read} does, and names the version it read. While
+   * {@link DataStoreTransport.getStamp} still answers an equal stamp, reading the document again would change nothing.
+   *
+   * @param path - Vault-relative file within this store.
+   * @returns The parsed document and its stamp.
+   */
+  public async readStamped(path: string): Promise<DataStoreStampedDocument> {
+    // Taken before the read, so a document rewritten in between keeps an older stamp and is read again.
+    const stamp = await this.getStamp(path);
+    if (!stamp) {
+      return { stamp: null, value: undefined };
+    }
+    let text: string;
+    try {
+      text = await this.adapter.read(path);
+    } catch (error) {
+      if (isFileSystemTimeoutError(error) || await this.adapter.exists(path)) {
+        throw error;
+      }
+      return { stamp: null, value: undefined };
+    }
+    const size = this.checkSize(text);
+    return { stamp: stamp.size === size ? stamp : null, value: decode(path, text) };
+  }
+
+  /**
    * Removes a document owned by the caller's device.
    *
    * @param path - Vault-relative file within this store.
@@ -327,25 +365,27 @@ export class DataStoreTransport {
    *
    * @param path - Vault-relative destination within this store.
    * @param values - JSON-compatible entries; the stored entries must be their prefix.
-   * @returns A promise that resolves after publication, or at once when the stored list is already identical.
+   * @returns The stamp of the published document, once it is stored or when the stored list is already identical;
+   *   `null` when the stored file does not have the published size.
    */
-  public async writeAppendOnly(path: string, values: readonly unknown[]): Promise<void> {
+  public async writeAppendOnly(path: string, values: readonly unknown[]): Promise<DataStoreDocumentStamp | null> {
     this.checkPath(path);
     const text = this.encode(values, path.endsWith('.json'));
-    this.checkSize(text);
+    const size = this.checkSize(text);
     if (await this.adapter.exists(path)) {
       const stored = await this.readStoredList(path);
       if (stored === null || !isListPrefix(stored, values)) {
         throw new Error('Conflicting immutable data-store document');
       }
-      if (stored.length === values.length) {
-        return;
+      if (stored.length < values.length) {
+        await this.adapter.write(path, text);
       }
+    } else {
+      await this.ensureParent(path);
       await this.adapter.write(path, text);
-      return;
     }
-    await this.ensureParent(path);
-    await this.adapter.write(path, text);
+    const stamp = await this.getStamp(path);
+    return stamp?.size === size ? stamp : null;
   }
 
   /**
@@ -417,10 +457,10 @@ export class DataStoreTransport {
     }
   }
 
-  private checkSize(text: string): void {
+  private checkSize(text: string): number {
     const size = new TextEncoder().encode(text).length;
     if (size <= this.maxFileBytes) {
-      return;
+      return size;
     }
     const message = `Plugin data store: ${String(size)} bytes exceeds the ${String(this.maxFileBytes)} byte file limit.`;
     new Notice(message);
@@ -571,10 +611,38 @@ function createRetryingAdapter(adapter: DataAdapter): DataStoreTransportAdapter 
         }
       });
     },
+    stat: async (path) => await retry('Look up', path, () => adapter.stat(path)),
     write: async (path, data): Promise<void> => {
       await retry('Write', path, () => adapter.write(path, data));
     }
   };
+}
+
+/**
+ * Decodes a fenced Markdown or version-one JSON document.
+ *
+ * @param path - Its path, whose extension names the encoding.
+ * @param text - Its text.
+ * @returns Parsed JSON, or `undefined` for an incomplete document.
+ */
+function decode(path: string, text: string): unknown {
+  if (path.endsWith('.json')) {
+    let document: unknown;
+    try {
+      document = JSON.parse(text);
+    } catch {
+      return undefined;
+    }
+    if (typeof document !== 'object' || document === null || !('format' in document) || document.format !== 1 || !('payload' in document)) {
+      throw new Error('Invalid JSON data-store document');
+    }
+    return document.payload;
+  }
+  if (!text.startsWith(DOCUMENT_PREFIX) || !text.endsWith(DOCUMENT_SUFFIX)) {
+    return undefined;
+  }
+  const parsed: unknown = JSON.parse(text.slice(DOCUMENT_PREFIX.length, -DOCUMENT_SUFFIX.length));
+  return parsed;
 }
 
 async function digest(text: string): Promise<string> {
