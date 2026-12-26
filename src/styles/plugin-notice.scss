@@ -4,7 +4,42 @@
   min-width: 0;
 }
 
+// Copies of the library up to 15.1.0 give every plugin of the batched update notice its own buttons and no space above
+// Its name, and the newest copy's styles serve them too.
+.notice-message > div > div + div:has(> .obsidian-lib.plugin-notice-buttons),
+.notice-message > div > div + div:has(> .obsidian-lib.plugin-suggestion-notice-buttons) {
+  margin-top: var(--size-4-4);
+}
+
 .obsidian-lib {
+  // One plugin of the update notice: its text and, when the notice lists several plugins, its button on the same line.
+  // The button moves below the text only when a large font leaves the text too little room.
+  &.changelog-notice-entry {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--size-4-2);
+
+    & + .changelog-notice-entry {
+      margin-top: var(--size-4-2);
+    }
+
+    > :first-child {
+      flex: 1 1 55%;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    > .obsidian-lib.plugin-notice-buttons {
+      margin-top: 0;
+    }
+
+    // The buttons that answer for every plugin stand apart from the last plugin's own.
+    &:has(> .obsidian-lib.plugin-notice-buttons) + .obsidian-lib.plugin-notice-buttons {
+      margin-top: var(--size-4-4);
+    }
+  }
+
   &.plugin-notice-name {
     color: var(--text-accent);
     display: inline-block;
@@ -32,6 +67,8 @@
       max-width: 100%;
       min-height: var(--input-height);
       overflow-wrap: anywhere;
+      // With Obsidian's own padding the update notice's three buttons are 9 px wider than a desktop notice.
+      padding-inline: var(--size-4-2);
       white-space: normal;
     }
   }
