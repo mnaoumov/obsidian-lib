@@ -115,6 +115,11 @@ export interface DataStoreTransportWriteSnapshotParams {
    * JSON-compatible snapshot, including its consumer schema and coverage metadata.
    */
   readonly payload: unknown;
+  /**
+   * The highest sequence of each device the payload covers, published in the manifest. A reader that already holds all
+   * of them learns it from the small manifest and skips the chunks.
+   */
+  readonly vector?: readonly (readonly [string, number])[];
 }
 
 /**
@@ -308,6 +313,20 @@ export class DataStoreTransport {
   }
 
   /**
+   * Reads what a snapshot covers from its manifest alone, without its chunks.
+   *
+   * @param path - Vault-relative manifest path.
+   * @returns The unvalidated vector, or `undefined` for an incomplete manifest or one that names none, as every copy
+   *   of the library before this field wrote it.
+   */
+  public async readSnapshotVector(path: string): Promise<unknown> {
+    const manifest = await this.read(path);
+    return typeof manifest === 'object' && manifest !== null && 'format' in manifest && manifest.format === 1 && 'vector' in manifest
+      ? manifest.vector
+      : undefined;
+  }
+
+  /**
    * Reads a document as {@link DataStoreTransport.read} does, and names the version it read. While
    * {@link DataStoreTransport.getStamp} still answers an equal stamp, reading the document again would change nothing.
    *
@@ -443,7 +462,7 @@ export class DataStoreTransport {
     for (const chunk of chunks) {
       hashes.push(await digest(chunk));
     }
-    const manifest = { format: 1, hashes };
+    const manifest = { format: 1, hashes, vector: params.vector };
     this.checkSize(this.encode(manifest));
     for (const [index, chunk] of chunks.entries()) {
       await this.write(`${params.base}-${String(index)}${this.extension}`, chunk);

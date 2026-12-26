@@ -135,6 +135,20 @@ describe('DataStoreReplica', () => {
     expect(replica.operationsOf('missing')).toEqual([]);
   });
 
+  it('keeps an adopted operation as it is, and an applied one as a copy', () => {
+    const replica = new DataStoreReplica('last-write-wins');
+    const operation = { counter: 0, deleted: false, device: 'A', key: 'key', sequence: 1, time: 1, value: { count: 1 } };
+    replica.apply(operation);
+    operation.value.count = 2;
+    expect(replica.get('key')).toEqual({ count: 1 });
+    replica.adopt({ ...operation, sequence: 2, time: 2 });
+    operation.value.count = 3;
+    expect(replica.get('key')).toEqual({ count: 3 });
+    const revision = replica.revision;
+    replica.adopt({ ...operation, sequence: 2, time: 2 });
+    expect(replica.revision).toBe(revision);
+  });
+
   it('moves a set revision only when an addition or removal changes', () => {
     const replica: DataStoreReplica = new DataStoreReplica('observed-remove-set');
     const addition = { counter: 0, deleted: false, device: 'A', key: 'member', sequence: 1, time: 1, value: true };

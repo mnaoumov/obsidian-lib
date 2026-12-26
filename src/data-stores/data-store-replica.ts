@@ -99,13 +99,13 @@ export class DataStoreReplica {
   }
 
   /**
-   * Validates and joins one journal or snapshot operation.
+   * Joins an operation the caller gives up, without checking or copying it. The replica may keep the object itself, so
+   * use it only for an operation {@link DataStoreReplica.validate} accepted and nobody else holds, such as one fresh
+   * from `JSON.parse` or IndexedDB. {@link DataStoreReplica.apply} is the safe form.
    *
-   * @param value - Untrusted parsed operation.
+   * @param operation - A validated operation, never touched by the caller again.
    */
-  public apply(value: unknown): void {
-    this.validate(value);
-    const operation = cloneDataStoreValue(value);
+  public adopt(operation: DataStoreOperation): void {
     if (this.kind === 'observed-remove-set') {
       this.applySet(operation);
       return;
@@ -116,6 +116,16 @@ export class DataStoreReplica {
     }
     this.registers.set(operation.key, operation);
     this.markChanged(operation.key);
+  }
+
+  /**
+   * Validates and joins one journal or snapshot operation.
+   *
+   * @param value - Untrusted parsed operation.
+   */
+  public apply(value: unknown): void {
+    this.validate(value);
+    this.adopt(cloneDataStoreValue(value));
   }
 
   /**

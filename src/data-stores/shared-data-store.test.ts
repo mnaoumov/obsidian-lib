@@ -21,9 +21,12 @@ import { DataStoreTransport } from './data-store-transport.ts';
 import { cloneDataStoreValue } from './data-store-value-clone.ts';
 import { LocalDataStore } from './local-data-store.ts';
 import { SharedDataStore } from './shared-data-store.ts';
+import { forEachInTimeSlices } from './time-slices.ts';
 
 // Spied, not replaced: the change-revision case counts how many records a no-change synchronize copies.
 vi.mock('./data-store-value-clone.ts', { spy: true });
+// Spied, not replaced: one case looks at the store between two items of a load.
+vi.mock('./time-slices.ts', { spy: true });
 
 function createAdapter(files: Map<string, string>): DataAdapter {
   const directories = new Set<string>();
@@ -980,6 +983,140 @@ describe('SharedDataStore', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECON
       expect(remaining.map(([, value]) => value.deleted)).toEqual(expect.arrayContaining([true, false]));
       expect(remaining).toHaveLength(2);
       expect(restarted.entries()).toEqual([['y', true]]);
+    });
+  });
+
+  describe('opening a large store', () => {
+    interface CountedAdapter {
+      readonly adapter: DataAdapter;
+      readonly reads: string[];
+    }
+
+    interface NestedRecord {
+      readonly nested: number[];
+    }
+
+    function countReads(files: Map<string, string>): CountedAdapter {
+      const adapter = createAdapter(files);
+      const reads: string[] = [];
+      const read = adapter.read.bind(adapter);
+      vi.spyOn(adapter, 'read').mockImplementation(async (path) => {
+        reads.push(path);
+        return await read(path);
+      });
+      return { adapter, reads };
+    }
+
+    function chunkReads(reads: readonly string[]): string[] {
+      return reads.filter((path) => /-manifest-\d+\.md$/.test(path));
+    }
+
+    function manifestOf(files: Map<string, string>): [string, string] {
+      const manifest = [...files].find(([path]) => path.endsWith('-manifest.md'));
+      if (!manifest) {
+        throw new Error('Expected manifest');
+      }
+      return manifest;
+    }
+
+    it('copies no record it reads from the local store or a snapshot', async () => {
+      const files = new Map<string, string>();
+      const local = await openLocal();
+      const store = await openDevice(files, { local });
+      await store.setMany([['a', { nested: [1] }], ['b', { nested: [2] }]]);
+      await store.compact();
+      // Trimmed journal, so only the snapshot brings the records to a new device.
+      expect([...files.keys()].some((path) => path.includes('/log-'))).toBe(false);
+      const copy = vi.mocked(cloneDataStoreValue);
+      copy.mockClear();
+      const reopened = await openDevice(files, { local });
+      expect(copy).not.toHaveBeenCalled();
+      expect(reopened.entries()).toEqual(store.entries());
+      // Handed-out values are still detached from the adopted records.
+      (reopened.get('a') as NestedRecord).nested.push(9);
+      expect(reopened.get('a')).toEqual({ nested: [1] });
+    });
+
+    it('reads no chunk of a snapshot whose manifest covers nothing new, by its own device or by another', async () => {
+      const files = new Map<string, string>();
+      const writerLocal = await openLocal();
+      const readerLocal = await openLocal();
+      const writer = await openDevice(files, { local: writerLocal });
+      await writer.setMany([['a', 1], ['b', 2]]);
+      const reader = await openDevice(files, { local: readerLocal });
+      await writer.compact();
+
+      for (const local of [writerLocal, readerLocal]) {
+        const { adapter, reads } = countReads(files);
+        const reopened = await openDevice(files, { adapter, local });
+        expect(chunkReads(reads)).toEqual([]);
+        expect(reopened.entries()).toEqual([['a', 1], ['b', 2]]);
+      }
+      const { adapter, reads } = countReads(files);
+      const fresh = await openDevice(files, { adapter });
+      expect(chunkReads(reads)).toHaveLength(1);
+      expect(fresh.entries()).toEqual(reader.entries());
+    });
+
+    it('reads a snapshot that covers one more sequence', async () => {
+      const files = new Map<string, string>();
+      const readerLocal = await openLocal();
+      const writer = await openDevice(files);
+      await writer.set('a', 1);
+      await openDevice(files, { local: readerLocal });
+      await writer.set('b', 2);
+      await writer.compact();
+      for (const path of files.keys()) {
+        if (path.includes('/log-')) {
+          files.delete(path);
+        }
+      }
+      const reader = await openDevice(files, { local: readerLocal });
+      expect(reader.entries()).toEqual([['a', 1], ['b', 2]]);
+    });
+
+    it('still reads the chunks of a manifest an older copy wrote without a vector', async () => {
+      const files = new Map<string, string>();
+      const local = await openLocal();
+      const store = await openDevice(files, { local });
+      await store.set('a', 1);
+      await store.compact();
+      const [path, text] = manifestOf(files);
+      files.set(path, text.replace(/,"vector":.*(?=\}\n)/, ''));
+      expect(files.get(path)).not.toContain('vector');
+      const { adapter, reads } = countReads(files);
+      const reopened = await openDevice(files, { adapter, local });
+      expect(chunkReads(reads)).toHaveLength(1);
+      expect(reopened.entries()).toEqual([['a', 1]]);
+    });
+
+    it('shows a reader the former records until the whole store is loaded again', async () => {
+      const local = await openLocal();
+      const store = await openDevice(new Map(), { isSyncEnabled: false, local });
+      await store.setMany([['a', 1], ['b', 2]]);
+      vi.spyOn(local, 'commit').mockRejectedValueOnce(new Error('Disk full'));
+      await expect(store.synchronize()).rejects.toThrow('Disk full');
+      const seen: [string, unknown][][] = [];
+      vi.mocked(forEachInTimeSlices).mockImplementationOnce(async (items, processItem) => {
+        for (const item of items) {
+          processItem(item);
+          await noopAsync();
+          seen.push(store.entries());
+        }
+      });
+      await store.synchronize();
+      expect(seen.length).toBeGreaterThan(2);
+      expect(seen.every((entries) => entries.length === 2)).toBe(true);
+      expect(store.entries()).toEqual([['a', 1], ['b', 2]]);
+    });
+
+    it('refuses a checkpoint holding an invalid operation', async () => {
+      const local = await openLocal();
+      const store = await openDevice(new Map(), { isSyncEnabled: false, local });
+      await store.set('a', 1);
+      const checkpoint = await local.get('shared-checkpoint-v1');
+      await local.set('shared-checkpoint-v1', { ...(checkpoint as object), operations: [{ key: 'broken' }] });
+      await expect(openDevice(new Map(), { isSyncEnabled: false, local })).rejects.toThrow('Invalid data-store checkpoint');
     });
   });
 
