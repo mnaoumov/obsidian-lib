@@ -48,7 +48,9 @@ jobs:
 
       # The Pages workflow runs only after a release, too late to notice a dead docs link or a source the API reference
       # cannot read. The token lets the build read the repository's homepage and report one that is not the site's URL.
+      # The default V8 heap runs out on the runner, so the build gets 6 GB of its 16 GB, as in `build-pages.yml`.
       - name: Build documentation site
         env:
           GH_TOKEN: ${{ github.token }}
+          NODE_OPTIONS: --max-old-space-size=6144
         run: npm run docs:build
