@@ -45,3 +45,10 @@ jobs:
       # registry, so it stays out of the gate.
       - name: Pack smoke
         run: npm run smoke:pack
+
+      # The Pages workflow runs only after a release, too late to notice a dead docs link or a source the API reference
+      # cannot read. The token lets the build read the repository's homepage and report one that is not the site's URL.
+      - name: Build documentation site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run docs:build
