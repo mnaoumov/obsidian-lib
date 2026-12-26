@@ -176,6 +176,13 @@ describe('Obsidian loadData', () => {
   });
 });
 
+interface TwoHandlersResult {
+  readonly invalidContent: string;
+  readonly keptCopyTexts: string[];
+  readonly outcomes: string[];
+  readonly shownNoticeTexts: string[];
+}
+
 interface UnparseableResult {
   readonly contentAfterLoad: null | string;
   readonly contentAfterSave: null | string;
@@ -282,6 +289,77 @@ describe('PluginDataHandler unparseable data.json', () => {
     expect(result.contentAfterSave).toBe(result.invalidContent);
     expect(result.settingsName).toBe('default');
     expect(result.keptCopyTexts).toStrictEqual([result.invalidContent]);
+  });
+
+  it('should show one notice and keep one copy when two handlers of a plugin read the damaged file at once', async () => {
+    const result = await evalInObsidian({
+      async callback({ app, lib: { PluginDataHandler } }): Promise<TwoHandlersResult> {
+        const HARNESS_PLUGIN_ID = 'obsidian-lib-integration-test';
+        const harnessPlugin = app.plugins.getPlugin(HARNESS_PLUGIN_ID);
+        if (!harnessPlugin) {
+          throw new Error(`Harness plugin "${HARNESS_PLUGIN_ID}" is not loaded`);
+        }
+
+        const adapter = app.vault.adapter;
+        const path = `${harnessPlugin.manifest.dir ?? ''}/data.json`;
+        const original = await adapter.exists(path) ? await adapter.read(path) : null;
+
+        // What `PluginBase`'s placeholder settings component and the plugin's own one do on every start.
+        const handlers = [new PluginDataHandler(harnessPlugin), new PluginDataHandler(harnessPlugin)];
+        const recoveryStore = handlers[0]?.recoveryStore;
+        if (!recoveryStore) {
+          throw new Error('The default handler keeps no recovery copies');
+        }
+        const copiesBefore = await recoveryStore.list();
+        const copyIdsBefore = new Set(copiesBefore.map((copy) => copy.id));
+
+        // Recorded as they arrive: a notice hides by itself, and a later one could replace an earlier one.
+        const shownNoticeTexts: string[] = [];
+        const observer = new MutationObserver((mutations) => {
+          for (const node of mutations.flatMap((mutation) => [...mutation.addedNodes])) {
+            const text = node.textContent ?? '';
+            if (node instanceof HTMLElement && node.matches('.notice') && text.includes(path)) {
+              shownNoticeTexts.push(text);
+            }
+          }
+        });
+        observer.observe(activeDocument.body, { childList: true, subtree: true });
+
+        try {
+          const invalidContent = `{\n  "name": "stored-${String(Date.now())}",\n  "count": `;
+          await adapter.write(path, invalidContent);
+          const outcomes = await Promise.allSettled(handlers.map((handler) => handler.loadData()));
+          const copiesAfter = await recoveryStore.list();
+          return {
+            invalidContent,
+            keptCopyTexts: copiesAfter.filter((copy) => !copyIdsBefore.has(copy.id)).map((copy) => copy.rawText),
+            outcomes: outcomes.map((outcome) => outcome.status),
+            shownNoticeTexts
+          };
+        } finally {
+          observer.disconnect();
+          for (const copy of await recoveryStore.list()) {
+            if (!copyIdsBefore.has(copy.id)) {
+              await recoveryStore.remove(copy.id);
+            }
+          }
+          if (original === null) {
+            if (await adapter.exists(path)) {
+              await adapter.remove(path);
+            }
+          } else {
+            await adapter.write(path, original);
+          }
+        }
+      }
+    });
+
+    expect(result).toStrictEqual({
+      invalidContent: result.invalidContent,
+      keptCopyTexts: [result.invalidContent],
+      outcomes: ['rejected', 'rejected'],
+      shownNoticeTexts: [expect.stringContaining('a copy of it was kept')]
+    });
   });
 });
 

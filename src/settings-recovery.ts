@@ -13,6 +13,8 @@
 
 import type { App } from 'obsidian';
 
+import { Mutex } from '@mnaoumov/typescript-lib/mutex';
+
 import { LocalDataStore } from './data-stores/local-data-store.ts';
 
 /**
@@ -25,6 +27,13 @@ export const DEFAULT_MAX_SETTINGS_RECOVERY_COPIES = 5;
  * The {@link LocalDataStore} store id the recovery copies live under. The `-v1` names the record shape below.
  */
 export const SETTINGS_RECOVERY_STORE_ID = 'settings-recovery-v1';
+
+/**
+ * Serializes every {@link LocalSettingsRecoveryStore.keep}: it reads the kept copies in one transaction and commits in
+ * another. A plugin has a store per data handler, and two handlers that find the same damaged file at start-up keep it
+ * at the same moment. Interleaved, they would keep it twice, or give two texts one id and lose the first.
+ */
+const keepMutex = new Mutex();
 
 /**
  * Why a recovery copy was kept.
@@ -188,25 +197,27 @@ export class LocalSettingsRecoveryStore implements SettingsRecoveryStore {
    */
   // eslint-disable-next-line typescript-dev-toolkit/params-options-name-match -- Implements SettingsRecoveryStore.keep, whose params type it shares.
   public async keep(params: SettingsRecoveryStoreKeepParams): Promise<SettingsRecoveryCopy> {
-    return await this.withStore(async (store) => {
-      const copies = readCopies(await store.entries());
-      const duplicate = copies.find((copy) => copy.rawText === params.rawText);
-      if (duplicate) {
-        return duplicate;
-      }
+    return await keepMutex.runExclusive(() =>
+      this.withStore(async (store) => {
+        const copies = readCopies(await store.entries());
+        const duplicate = copies.find((copy) => copy.rawText === params.rawText);
+        if (duplicate) {
+          return duplicate;
+        }
 
-      const keptAt = this.now();
-      const copy: SettingsRecoveryCopy = {
-        id: createCopyId(keptAt, copies),
-        keptAt,
-        path: params.path,
-        rawText: params.rawText,
-        reason: params.reason
-      };
-      const removedKeys = copies.slice(this.maxCopies - 1).map((oldCopy) => oldCopy.id);
-      await store.commit({ entries: [[copy.id, copy]], removedKeys });
-      return copy;
-    });
+        const keptAt = this.now();
+        const copy: SettingsRecoveryCopy = {
+          id: createCopyId(keptAt, copies),
+          keptAt,
+          path: params.path,
+          rawText: params.rawText,
+          reason: params.reason
+        };
+        const removedKeys = copies.slice(this.maxCopies - 1).map((oldCopy) => oldCopy.id);
+        await store.commit({ entries: [[copy.id, copy]], removedKeys });
+        return copy;
+      })
+    );
   }
 
   /**

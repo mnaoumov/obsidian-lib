@@ -72,6 +72,26 @@ describe('LocalSettingsRecoveryStore', () => {
     expect(await store.list()).toHaveLength(1);
   });
 
+  it('should keep one copy of a raw text two stores keep at once', async () => {
+    const factory = new IDBFactory();
+    const params = { path: 'data.json', rawText: '{', reason: SettingsRecoveryReason.InvalidJson };
+
+    const [first, second] = await Promise.all([
+      createStore({ factory, times: [1000] }).keep(params),
+      createStore({ factory, times: [2000] }).keep(params)
+    ]);
+
+    expect(second).toEqual(first);
+    expect(await createStore({ factory }).list()).toHaveLength(1);
+  });
+
+  it('should lose no copy when two stores keep different texts in the same millisecond', async () => {
+    const factory = new IDBFactory();
+    await Promise.all(['a', 'b'].map((rawText) => createStore({ factory, times: [1000] }).keep({ path: 'data.json', rawText, reason: SettingsRecoveryReason.InvalidJson })));
+
+    expect(await listTexts(createStore({ factory }))).toStrictEqual(['b', 'a']);
+  });
+
   it('should give copies kept in the same millisecond distinct ids', async () => {
     const store = createStore({ times: [1000, 1000, 1000] });
     const ids = [];
