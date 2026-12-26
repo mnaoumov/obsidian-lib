@@ -1,5 +1,28 @@
 # CHANGELOG
 
+## 15.2.0
+
+This release has 2 new features, 6 fixes and 2 documentation changes. 5 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
+
+### New
+
+- **changelog-notice:** fit the update notice buttons on one line
+- **core-command-replacement:** build the `data.json` that marks replacement offers answered
+
+### Fixed
+
+- **data-stores:** do not take a file that cannot be looked up for a missing one
+- **settings:** show one notice for an unreadable or damaged data.json
+- **settings:** stop a plugin hanging on load when its settings cannot be read
+- **community-plugins:** keep a data.json that could not be read
+- **vault:** stop reporting a file the trash refused as deleted
+- **metadata-cache:** keep links that only look like duplicates in getReferences
+
+### Documentation
+
+- **readme:** link the settings presets guide
+- **changelog:** link renamed repo by its current name
+
 ## 15.1.0
 
 This release has 1 new feature. 1 maintenance commit (tests, build, CI, refactoring, dependencies) is not listed.
