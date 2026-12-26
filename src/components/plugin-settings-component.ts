@@ -26,6 +26,7 @@ import type {
 } from 'type-fest';
 
 import { AsyncEvents } from '@mnaoumov/typescript-lib/async-events';
+import { SilentError } from '@mnaoumov/typescript-lib/error';
 import {
   noop,
   noopAsync
@@ -210,6 +211,11 @@ interface AppliedPreset<PluginSettings extends object> {
   readonly propertyNames: readonly PropertyNames<PluginSettings>[];
 }
 
+interface LoadedFromFileWaiter {
+  readonly reject: (error: PluginSettingsNotLoadedError) => void;
+  readonly resolve: () => void;
+}
+
 interface PluginSettingsComponentBaseEventMap<PluginSettings extends object> {
   /**
    * The record this library keeps in `data.json` changed: read from the file, written by
@@ -341,7 +347,7 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
   private readonly legacySettingsConverters: ((record: GenericObject) => void)[] = [];
 
   private libraryRecord: GenericObject = {};
-  private readonly loadedFromFileResolvers: (() => void)[] = [];
+  private readonly loadedFromFileWaiters: LoadedFromFileWaiter[] = [];
   /**
    * The error that kept the settings from ever being loaded. While it is set, memory holds only the defaults, so nothing
    * is saved.
@@ -972,14 +978,24 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
    * not reset it — the question it answers is whether the settings have EVER been read, not whether the
    * most recent read has finished.
    *
+   * Rejects when the read fails before any read succeeded, so a component that awaits this in its own load cannot hang
+   * the plugin's load. The failure itself is already reported by the load that made it, so the rejection is a
+   * {@link PluginSettingsNotLoadedError}, which work started through `invokeAsyncSafely` drops without a second report.
+   * A call made after the failure rejects too, until a later {@link loadFromFile} succeeds; from then on it resolves.
+   *
    * @returns A {@link Promise} that resolves once the settings have been loaded from the file.
+   * @throws A {@link PluginSettingsNotLoadedError} if the settings could not be read and never were before.
    */
-  public whenLoadedFromFile(): Promise<void> {
-    return this.isLoadedFromFile
-      ? noopAsync()
-      : new Promise<void>((resolve) => {
-        this.loadedFromFileResolvers.push(resolve);
-      });
+  public async whenLoadedFromFile(): Promise<void> {
+    if (this.isLoadedFromFile) {
+      return;
+    }
+    if (this.neverLoadedError) {
+      throw new PluginSettingsNotLoadedError(this.neverLoadedError.cause);
+    }
+    await new Promise<void>((resolve, reject) => {
+      this.loadedFromFileWaiters.push({ reject, resolve });
+    });
   }
 
   /**
@@ -1174,6 +1190,11 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
     if (!(error instanceof PluginDataParseError) || error.recoveryCopy === null) {
       if (!this.isLoadedFromFile) {
         this.neverLoadedError = new Error('The settings were never loaded from data.json, so they are not saved over it.', { cause: error });
+        // Drained before the load fails, so work waiting inside that same load lets it end.
+        const waiters = this.loadedFromFileWaiters.splice(0);
+        for (const waiter of waiters) {
+          waiter.reject(new PluginSettingsNotLoadedError(error));
+        }
       }
       throw error;
     }
@@ -1228,9 +1249,9 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
   private markLoadedFromFile(): void {
     this.isLoadedFromFile = true;
     // Drained rather than iterated, so the list does not keep every past waiter alive across reloads.
-    const resolvers = this.loadedFromFileResolvers.splice(0);
-    for (const resolve of resolvers) {
-      resolve();
+    const waiters = this.loadedFromFileWaiters.splice(0);
+    for (const waiter of waiters) {
+      waiter.resolve();
     }
   }
 
@@ -1371,5 +1392,22 @@ export class PluginSettingsImportError extends Error {
   public constructor(message: string, cause?: unknown) {
     super(message, { cause });
     this.name = 'PluginSettingsImportError';
+  }
+}
+
+/**
+ * What {@link PluginSettingsComponentBase.whenLoadedFromFile} rejects with when `data.json` could not be read. It is a
+ * {@link SilentError}, because the load that failed has already reported why.
+ */
+export class PluginSettingsNotLoadedError extends SilentError {
+  /**
+   * Creates a {@link PluginSettingsNotLoadedError}.
+   *
+   * @param cause - The error the read failed with.
+   */
+  public constructor(cause: unknown) {
+    super('The settings could not be loaded from data.json.');
+    this.name = 'PluginSettingsNotLoadedError';
+    this.cause = cause;
   }
 }
