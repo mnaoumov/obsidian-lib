@@ -18,7 +18,7 @@ import {
 import { FILE_SYSTEM_TIMEOUT_MESSAGE } from '../file-system-timeout.ts';
 import { DataStoreTransport } from './data-store-transport.ts';
 
-type AdapterMethodName = 'exists' | 'list' | 'mkdir' | 'read' | 'remove' | 'write';
+type AdapterMethodName = 'list' | 'mkdir' | 'read' | 'remove' | 'stat' | 'write';
 
 const ROOT = 'Plugin data/test/store';
 const LOG_PATH = `${ROOT}/devices/one/log-1.md`;
@@ -32,6 +32,8 @@ let calls: string[];
 let timeouts: Map<AdapterMethodName, number>;
 // Whether the disk finishes an operation Obsidian stopped waiting for.
 let shouldFinishAfterTimeout: boolean;
+// Paths the disk cannot look up, with the error it gives. Obsidian's `exists` answers `false` for them.
+let lookupFailures: Map<string, string>;
 let transport: DataStoreTransport;
 
 beforeEach(() => {
@@ -42,6 +44,7 @@ beforeEach(() => {
   calls = [];
   timeouts = new Map();
   shouldFinishAfterTimeout = false;
+  lookupFailures = new Map();
   transport = new DataStoreTransport({ adapter: createAdapter(), pluginId: 'test', storeId: 'store' });
 });
 
@@ -50,13 +53,13 @@ afterEach(() => {
 });
 
 describe('DataStoreTransport on a busy vault', () => {
-  it.each<AdapterMethodName>(['exists', 'mkdir', 'write'])('should publish a document when %s times out once', async (methodName) => {
+  it.each<AdapterMethodName>(['stat', 'mkdir', 'write'])('should publish a document when %s times out once', async (methodName) => {
     timeouts.set(methodName, 1);
     await settle(transport.write(LOG_PATH, [1]));
     await expect(transport.read(LOG_PATH)).resolves.toEqual([1]);
   });
 
-  it.each<AdapterMethodName>(['exists', 'list', 'read'])('should list and read when %s times out once', async (methodName) => {
+  it.each<AdapterMethodName>(['stat', 'list', 'read'])('should list and read when %s times out once', async (methodName) => {
     await transport.write(LOG_PATH, [1]);
     timeouts.set(methodName, 1);
     await expect(settle(transport.list())).resolves.toEqual([LOG_PATH]);
@@ -83,10 +86,10 @@ describe('DataStoreTransport on a busy vault', () => {
     timeouts.set('read', Infinity).set('list', Infinity).set('mkdir', Infinity);
     calls = [];
     await expect(settle(transport.read(LOG_PATH))).rejects.toThrow(FILE_SYSTEM_TIMEOUT_MESSAGE);
-    expect(calls).toEqual(['exists', 'read', 'read', 'read', 'read', 'read']);
+    expect(calls).toEqual(['stat', 'read', 'read', 'read', 'read', 'read']);
     calls = [];
     await expect(settle(transport.list())).rejects.toThrow(FILE_SYSTEM_TIMEOUT_MESSAGE);
-    expect(calls).toEqual(['exists', 'list', 'list', 'list', 'list', 'list']);
+    expect(calls).toEqual(['stat', 'list', 'list', 'list', 'list', 'list']);
     await expect(settle(transport.write(`${ROOT}/devices/two/log-1.md`, [1]))).rejects.toThrow(FILE_SYSTEM_TIMEOUT_MESSAGE);
   });
 
@@ -112,9 +115,41 @@ describe('DataStoreTransport on a busy vault', () => {
   });
 });
 
+describe('DataStoreTransport on a path the disk cannot look up', () => {
+  it('should not write an append-only or immutable document over it', async () => {
+    await transport.write(LOG_PATH, [1, 2]);
+    const stored = files.get(LOG_PATH);
+    lookupFailures.set(LOG_PATH, 'EBUSY');
+    calls = [];
+    await expect(transport.writeAppendOnly(LOG_PATH, [1])).rejects.toThrow('EBUSY');
+    await expect(transport.writeImmutable(LOG_PATH, [1])).rejects.toThrow('EBUSY');
+    expect(calls).toEqual(['stat', 'stat']);
+    expect(files.get(LOG_PATH)).toBe(stored);
+  });
+
+  it('should not copy history over it', async () => {
+    await transport.write(LOG_PATH, [1]);
+    const target = new DataStoreTransport({ adapter: createAdapter(), folder: 'Moved', pluginId: 'test', storeId: 'store' });
+    const destination = `${target.root}/devices/one/log-1.md`;
+    await target.write(destination, [1, 2]);
+    const stored = files.get(destination);
+    lookupFailures.set(destination, 'EBUSY');
+    await expect(transport.copyHistoryTo(target)).rejects.toThrow('EBUSY');
+    expect(files.get(destination)).toBe(stored);
+  });
+
+  it('should not list, read or remove it as a missing one', async () => {
+    await transport.write(LOG_PATH, [1]);
+    lookupFailures.set(LOG_PATH, 'EACCES').set(ROOT, 'EACCES');
+    await expect(transport.list()).rejects.toThrow('EACCES');
+    await expect(transport.read(LOG_PATH)).rejects.toThrow('EACCES');
+    vi.spyOn(files, 'delete').mockReturnValue(false);
+    await expect(transport.remove(LOG_PATH)).rejects.toThrow('EACCES');
+  });
+});
+
 function createAdapter(): DataAdapter {
   return strictProxy<DataAdapter>({
-    exists: (path) => run('exists', () => files.has(path) || folders.has(path)),
     list: (path) =>
       run('list', () => {
         return { files: [...files.keys()].filter((child) => isChild(path, child)), folders: [...folders].filter((child) => isChild(path, child)) };
@@ -130,6 +165,14 @@ function createAdapter(): DataAdapter {
         }
       });
     },
+    stat: (path) =>
+      run('stat', () => {
+        const code = lookupFailures.get(path);
+        if (code !== undefined) {
+          throw new Error(code);
+        }
+        return files.has(path) || folders.has(path) ? { ctime: 0, mtime: 0, size: 0, type: folders.has(path) ? 'folder' : 'file' } : null;
+      }),
     write: async (path, data) => {
       await run('write', () => files.set(path, data));
     }
