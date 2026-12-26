@@ -28,10 +28,14 @@
  * `data-handler.obsidian.integration.test.ts`.
  */
 
-import type { Plugin } from 'obsidian';
+import type {
+  Notice,
+  Plugin
+} from 'obsidian';
 
 import { normalizePath } from 'obsidian';
 
+import type { PluginNoticeComponentShowNoticeOptions } from './components/plugin-notice-component.ts';
 import type {
   SettingsRecoveryCopy,
   SettingsRecoveryStore
@@ -209,6 +213,40 @@ export interface PluginDataSizeLimitExceededErrorConstructorParams {
   readonly sizeInBytes: number;
 }
 
+interface ShownDataFileNotice {
+  readonly notice: Notice;
+  readonly text: string;
+}
+
+/**
+ * The one notice in which every {@link PluginDataHandler} of a plugin instance tells the user about its `data.json`.
+ */
+class DataFileNotice {
+  private readonly pluginNoticeComponent: PluginNoticeComponent;
+  private shown: null | ShownDataFileNotice = null;
+
+  public constructor(plugin: Plugin) {
+    this.pluginNoticeComponent = new PluginNoticeComponent({
+      app: plugin.app,
+      pluginName: plugin.manifest.name
+    });
+  }
+
+  public show(text: string, options?: PluginNoticeComponentShowNoticeOptions): void {
+    // Asked of the notice itself: one whose element was removed without `hide` must not silence a later report.
+    if (this.shown?.text === text && this.shown.notice.containerEl.isShown()) {
+      return;
+    }
+    this.shown = { notice: this.pluginNoticeComponent.showNotice(text, options), text };
+  }
+}
+
+/**
+ * The {@link DataFileNotice} of each plugin instance. A plugin has more than one handler: `PluginBase` adds a placeholder
+ * settings component with its own, which reads the same file as the plugin's settings component does.
+ */
+const dataFileNotices = new WeakMap<Plugin, DataFileNotice>();
+
 /**
  * A handler for loading and saving data to the plugin's data file, refusing a `data.json` larger than a byte limit.
  */
@@ -227,8 +265,6 @@ export class PluginDataHandler implements DataHandler {
    * Whether a save loses nothing the plugin never saw: what the file held was loaded, copied or written by this handler.
    */
   private isStoredContentAccountedFor = false;
-
-  private readErrorNoticeComponent: null | PluginNoticeComponent = null;
 
   /**
    * Creates a new plugin data handler.
@@ -347,16 +383,14 @@ export class PluginDataHandler implements DataHandler {
 
   /**
    * Tells the user that `data.json` could not be parsed: a notice naming the plugin and the path, and the error in the
-   * console.
+   * console. The handlers of one plugin instance share one notice: a report replaces the notice of an earlier one, and
+   * one that would only repeat the text on screen shows nothing new.
    *
    * @param error - The parse error.
    */
   protected reportParseError(error: PluginDataParseError): void {
     console.error(error);
-    new PluginNoticeComponent({
-      app: this.plugin.app,
-      pluginName: this.plugin.manifest.name
-    }).showNotice(
+    getDataFileNotice(this.plugin).show(
       error.recoveryCopy === null
         ? t(($) => $.obsidianLib.notices.dataFileUnparseable, { path: error.path })
         : t(($) => $.obsidianLib.notices.dataFileUnparseableCopyKept, { path: error.path })
@@ -365,17 +399,13 @@ export class PluginDataHandler implements DataHandler {
 
   /**
    * Tells the user that `data.json` could not be read: a notice naming the plugin and the path, which stays until it is
-   * clicked, and the error in the console. A later report replaces the notice of an earlier one.
+   * clicked, and the error in the console. The notice is shared as {@link reportParseError} says.
    *
    * @param error - The read error.
    */
   protected reportReadError(error: PluginDataReadError): void {
     console.error(error);
-    this.readErrorNoticeComponent ??= new PluginNoticeComponent({
-      app: this.plugin.app,
-      pluginName: this.plugin.manifest.name
-    });
-    this.readErrorNoticeComponent.showNotice(
+    getDataFileNotice(this.plugin).show(
       t(($) => $.obsidianLib.notices.dataFileUnreadable, { path: error.path }),
       { shouldAutoHide: false }
     );
@@ -627,6 +657,15 @@ export class PluginDataSizeLimitExceededError extends Error {
     this.pluginName = params.pluginName;
     this.sizeInBytes = params.sizeInBytes;
   }
+}
+
+function getDataFileNotice(plugin: Plugin): DataFileNotice {
+  let dataFileNotice = dataFileNotices.get(plugin);
+  if (!dataFileNotice) {
+    dataFileNotice = new DataFileNotice(plugin);
+    dataFileNotices.set(plugin, dataFileNotice);
+  }
+  return dataFileNotice;
 }
 
 function isJson(text: string): boolean {

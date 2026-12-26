@@ -511,9 +511,10 @@ module.exports.default = UnreadableSettingsTestPlugin;
     });
 
     expect(probe.enableOutcomeWhileUnreadable).toBe('returned');
-    // The failed read and Obsidian's failed load are announced; the two rejected waits announce nothing.
+    // The failed read is announced once, though the placeholder settings component of `PluginBase` reads the file too.
+    // Obsidian's failed load is announced as well, and the two rejected waits announce nothing.
     const unreadableNoticeTexts = probe.noticeTexts.filter((text) => text.includes('could not be read'));
-    expect(unreadableNoticeTexts).not.toEqual([]);
+    expect(unreadableNoticeTexts).toHaveLength(1);
     expect(probe.noticeTexts.filter((text) => !unreadableNoticeTexts.includes(text))).toEqual([expect.stringContaining('Failed to load plugin')]);
     expect(probe.isLoadedOnceReadable).toBe(true);
     expect(probe.nameOnceReadable).toBe('stored');

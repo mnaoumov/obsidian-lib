@@ -2,6 +2,7 @@ import type {
   Notice,
   Plugin
 } from 'obsidian';
+import type { MockInstance } from 'vitest';
 
 import {
   noop,
@@ -9,6 +10,7 @@ import {
 } from '@mnaoumov/typescript-lib/function';
 import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import {
+  beforeEach,
   describe,
   expect,
   it,
@@ -337,8 +339,8 @@ describe('PluginDataHandler', () => {
       );
 
       expect(consoleError).toHaveBeenCalledTimes(2);
-      expect(showNotice).toHaveBeenNthCalledWith(1, expect.stringMatching(/p\/data\.json.*left untouched\.$/u));
-      expect(showNotice).toHaveBeenNthCalledWith(2, expect.stringMatching(/p\/data\.json.*copy of it was kept on this device/u));
+      expect(showNotice).toHaveBeenNthCalledWith(1, expect.stringMatching(/p\/data\.json.*left untouched\.$/u), undefined);
+      expect(showNotice).toHaveBeenNthCalledWith(2, expect.stringMatching(/p\/data\.json.*copy of it was kept on this device/u), undefined);
     });
   });
 
@@ -413,20 +415,75 @@ describe('PluginDataHandler', () => {
       expect(plugin.app.vault.adapter.read).not.toHaveBeenCalled();
     });
 
-    it('should report the failure in a notice that stays, replacing its own earlier one, and in the console', async () => {
-      const { plugin } = createPlugin({ fileText: '{}', loadedData: undefined });
-      vi.mocked(plugin.app.vault.adapter.read).mockRejectedValue(new Error('EPERM'));
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(noop);
-      const showNotice = vi.spyOn(PluginNoticeComponent.prototype, 'showNotice').mockImplementation(() => castTo<Notice>({}));
-      showNotice.mockClear();
-      const handler = new PluginDataHandler(plugin);
+    describe('the notice', () => {
+      let isNoticeShown = true;
 
-      await expect(handler.loadData()).rejects.toThrow();
-      await expect(handler.loadData()).rejects.toThrow();
+      beforeEach(() => {
+        isNoticeShown = true;
+      });
 
-      expect(consoleError).toHaveBeenCalledTimes(2);
-      expect(showNotice).toHaveBeenCalledWith(expect.stringMatching(/data\.json could not be read.*left untouched/u), { shouldAutoHide: false });
-      expect(showNotice.mock.contexts[0]).toBe(showNotice.mock.contexts[1]);
+      function spyOnShowNotice(): MockInstance<PluginNoticeComponent['showNotice']> {
+        vi.spyOn(console, 'error').mockImplementation(noop);
+        const showNotice = vi.spyOn(PluginNoticeComponent.prototype, 'showNotice')
+          .mockImplementation(() => castTo<Notice>({ containerEl: { isShown: (): boolean => isNoticeShown } }));
+        showNotice.mockClear();
+        return showNotice;
+      }
+
+      function createUnreadablePlugin(): Plugin {
+        const { plugin } = createPlugin({ fileText: '{', loadedData: undefined });
+        vi.mocked(plugin.app.vault.adapter.read).mockRejectedValue(new Error('EPERM'));
+        return plugin;
+      }
+
+      it('should stay, and be shown once for all the handlers of a plugin instance', async () => {
+        const showNotice = spyOnShowNotice();
+        const plugin = createUnreadablePlugin();
+        const handlers = [new PluginDataHandler(plugin), new PluginDataHandler(plugin)];
+
+        await Promise.allSettled(handlers.map((handler) => handler.loadData()));
+
+        expect(showNotice).toHaveBeenCalledOnce();
+        expect(showNotice).toHaveBeenCalledWith(
+          expect.stringMatching(/data\.json could not be read.*left untouched/u),
+          expect.objectContaining({ shouldAutoHide: false })
+        );
+        expect(console.error).toHaveBeenCalledTimes(2);
+      });
+
+      it('should be shown again once it is off screen', async () => {
+        const showNotice = spyOnShowNotice();
+        const handler = new PluginDataHandler(createUnreadablePlugin());
+
+        await expect(handler.loadData()).rejects.toThrow();
+        isNoticeShown = false;
+        await expect(handler.loadData()).rejects.toThrow();
+
+        expect(showNotice).toHaveBeenCalledTimes(2);
+      });
+
+      it('should be replaced by one that says something else, whose text is then the one on screen', async () => {
+        const showNotice = spyOnShowNotice();
+        const plugin = createUnreadablePlugin();
+        const handler = new PluginDataHandler(plugin, { recoveryStore: null });
+
+        await expect(handler.loadData()).rejects.toBeInstanceOf(PluginDataReadError);
+        vi.mocked(plugin.app.vault.adapter.read).mockResolvedValue('{');
+        await expect(handler.loadData()).rejects.toBeInstanceOf(PluginDataParseError);
+        await expect(handler.loadData()).rejects.toBeInstanceOf(PluginDataParseError);
+
+        expect(showNotice).toHaveBeenCalledTimes(2);
+        expect(showNotice.mock.contexts[0]).toBe(showNotice.mock.contexts[1]);
+      });
+
+      it('should be shown for each plugin instance', async () => {
+        const showNotice = spyOnShowNotice();
+
+        await expect(new PluginDataHandler(createUnreadablePlugin()).loadData()).rejects.toThrow();
+        await expect(new PluginDataHandler(createUnreadablePlugin()).loadData()).rejects.toThrow();
+
+        expect(showNotice).toHaveBeenCalledTimes(2);
+      });
     });
 
     describe('a save over content that was never loaded', () => {
