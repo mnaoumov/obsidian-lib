@@ -234,4 +234,126 @@ describe('changelog notice batch', () => {
     expect(clickOnHost).not.toHaveBeenCalled();
     expect(hideSpy).toHaveBeenCalledOnce();
   });
+
+  describe('joining a notice that is still open', () => {
+    const FOOTER_TEXT = 'CloseDon\'t show again';
+
+    beforeEach(() => {
+      // The mock notice neither shows nor hides, so these two do what Obsidian does.
+      constructorSpy.mockImplementation(function show(this: Notice, message: DocumentFragment | string): void {
+        document.body.append(this.containerEl);
+        // The mock clones the fragment, which drops the buttons' listeners.
+        this.messageEl.replaceChildren(message);
+      });
+      vi.spyOn(Notice.prototype, 'hide').mockImplementation(function hide(this: Notice): void {
+        this.containerEl.addClass('is-closing');
+      });
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    function clickButton(text: string): void {
+      const buttonEl = getOpenNotices().flatMap((el) => getButtons(el, text))[0];
+      if (!buttonEl) {
+        throw new Error(`No ${text} button.`);
+      }
+      buttonEl.click();
+    }
+
+    function getEntryText(id: string, version = '2.0.0'): string {
+      return `Plugin ${id} updated to ${version}.What's new`;
+    }
+
+    function getOpenNotices(): Element[] {
+      return [...document.body.children].filter((el) => !el.hasClass('is-closing'));
+    }
+
+    function getOpenNoticeTexts(): string[] {
+      return getOpenNotices().map((el) => el.textContent);
+    }
+
+    function update(entry: ChangelogNoticeBatchEntry): void {
+      queueChangelogNotice(entry);
+      vi.advanceTimersByTime(CHANGELOG_NOTICE_BATCH_DELAY_IN_MILLISECONDS);
+    }
+
+    it('should replace the open notice with one that lists its plugin and the new one by name', () => {
+      update(createEntry('b').entry);
+      expect(getOpenNoticeTexts()).toEqual([getEntryText('b') + FOOTER_TEXT]);
+
+      update(createEntry('a').entry);
+      expect(getOpenNoticeTexts()).toEqual([getEntryText('a') + getEntryText('b') + FOOTER_TEXT]);
+      // A new notice, so its time to hide starts again.
+      expect(constructorSpy).toHaveBeenCalledTimes(2);
+      expect(constructorSpy.mock.calls[1]?.[1]).toBe(AUTO_HIDE_NOTICE_DURATION_IN_MILLISECONDS);
+    });
+
+    it('should update a plugin already listed instead of repeating it', () => {
+      update({ ...createEntry('a').entry, hasReleaseNotes: true });
+      update(createEntry('a', '2.1.0').entry);
+      expect(getOpenNoticeTexts()).toEqual([getEntryText('a', '2.1.0') + FOOTER_TEXT]);
+    });
+
+    it('should keep the listed release notes entry when the plain entry of the same version joins', async () => {
+      const releaseNotes = createEntry('a');
+      const changelog = createEntry('a');
+      update({ ...releaseNotes.entry, hasReleaseNotes: true });
+      update(changelog.entry);
+      clickButton('What\'s new');
+      await vi.runAllTimersAsync();
+      expect(releaseNotes.openChangelog).toHaveBeenCalledOnce();
+      expect(changelog.openChangelog).not.toHaveBeenCalled();
+    });
+
+    it('should not bring back a plugin whose What\'s new was clicked', () => {
+      update(createEntry('a').entry);
+      update(createEntry('b').entry);
+      clickButton('What\'s new');
+      update(createEntry('c').entry);
+      expect(getOpenNoticeTexts()).toEqual([getEntryText('b') + getEntryText('c') + FOOTER_TEXT]);
+    });
+
+    it.each(['What\'s new', 'Close', 'Don\'t show again'])('should not bring back a notice closed by %s', (buttonText) => {
+      update(createEntry('a').entry);
+      clickButton(buttonText);
+      update(createEntry('b').entry);
+      expect(getOpenNoticeTexts()).toEqual([getEntryText('b') + FOOTER_TEXT]);
+    });
+
+    it('should not bring back a notice that has left the document', () => {
+      update(createEntry('a').entry);
+      document.body.empty();
+      update(createEntry('b').entry);
+      expect(getOpenNoticeTexts()).toEqual([getEntryText('b') + FOOTER_TEXT]);
+    });
+
+    it('should leave the open notice alone when nothing is queued', () => {
+      update(createEntry('a').entry);
+      expect(flushChangelogNotices()).toBeNull();
+      expect(getOpenNoticeTexts()).toEqual([getEntryText('a') + FOOTER_TEXT]);
+    });
+
+    it('should join a notice shown by another copy of the library, and be joined by it', async () => {
+      vi.resetModules();
+      const otherCopy = await import('./changelog-notice-batch.ts');
+      expect(otherCopy.queueChangelogNotice).not.toBe(queueChangelogNotice);
+
+      update(createEntry('a').entry);
+      otherCopy.queueChangelogNotice(createEntry('b').entry);
+      otherCopy.flushChangelogNotices();
+      expect(getOpenNoticeTexts()).toEqual([getEntryText('a') + getEntryText('b') + FOOTER_TEXT]);
+
+      update(createEntry('c').entry);
+      expect(getOpenNoticeTexts()).toEqual([getEntryText('a') + getEntryText('b') + getEntryText('c') + FOOTER_TEXT]);
+    });
+
+    it('should still join after a copy that does not know the shown notice replaced the state of the queue', () => {
+      update(createEntry('a').entry);
+      getObsidianLibState('changelogNoticeBatchV1', {}).value = { entries: [createEntry('b').entry], timeoutId: null };
+      flushChangelogNotices();
+      expect(getOpenNoticeTexts()).toEqual([getEntryText('a') + getEntryText('b') + FOOTER_TEXT]);
+    });
+  });
 });
