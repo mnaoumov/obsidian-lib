@@ -10,6 +10,10 @@
  * .obsidian.integration.test.ts` measures that), and it runs once per copy of this library, on first use rather than at
  * module load. The class is cached per copy and never in the shared-state bag, because a constructor is not plain data.
  *
+ * Obsidian workaround `android-enter-doubled-line-break`, seen in Obsidian `1.16.2`: its bundled CodeMirror loses an
+ * Android `Enter` that a transaction interrupts. The canary is in
+ * `embeddable-markdown-editor-component.android.obsidian.integration.test.ts`, which only the Android project runs.
+ *
  * Adapted from the "Embeddable CM Markdown Editor" gist
  * (https://gist.github.com/Fevol/caa478ce303e69eabede7b12b2323838), itself a rework of the `Kanban` plugin's
  * `src/components/Editor/MarkdownEditor.tsx`, under the MIT license below.
@@ -55,12 +59,16 @@ import {
 import {
   EditorView,
   keymap,
-  placeholder
+  placeholder,
+  runScopeHandlers
 } from '@codemirror/view';
 import { noop } from '@mnaoumov/typescript-lib/function';
 import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
-import { Scope } from 'obsidian';
+import {
+  Platform,
+  Scope
+} from 'obsidian';
 
 import { ComponentEx } from './component-ex.ts';
 import { MonkeyAroundComponent } from './monkey-around-component.ts';
@@ -196,6 +204,8 @@ interface ScrollableMarkdownEditorPrototype {
   readonly constructor: ScrollableMarkdownEditorConstructor;
 }
 
+const LINE_BREAK_INPUT_TYPES: ReadonlySet<string> = new Set(['insertLineBreak', 'insertParagraph']);
+
 const scrollableMarkdownEditorConstructorCache: ScrollableMarkdownEditorConstructorCache = { value: null };
 
 /**
@@ -274,6 +284,7 @@ export class EmbeddableMarkdownEditorComponent extends ComponentEx {
   private readonly cls: string;
   private readonly cursorLocation: EmbeddableMarkdownEditorComponentSelection | null;
   private readonly initialValue: string;
+  private isAndroidLineBreakPending = false;
   private readonly keymapScope: Scope;
   private readonly onBlur: ((component: EmbeddableMarkdownEditorComponent) => void) | null;
   private readonly onChange: ((update: ViewUpdate, component: EmbeddableMarkdownEditorComponent) => void) | null;
@@ -414,6 +425,12 @@ export class EmbeddableMarkdownEditorComponent extends ComponentEx {
    */
   protected buildExtensions(): Extension[] {
     const extensions: Extension[] = [
+      EditorView.domEventObservers({
+        beforeinput: ($event: InputEvent): void => {
+          this.isAndroidLineBreakPending = Platform.isAndroidApp && LINE_BREAK_INPUT_TYPES.has($event.inputType);
+        }
+      }),
+      EditorView.inputHandler.of((view: EditorView, from: number, to: number, text: string): boolean => this.isDoubledLineBreakHandled(view, from, to, text)),
       EditorView.domEventHandlers({
         blur: (): void => {
           this.app.keymap.popScope(this.keymapScope);
@@ -476,7 +493,34 @@ export class EmbeddableMarkdownEditorComponent extends ComponentEx {
     return ensureNonNullable(this.scrollableEditor, 'The editor is built when the component loads.');
   }
 
+  /**
+   * Runs the key handlers of an `Enter` that CodeMirror took for typed text.
+   *
+   * On Android, CodeMirror lets the browser change the DOM on `Enter`, waits for the next animation frame and turns the
+   * change back into a key. Chromium inserts two line breaks at the end of a line, and CodeMirror drops the extra one
+   * only while it remembers that the last key was `Enter`. Any transaction that arrives before that frame (Obsidian
+   * dispatches one when it lays the editor out) makes `EditorView.update` forget the key and then apply the change, so
+   * both line breaks stay and no key handler runs.
+   *
+   * @param view - The CodeMirror view.
+   * @param from - The start of the replaced range.
+   * @param to - The end of the replaced range.
+   * @param text - The inserted text.
+   * @returns Whether the input was such an `Enter`.
+   */
+  private isDoubledLineBreakHandled(view: EditorView, from: number, to: number, text: string): boolean {
+    const selection = view.state.selection.main;
+    if (!this.isAndroidLineBreakPending || text !== '\n\n' || from !== selection.from || to !== selection.to) {
+      return false;
+    }
+    if (!runScopeHandlers(view, new KeyboardEvent('keydown', { code: 'Enter', key: 'Enter' }), 'editor')) {
+      view.dispatch(view.state.replaceSelection(view.state.lineBreak), { scrollIntoView: true, userEvent: 'input' });
+    }
+    return true;
+  }
+
   private isEnterHandled(isModifierPressed: boolean, isShiftPressed: boolean): boolean {
+    this.isAndroidLineBreakPending = false;
     return this.onEnter?.({ component: this, isModifierPressed, isShiftPressed }) ?? false;
   }
 }
