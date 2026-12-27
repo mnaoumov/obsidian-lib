@@ -132,6 +132,109 @@ describe('VaultTransaction', () => {
       expect(await exists(DEFAULT_STAGING_FOLDER_PATH)).toBe(false);
     });
 
+    it('should restore the staged resource when `exists` answers `false` for a failed lookup', async () => {
+      await app.vault.create('a.md', 'A');
+      const vaultTransaction = new VaultTransaction({ app });
+      await vaultTransaction.trash('a.md');
+      const checkExistsSpy = vi.spyOn(app.vault.adapter, 'exists').mockResolvedValue(false);
+
+      await vaultTransaction.rollback();
+      checkExistsSpy.mockRestore();
+      expect(await read('a.md')).toBe('A');
+      expect(await exists(DEFAULT_STAGING_FOLDER_PATH)).toBe(false);
+    });
+
+    it('should keep the staged resource and throw when the disk cannot tell whether it is there', async () => {
+      await app.vault.create('a.md', 'A');
+      const disposeSpy = vi.fn();
+      const vaultTransaction = new VaultTransaction({ app, openMutationBypass: (): Disposable => ({ [Symbol.dispose]: disposeSpy }) });
+      await vaultTransaction.trash('a.md');
+      const checkExistsSpy = vi.spyOn(app.vault.adapter, 'exists').mockResolvedValue(false);
+      const busyError = new Error('EBUSY: resource busy or locked');
+      const statSpy = vi.spyOn(app.vault.adapter, 'stat').mockRejectedValue(busyError);
+
+      await expect(vaultTransaction.rollback()).rejects.toMatchObject({
+        cause: busyError,
+        message: `Could not restore 'a.md'. It is kept at '${DEFAULT_STAGING_FOLDER_PATH}/a.md'.`
+      });
+      checkExistsSpy.mockRestore();
+      statSpy.mockRestore();
+      expect(await read(`${DEFAULT_STAGING_FOLDER_PATH}/a.md`)).toBe('A');
+      expect(disposeSpy).toHaveBeenCalledOnce();
+    });
+
+    it('should keep the staged resource and throw when moving it back fails', async () => {
+      await app.vault.create('a.md', 'A');
+      const vaultTransaction = new VaultTransaction({ app });
+      await vaultTransaction.trash('a.md');
+      const renameSpy = vi.spyOn(app.vault.adapter, 'rename').mockRejectedValue(new Error('EPERM'));
+
+      await expect(vaultTransaction.rollback()).rejects.toThrow('Could not restore \'a.md\'.');
+      renameSpy.mockRestore();
+      expect(await read(`${DEFAULT_STAGING_FOLDER_PATH}/a.md`)).toBe('A');
+    });
+
+    it('should not replace a file that took the original path', async () => {
+      await app.vault.create('a.md', 'A');
+      const vaultTransaction = new VaultTransaction({ app });
+      await vaultTransaction.trash('a.md');
+      await app.vault.adapter.write('a.md', 'OTHER');
+      const renameSpy = vi.spyOn(app.vault.adapter, 'rename');
+
+      await expect(vaultTransaction.rollback()).rejects.toThrow('Could not restore \'a.md\'.');
+      expect(renameSpy).not.toHaveBeenCalled();
+      expect(await read('a.md')).toBe('OTHER');
+      expect(await read(`${DEFAULT_STAGING_FOLDER_PATH}/a.md`)).toBe('A');
+    });
+
+    it('should not stage over a resource it could not look up', async () => {
+      await app.vault.createFolder('x');
+      await app.vault.createFolder('y');
+      await app.vault.create('x/a.md', 'A1');
+      await app.vault.create('y/a.md', 'A2');
+      const vaultTransaction = new VaultTransaction({ app });
+      await vaultTransaction.trash('x/a.md');
+      const renameSpy = vi.spyOn(app.vault.adapter, 'rename');
+      const checkExistsSpy = vi.spyOn(app.vault.adapter, 'exists').mockResolvedValue(false);
+      const statSpy = vi.spyOn(app.vault.adapter, 'stat').mockRejectedValue(new Error('EBUSY'));
+
+      await expect(vaultTransaction.trash('y/a.md')).rejects.toThrow('EBUSY');
+      expect(renameSpy).not.toHaveBeenCalled();
+      checkExistsSpy.mockRestore();
+      statSpy.mockRestore();
+      expect(await read('y/a.md')).toBe('A2');
+
+      await vaultTransaction.rollback();
+      expect(await read('x/a.md')).toBe('A1');
+    });
+
+    it.each(['commit', 'rollback'] as const)('should leave a staging folder that still holds another transaction\'s resource on %s', async (method) => {
+      await app.vault.create('a.md', 'A');
+      await app.vault.create('b.md', 'B');
+      const otherVaultTransaction = new VaultTransaction({ app });
+      await otherVaultTransaction.trash('b.md');
+      const vaultTransaction = new VaultTransaction({ app });
+      await vaultTransaction.trash('a.md');
+
+      await vaultTransaction[method]();
+      expect(await read(`${DEFAULT_STAGING_FOLDER_PATH}/b.md`)).toBe('B');
+
+      await otherVaultTransaction.rollback();
+      expect(await read('b.md')).toBe('B');
+      expect(await exists(DEFAULT_STAGING_FOLDER_PATH)).toBe(false);
+    });
+
+    it('should leave a staging folder that still holds a folder', async () => {
+      await app.vault.adapter.mkdir(DEFAULT_STAGING_FOLDER_PATH);
+      await app.vault.adapter.mkdir(`${DEFAULT_STAGING_FOLDER_PATH}/kept`);
+      await app.vault.create('a.md', 'A');
+      const vaultTransaction = new VaultTransaction({ app });
+      await vaultTransaction.trash('a.md');
+
+      await vaultTransaction.rollback();
+      expect(await exists(`${DEFAULT_STAGING_FOLDER_PATH}/kept`)).toBe(true);
+    });
+
     it('should honor a custom staging folder path', async () => {
       const customStagingFolderPath = '.custom-temp';
       await app.vault.create('a.md', 'A');
