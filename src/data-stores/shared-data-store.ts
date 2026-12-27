@@ -95,7 +95,8 @@ export interface SharedDataStoreOpenParams {
    */
   readonly maxFileBytes?: number;
   /**
-   * Maximum UTF-8 bytes in a reconstructed snapshot before JSON parsing.
+   * Maximum UTF-8 bytes of snapshot JSON parsed in one piece. A larger snapshot is published in several parts, each
+   * within it, which an older library copy cannot read and leaves pending.
    *
    * @default `64000000`
    */

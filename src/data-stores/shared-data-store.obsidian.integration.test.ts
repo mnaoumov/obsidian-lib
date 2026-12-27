@@ -255,6 +255,37 @@ describe('shared data stores in Obsidian', () => {
     expect(result.longest).toBeLessThan(MAX_LARGE_STORE_TASK_IN_MILLISECONDS);
   });
 
+  it('compacts past the snapshot limit and bootstraps another device from the split snapshot', async () => {
+    const result = await evalInObsidian({
+      async callback({ app, lib: { LocalDataStore, SharedDataStore } }) {
+        const storeId = `integration-${window.crypto.randomUUID()}`;
+        const params = { pluginId: 'obsidian-lib-test', storeId, vaultId: app.appId };
+        const writerLocal = await LocalDataStore.open(params);
+        const readerLocal = await LocalDataStore.open({ ...params, vaultId: `${app.appId}-other` });
+        const root = `Plugin data/${params.pluginId}/${storeId}`;
+        try {
+          const shared = { adapter: app.vault.adapter, kind: 'last-write-wins' as const, maxFileBytes: 200_000, maxSnapshotBytes: 500_000, pluginId: params.pluginId, storeId };
+          const writer = await SharedDataStore.open({ ...shared, local: writerLocal });
+          const records = Array.from({ length: 3000 }, (_, index): [string, string] => [`key-${String(index)}`, `"é😀" ${String(index)} `.repeat(40)]);
+          await writer.setMany(records);
+          await writer.compact();
+          const { folders: [deviceFolder = ''] } = await app.vault.adapter.list(`${root}/devices`);
+          const { files } = await app.vault.adapter.list(deviceFolder);
+          const reader = await SharedDataStore.open({ ...shared, local: readerLocal });
+          return {
+            isSame: reader.entries().length === records.length && records.every(([key, value]) => reader.get(key) === value),
+            journalCount: files.filter((path) => path.includes('/log-')).length
+          };
+        } finally {
+          writerLocal.close();
+          readerLocal.close();
+          await app.vault.adapter.rmdir(root, true);
+        }
+      }
+    });
+    expect(result).toEqual({ isSame: true, journalCount: 0 });
+  });
+
   it('coalesces a burst of writes of one key behind a real Web Lock', async () => {
     const result = await evalInObsidian({
       async callback({ app, lib: { LocalDataStore, SharedDataStore } }) {
