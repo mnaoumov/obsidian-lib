@@ -1163,7 +1163,11 @@ class RenameHandler {
   }
 
   private async refreshLinks(): Promise<void> {
-    const fakeOldFile = getFile({ app: this.app, pathOrFile: this.oldPath, shouldIncludeNonExisting: true });
+    const fakeOldFile = getFile({
+      app: this.app,
+      pathOrFile: getBacklinkLookupPath(this.oldPath, this.newPath),
+      shouldIncludeNonExisting: true
+    });
     let oldPathBacklinksMapRefreshed: Map<string, Reference[]>;
     {
       using _registration = registerFiles(this.app, [fakeOldFile]);
@@ -1241,11 +1245,9 @@ class RenameMap {
 
     const settings = this.settingsManager.getSettings();
 
-    await this.renameOwnAttachmentFolderCase();
-    this.abortSignal.throwIfAborted();
-
     const oldFile = getFile({ app: this.app, pathOrFile: this.oldPath, shouldIncludeNonExisting: true });
-    const oldAttachmentFolderPath = await this.getOldAttachmentFolderPath(oldFile);
+    const oldAttachmentFolderPath = await this.renameOwnAttachmentFolderCase(oldFile) ?? await this.getOldAttachmentFolderPath(oldFile);
+    this.abortSignal.throwIfAborted();
 
     const newAttachmentFolderPath = settings.shouldRenameAttachmentFolder
       ? await getAttachmentFolderPath({
@@ -1384,16 +1386,37 @@ class RenameMap {
   }
 
   /**
+   * Finds the folder to rename on an adapter that tells letter case apart. There a folder whose name differs only in case
+   * can belong to another note, so it is looked up by its exact old path.
+   *
+   * @param oldFile - The note as it was at its old path.
+   * @param newAttachmentFolderPath - The attachment folder the note resolves to at its new path.
+   * @returns The folder, or `null` when its files have to be moved one by one: the new path is another folder already, or
+   * differs in more than the case of the last segment.
+   */
+  private async getOldAttachmentFolderToRename(oldFile: TFile, newAttachmentFolderPath: string): Promise<null | TFolder> {
+    const oldAttachmentFolderPath = await this.getOldAttachmentFolderPath(oldFile);
+    const canRename = dirname(oldAttachmentFolderPath) === dirname(newAttachmentFolderPath)
+      && isCaseOnlyRename(oldAttachmentFolderPath, newAttachmentFolderPath)
+      && !getFolderOrNull({ app: this.app, pathOrFolder: newAttachmentFolderPath });
+    return canRename ? getFolderOrNull({ app: this.app, pathOrFolder: oldAttachmentFolderPath }) : null;
+  }
+
+  /**
    * Makes the letter case of the note's own attachment folder follow a case-only rename of the note.
    *
-   * On a case-insensitive adapter the old attachment folder path resolves to the new one, so there is no pair of
-   * folders to move files between. The existing folder is the one the new path resolves to, and it is renamed as a
-   * whole. Only its own name is touched, because its ancestors can be shared with other notes. The files inside
-   * report their own rename events, which are handled like any other.
+   * The folder is renamed as a whole, whether or not the adapter tells letter case apart. On one that does not, the old
+   * folder path resolves to the new one, so there is no pair of folders to move files between. On one that does, moving
+   * the files one by one would leave the old folder behind, empty, beside the new one. Only the folder's own name is
+   * touched, because its ancestors can be shared with other notes. The files inside report their own rename events, which
+   * are handled like any other.
+   *
+   * @param oldFile - The note as it was at its old path.
+   * @returns Where the folder is now, or `null` when it was not renamed.
    */
-  private async renameOwnAttachmentFolderCase(): Promise<void> {
-    if (!isCaseOnlyRename(this.app, this.oldPath, this.newPath) || !this.settingsManager.getSettings().shouldRenameAttachmentFolder) {
-      return;
+  private async renameOwnAttachmentFolderCase(oldFile: TFile): Promise<null | string> {
+    if (!isCaseOnlyRename(this.oldPath, this.newPath) || !this.settingsManager.getSettings().shouldRenameAttachmentFolder) {
+      return null;
     }
 
     const newAttachmentFolderPath = await getAttachmentFolderPath({
@@ -1401,7 +1424,9 @@ class RenameMap {
       context: AttachmentPathContext.RenameNote,
       notePathOrFile: this.newPath
     });
-    const attachmentFolder = getFolderOrNull({ app: this.app, pathOrFolder: newAttachmentFolderPath });
+    const attachmentFolder = getDataAdapterEx(this.app).insensitive
+      ? getFolderOrNull({ app: this.app, pathOrFolder: newAttachmentFolderPath })
+      : await this.getOldAttachmentFolderToRename(oldFile, newAttachmentFolderPath);
     if (
       !attachmentFolder
       || attachmentFolder.name === basename(newAttachmentFolderPath)
@@ -1411,17 +1436,22 @@ class RenameMap {
         path: this.newPath
       })
     ) {
-      return;
+      return null;
     }
 
     this.abortSignal.throwIfAborted();
-    await this.app.fileManager.renameFile(attachmentFolder, join(dirname(attachmentFolder.path), basename(newAttachmentFolderPath)));
+    const renamedAttachmentFolderPath = join(dirname(attachmentFolder.path), basename(newAttachmentFolderPath));
+    await this.app.fileManager.renameFile(attachmentFolder, renamedAttachmentFolderPath);
+    return renamedAttachmentFolderPath;
   }
 
   private async vacateAttachmentPath(oldAttachmentFile: TFile, newAttachmentFilePath: string): Promise<string> {
-    if (isCaseOnlyRename(this.app, oldAttachmentFile.path, newAttachmentFilePath)) {
-      // The path is taken only by the attachment itself, so it is neither a conflict nor unavailable.
-      return newAttachmentFilePath;
+    if (isCaseOnlyRename(oldAttachmentFile.path, newAttachmentFilePath)) {
+      const occupant = getFileOrNull({ app: this.app, pathOrFile: newAttachmentFilePath });
+      if (!occupant || occupant === oldAttachmentFile) {
+        // The path is free, or taken only by the attachment itself, so it is neither a conflict nor unavailable.
+        return newAttachmentFilePath;
+      }
     }
 
     if (this.settingsManager.getSettings().shouldDeleteConflictingAttachments) {
@@ -1638,7 +1668,7 @@ export class RenameDeleteHandlerComponent extends ComponentEx {
     }
 
     const oldCache = this.app.metadataCache.getCache(oldPath) ?? this.app.metadataCache.getCache(newPath);
-    const oldPathBacklinksMap = getBacklinksForFileOrPath(this.app, oldPath).data;
+    const oldPathBacklinksMap = getBacklinksForFileOrPath(this.app, getBacklinkLookupPath(oldPath, newPath)).data;
     addToQueue({
       abortSignal: this.abortSignalComponent.abortSignal,
       operationFunction: (abortSignal) =>
@@ -1752,6 +1782,22 @@ async function didRescueStillUsedAttachment(params: DidRescueStillUsedAttachment
 }
 
 /**
+ * Tells which path to look up the backlinks of a renamed file by.
+ *
+ * It is the old path, where a stand-in for the file is registered for the lookup. Obsidian resolves links without regard
+ * to letter case on every platform, though, so after a case-only rename a link in the old case resolves to the renamed
+ * file and never to the stand-in. The two are one file only on an adapter that does not tell letter case apart, so on
+ * Linux a lookup by the old path finds nothing and the links would keep the old case.
+ *
+ * @param oldPath - The path the file was renamed from.
+ * @param currentPath - The path the file is at.
+ * @returns The path whose backlinks are the links to the renamed file.
+ */
+function getBacklinkLookupPath(oldPath: string, currentPath: string): string {
+  return isCaseOnlyRename(oldPath, currentPath) ? currentPath : oldPath;
+}
+
+/**
  * Builds the key under which a link is remembered while a rename is in flight.
  *
  * The rewrite has to match links captured BEFORE the attachments moved against the links the metadata cache
@@ -1776,19 +1822,18 @@ function getReferenceIdentityKey(reference: Reference): string {
 }
 
 /**
- * Checks whether two paths differ only in letter case on an adapter that does not tell letter case apart, so that both
- * name the same file.
+ * Checks whether two paths differ only in letter case. On an adapter that does not tell letter case apart both name the
+ * same file. On one that does they can name two, so a caller that acts on the new path checks what is there.
  *
  * Such a rename needs no detour through a temporary name: links that still carry the old case keep resolving to the
  * file, so they are found as its backlinks and rewritten in one step.
  *
- * @param app - The Obsidian app instance.
  * @param oldPath - The path before the rename.
  * @param newPath - The path after the rename.
  * @returns Whether the rename changes only the letter case.
  */
-function isCaseOnlyRename(app: App, oldPath: string, newPath: string): boolean {
-  return getDataAdapterEx(app).insensitive && oldPath !== newPath && oldPath.toLowerCase() === newPath.toLowerCase();
+function isCaseOnlyRename(oldPath: string, newPath: string): boolean {
+  return oldPath !== newPath && oldPath.toLowerCase() === newPath.toLowerCase();
 }
 
 /**

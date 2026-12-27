@@ -952,7 +952,8 @@ describe('parseLinks without a markdown parse', () => {
     expect(parseLinks(text).map((link) => link.raw)).toEqual(expectedRaws);
   });
 
-  it('should find the links a markdown parse finds, whatever the string is made of', () => {
+  // Thousands of parses: under two seconds alone, but past the default limit on a loaded machine.
+  it('should find the links a markdown parse finds, whatever the string is made of', { timeout: 60_000 }, () => {
     // The leading link makes the second call parse the text, whatever the text holds.
     const PARSED_PREFIX = '[x](y)\n\n';
     const FRAGMENTS = [

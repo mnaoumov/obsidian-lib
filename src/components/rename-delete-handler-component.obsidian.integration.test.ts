@@ -41,6 +41,13 @@ interface AttachmentRescueResult {
 }
 
 /**
+ * The unofficial part of the data adapter that tells whether it ignores letter case.
+ */
+interface CaseAwareAdapter {
+  readonly insensitive: boolean;
+}
+
+/**
  * Input of a case-only folder rename test.
  */
 interface CaseOnlyRenameInput {
@@ -56,6 +63,22 @@ interface CaseOnlyRenameResult {
   readonly isOldCaseInFileMap: boolean;
   readonly noteContent: string;
   readonly temporaryPaths: readonly string[];
+}
+
+/**
+ * Input of a test that moves a note between two folders whose names differ only in letter case.
+ */
+interface CaseVariantMoveInput {
+  readonly hasConflictingAttachment: boolean;
+  readonly [key: string]: unknown;
+}
+
+/**
+ * Result of a test that moves a note between two folders whose names differ only in letter case.
+ */
+interface CaseVariantMoveResult {
+  readonly filePaths: readonly string[];
+  readonly noteContent: string;
 }
 
 /**
@@ -510,6 +533,116 @@ describe('rename-delete-handler', () => {
       expect(result.folderNames).toEqual(['rdh-case-note-rename/files/ALPHA']);
       expect(result.isOldCaseInFileMap).toBe(false);
       expect(result.noteContent).toBe('![[rdh-case-note-rename/files/ALPHA/one.png]]\n');
+    });
+
+    // Only a case-sensitive file system can hold both folders, so Windows and macOS skip these.
+    it.for([
+      { expectedAttachmentName: 'one.png', hasConflict: false, title: 'create the attachment folder at the new path' },
+      { expectedAttachmentName: 'one 1.png', hasConflict: true, title: 'keep the attachment that is already at the new path' }
+    ])('should $title when a note moves to a folder that differs only in case', async ({ expectedAttachmentName, hasConflict }, context) => {
+      const result = await evalInObsidian<CaseVariantMoveInput, CaseVariantMoveResult | null>({
+        async callback({
+          app,
+          hasConflictingAttachment,
+          lib: {
+            AbortSignalComponent,
+            castTo,
+            CUSTOM_ATTACHMENT_LOCATION_PLUGIN_ID,
+            flushQueue,
+            PluginNoticeComponent,
+            publishPluginApi,
+            RenameDeleteHandlerComponent,
+            useVaultConfig,
+            waitUntil
+          },
+          obsidianModule: { Component }
+        }) {
+          if (castTo<CaseAwareAdapter>(app.vault.adapter).insensitive) {
+            return null;
+          }
+
+          const PLUGIN_ID = 'rdh-case-variant-test';
+          const ROOT = 'rdh-case-variant';
+          const WAIT_TIMEOUT_IN_MILLISECONDS = 12_000;
+          const vaultConfigOverride = await useVaultConfig({ values: { newLinkFormat: 'absolute' } });
+
+          // Obsidian's own `./assets` finds a folder of any case, so only another plugin's resolver asks for a move here.
+          const apiComponent = new Component();
+          apiComponent.load();
+          publishPluginApi({
+            api: {
+              getAvailablePathForAttachments(params: CustomAttachmentPathParams): Promise<string> {
+                const notePath = typeof params.notePathOrFile === 'string' ? params.notePathOrFile : params.notePathOrFile.path;
+                const noteFolderPath = notePath.slice(0, notePath.lastIndexOf('/'));
+                return Promise.resolve(`${noteFolderPath}/assets/${params.attachmentFileBaseName}.${params.attachmentFileExtension}`);
+              },
+              isAttachmentUnitFolder: (): boolean => false
+            },
+            apiVersion: '1.3.0',
+            component: apiComponent,
+            plugin: castTo({ manifest: { id: CUSTOM_ATTACHMENT_LOCATION_PLUGIN_ID } })
+          });
+
+          const handlerComponent = new RenameDeleteHandlerComponent({
+            abortSignalComponent: new AbortSignalComponent(PLUGIN_ID),
+            app,
+            pluginNoticeComponent: new PluginNoticeComponent({ app, pluginName: 'RDH Case Variant Test' }),
+            resourceLockComponent: null,
+            settingsBuilder: (): Partial<RenameDeleteHandlerSettings> => ({
+              isNote: (path: string): boolean => path.endsWith('.md'),
+              shouldHandleRenames: true,
+              shouldRenameAttachmentFolder: true
+            })
+          });
+          handlerComponent.load();
+
+          try {
+            await app.vault.createFolder(`${ROOT}/Box/assets`);
+            await app.vault.createFolder(`${ROOT}/BOX`);
+            await app.vault.createBinary(`${ROOT}/Box/assets/one.png`, new ArrayBuffer(8));
+            if (hasConflictingAttachment) {
+              await app.vault.createFolder(`${ROOT}/BOX/assets`);
+              await app.vault.createBinary(`${ROOT}/BOX/assets/one.png`, new ArrayBuffer(16));
+            }
+            const note = await app.vault.create(`${ROOT}/Box/note.md`, `![[${ROOT}/Box/assets/one.png]]\n`);
+            await waitUntil({
+              message: 'note embed indexed by the metadata cache',
+              predicate: () => (app.metadataCache.getFileCache(note)?.embeds?.length ?? 0) === 1,
+              timeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
+            });
+
+            await app.fileManager.renameFile(note, `${ROOT}/BOX/note.md`);
+            await flushQueue();
+            await flushQueue();
+
+            return {
+              filePaths: app.vault.getFiles().map((file) => file.path).filter((path) => path.startsWith(`${ROOT}/`)).sort(),
+              noteContent: await app.vault.read(note)
+            };
+          } finally {
+            handlerComponent.unload();
+            apiComponent.unload();
+            await vaultConfigOverride.restore();
+            const root = app.vault.getAbstractFileByPath(ROOT);
+            if (root) {
+              await app.vault.delete(root, true);
+            }
+          }
+        },
+        input: { hasConflictingAttachment: hasConflict }
+      });
+
+      if (!result) {
+        context.skip('The file system does not tell letter case apart.');
+        return;
+      }
+
+      expect(result.filePaths).toEqual([
+        ...(hasConflict ? ['rdh-case-variant/BOX/assets/one.png'] : []),
+        `rdh-case-variant/BOX/assets/${expectedAttachmentName}`,
+        'rdh-case-variant/BOX/note.md'
+      ].sort());
+      expect(result.noteContent).toBe(`![[rdh-case-variant/BOX/assets/${expectedAttachmentName}]]\n`);
     });
   });
 
