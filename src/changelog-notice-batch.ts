@@ -17,6 +17,11 @@
  * For one plugin the three buttons share one row. For several, each plugin's line carries its own `What's new`, and one
  * `Close` and one `Don't show again` at the bottom answer for every plugin still listed.
  *
+ * A plugin that updates while a changelog notice is still open joins it: the open notice is replaced by one that lists
+ * its still-listed plugins and the new one. The copy that shows a notice publishes it for that under
+ * `changelogNoticeShownV1`, a wire format like the queue. It is a key of its own rather than a field of the queue's
+ * state, because a copy that does not know the field drops it each time it queues an entry.
+ *
  * The notice only informs, so it hides by itself. The `Updates` section of each plugin's settings tab opens the same
  * changelog later.
  */
@@ -48,7 +53,7 @@ import { addPluginCssClasses } from './plugin/plugin-context.ts';
 export interface ChangelogNoticeBatchEntry {
   /**
    * Whether the entry announces the plugin's own release notes, which {@link openChangelog} then opens. Such an entry
-   * is never replaced by a plain changelog entry of the same plugin.
+   * is never replaced by a plain changelog entry of the same plugin and version.
    *
    * @default `false`
    */
@@ -70,7 +75,7 @@ export interface ChangelogNoticeBatchEntry {
 
   /**
    * The plugin id, which identifies the entry: a plugin queued again replaces its earlier entry, unless only the
-   * earlier one has {@link hasReleaseNotes}.
+   * earlier one has {@link hasReleaseNotes} and both are for the same version.
    */
   readonly pluginId: string;
 
@@ -91,15 +96,37 @@ interface ChangelogNoticeBatchState {
 }
 
 /**
+ * The changelog notice shown last, published by the copy that shows it.
+ */
+interface ShownChangelogNotice {
+  /**
+   * Gets the entries the user can still see.
+   *
+   * @returns The entries, or an empty array once the notice is closed or closing.
+   */
+  readonly getListedEntries: () => readonly ChangelogNoticeBatchEntry[];
+
+  /**
+   * Closes the notice.
+   */
+  readonly hide: () => void;
+}
+
+/**
  * How long the batch waits after the latest queued entry before it shows the notice, so plugins loading one after
  * another at startup share one notice.
  */
 export const CHANGELOG_NOTICE_BATCH_DELAY_IN_MILLISECONDS = 2000;
 
 const CHANGELOG_NOTICE_BATCH_STATE_KEY = 'changelogNoticeBatchV1';
+const CHANGELOG_NOTICE_SHOWN_STATE_KEY = 'changelogNoticeShownV1';
+
+// Read from Obsidian `1.16.2`: `Notice.hide()` adds this class, and the notice leaves the document after its fade-out.
+const CLOSING_NOTICE_CSS_CLASS = 'is-closing';
 
 /**
- * Shows the queued changelog notices now, as one notice, and empties the queue.
+ * Shows the queued changelog notices now, as one notice, and empties the queue. A changelog notice that is still open
+ * is replaced, and the plugins it still lists are listed in the new one.
  *
  * @returns The notice, or `null` when the queue was empty.
  */
@@ -110,10 +137,16 @@ export function flushChangelogNotices(): Notice | null {
     window.clearTimeout(timeoutId);
   }
   stateWrapper.value = { entries: [], timeoutId: null };
-  const sortedEntries = sortEntries(entries);
-  if (sortedEntries.length === 0) {
+  if (entries.length === 0) {
     return null;
   }
+
+  const shownNoticeWrapper = getShownNoticeWrapper();
+  const listedEntries = shownNoticeWrapper.value?.getListedEntries() ?? [];
+  if (listedEntries.length > 0) {
+    shownNoticeWrapper.value?.hide();
+  }
+  const sortedEntries = sortEntries(addEntries(listedEntries, entries));
 
   let notice: Notice | null = null;
   function hideNotice(): void {
@@ -174,15 +207,20 @@ export function flushChangelogNotices(): Notice | null {
     fragmentEl.append(createChangelogNoticeButtons({ buttons: footerButtons, hideNotice }));
   });
 
-  notice = showAutoHideNotice(fragment);
-  return notice;
+  const shownNotice = showAutoHideNotice(fragment);
+  notice = shownNotice;
+  shownNoticeWrapper.value = {
+    getListedEntries: (): readonly ChangelogNoticeBatchEntry[] => isNoticeOpen(shownNotice) ? [...shownEntries] : [],
+    hide: hideNotice
+  };
+  return shownNotice;
 }
 
 /**
  * Queues one plugin's changelog notice, replacing its earlier entry, and restarts the batch delay.
  *
- * An earlier entry that announces the plugin's release notes is kept instead when the new one does not, because its
- * `What's new` leads to the changelog too.
+ * An earlier entry that announces the release notes of the same version is kept instead when the new one does not,
+ * because its `What's new` leads to the changelog too.
  *
  * @param entry - The entry.
  * @returns A function that takes the entry out of the queue again, for a plugin that unloads before the notice
@@ -194,9 +232,8 @@ export function queueChangelogNotice(entry: ChangelogNoticeBatchEntry): () => vo
   if (timeoutId !== null) {
     window.clearTimeout(timeoutId);
   }
-  const releaseNotesEntry = entry.hasReleaseNotes ? undefined : entries.find((queuedEntry) => queuedEntry.pluginId === entry.pluginId && queuedEntry.hasReleaseNotes === true);
   stateWrapper.value = {
-    entries: sortEntries([...entries.filter((queuedEntry) => queuedEntry.pluginId !== entry.pluginId), releaseNotesEntry ?? entry]),
+    entries: sortEntries(addEntries(entries, [entry])),
     timeoutId: window.setTimeout(() => {
       flushChangelogNotices();
     }, CHANGELOG_NOTICE_BATCH_DELAY_IN_MILLISECONDS)
@@ -209,6 +246,18 @@ export function queueChangelogNotice(entry: ChangelogNoticeBatchEntry): () => vo
       entries: currentWrapper.value.entries.filter((queuedEntry) => queuedEntry !== entry)
     };
   };
+}
+
+function addEntries(entries: readonly ChangelogNoticeBatchEntry[], newEntries: readonly ChangelogNoticeBatchEntry[]): readonly ChangelogNoticeBatchEntry[] {
+  const entriesByPluginId = new Map(entries.map((entry) => [entry.pluginId, entry]));
+  for (const newEntry of newEntries) {
+    const earlierEntry = entriesByPluginId.get(newEntry.pluginId);
+    if (earlierEntry?.hasReleaseNotes && !newEntry.hasReleaseNotes && earlierEntry.version === newEntry.version) {
+      continue;
+    }
+    entriesByPluginId.set(newEntry.pluginId, newEntry);
+  }
+  return [...entriesByPluginId.values()];
 }
 
 function compareEntries(a: ChangelogNoticeBatchEntry, b: ChangelogNoticeBatchEntry): number {
@@ -234,6 +283,14 @@ function createChangelogNoticeButtons(params: CreateNoticeButtonsParams): HTMLEl
 
 function getBatchStateWrapper(): ValueWrapper<ChangelogNoticeBatchState> {
   return getObsidianLibState<ChangelogNoticeBatchState>(CHANGELOG_NOTICE_BATCH_STATE_KEY, { entries: [], timeoutId: null });
+}
+
+function getShownNoticeWrapper(): ValueWrapper<null | ShownChangelogNotice> {
+  return getObsidianLibState<null | ShownChangelogNotice>(CHANGELOG_NOTICE_SHOWN_STATE_KEY, null);
+}
+
+function isNoticeOpen(notice: Notice): boolean {
+  return notice.containerEl.isConnected && !notice.containerEl.hasClass(CLOSING_NOTICE_CSS_CLASS);
 }
 
 function sortEntries(entries: readonly ChangelogNoticeBatchEntry[]): ChangelogNoticeBatchEntry[] {

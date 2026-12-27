@@ -3,7 +3,8 @@
  *
  * Drives the batched changelog notice in a real Obsidian: one notice for three plugins, where `What's new`
  * dismisses its own entry and leaves the others in view, and the shared `Don't show again` answers for every plugin
- * still listed and closes the notice.
+ * still listed and closes the notice. A plugin that updates later joins the notice while it is open, and brings back
+ * neither a plugin taken off it nor a notice that was closed.
  *
  * It also runs the two components that queue an entry for one plugin over one real settings component: an update with
  * release notes gives one entry and no modal, whichever component loads first, and only `What's new` opens the notes.
@@ -28,6 +29,12 @@ interface ChangelogNoticeRunResult {
   readonly isShownAfterWhatsNew: boolean;
   readonly opened: string[];
   readonly text: string;
+  readonly textAfterWhatsNew: string;
+}
+
+interface JoinRunResult {
+  readonly textAfterClose: string;
+  readonly textAfterJoin: string;
   readonly textAfterWhatsNew: string;
 }
 
@@ -324,5 +331,89 @@ describe('changelog notice batch', () => {
     expect(result.textAfterWhatsNew).toContain('Changelog test b');
     expect(result.dismissed).toEqual(['b', 'c']);
     expect(result.isShownAfterNeverShowAgain).toBe(false);
+  });
+
+  it('should let a plugin updated later join the notice that is still open', async () => {
+    // Under the transport's ~30s per-closure cap, not at it: five waits of 4 s each.
+    const result = await evalInObsidian({
+      async callback({ lib: { clickElement, flushChangelogNotices, noopAsync, queueChangelogNotice, waitUntil } }): Promise<JoinRunResult> {
+        const WAIT_TIMEOUT_IN_MILLISECONDS = 4000;
+        const NAME_PREFIX = 'Changelog join test';
+
+        function findNotices(): HTMLElement[] {
+          return [...activeDocument.querySelectorAll<HTMLElement>('.notice')].filter((el) => el.textContent.includes(NAME_PREFIX));
+        }
+
+        function getOnlyNotice(): HTMLElement {
+          const [noticeEl, ...otherNotices] = findNotices();
+          if (!noticeEl || otherNotices.length > 0) {
+            throw new Error(`Expected one notice, got ${String(findNotices().length)}.`);
+          }
+          return noticeEl;
+        }
+
+        function update(id: string): void {
+          queueChangelogNotice({
+            neverShowAgain: noopAsync,
+            openChangelog: noopAsync,
+            pluginId: `changelog-join-test-${id}`,
+            pluginName: `${NAME_PREFIX} ${id}`,
+            version: '2.0.0'
+          });
+          flushChangelogNotices();
+        }
+
+        try {
+          update('b');
+          update('a');
+          await waitUntil({ message: 'The replaced notice leaves', predicate: () => findNotices().length === 1, timeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS });
+          const textAfterJoin = getOnlyNotice().textContent;
+
+          const whatsNewButton = [...getOnlyNotice().querySelectorAll('button')].find((el) => el.textContent === 'What\'s new');
+          if (!whatsNewButton) {
+            throw new Error('No What\'s new button.');
+          }
+          // Obsidian slides a new notice in from `translateX(350px)`; a click during the slide misses the button.
+          let lastLeft = NaN;
+          await waitUntil({
+            message: 'The notice finishes sliding in',
+            predicate: () => {
+              const { left } = whatsNewButton.getBoundingClientRect();
+              const isSettled = left === lastLeft;
+              lastLeft = left;
+              return isSettled;
+            },
+            timeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
+          });
+          await clickElement({ element: whatsNewButton });
+          await waitUntil({
+            message: 'What\'s new takes its plugin off the notice',
+            predicate: () => !getOnlyNotice().textContent.includes(`${NAME_PREFIX} a`),
+            timeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
+          });
+          update('c');
+          await waitUntil({ message: 'The replaced notice leaves', predicate: () => findNotices().length === 1, timeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS });
+          const textAfterWhatsNew = getOnlyNotice().textContent;
+
+          // A click on the notice closes it, and the next plugin updates while it still fades out.
+          getOnlyNotice().click();
+          update('d');
+          await waitUntil({ message: 'The closed notice leaves', predicate: () => findNotices().length === 1, timeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS });
+          return { textAfterClose: getOnlyNotice().textContent, textAfterJoin, textAfterWhatsNew };
+        } finally {
+          for (const noticeEl of findNotices()) {
+            noticeEl.click();
+          }
+        }
+      }
+    });
+
+    const FOOTER_TEXT = 'CloseDon\'t show again';
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((id) => `Changelog join test ${id} updated to 2.0.0.What's new`);
+    expect(result).toEqual({
+      textAfterClose: `${String(d)}${FOOTER_TEXT}`,
+      textAfterJoin: `${String(a)}${String(b)}${FOOTER_TEXT}`,
+      textAfterWhatsNew: `${String(b)}${String(c)}${FOOTER_TEXT}`
+    });
   });
 });
