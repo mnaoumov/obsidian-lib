@@ -17,7 +17,6 @@ import type {
   TFolder
 } from 'obsidian';
 
-import { filterInPlace } from '@mnaoumov/typescript-lib/array';
 import { printError } from '@mnaoumov/typescript-lib/error';
 import {
   normalizeOptionalProperties,
@@ -31,10 +30,7 @@ import {
   relative
 } from '@mnaoumov/typescript-lib/path';
 /* v8 ignore start -- Deeply coupled to Obsidian runtime; requires running vault for meaningful testing. */
-import {
-  getDataAdapterEx,
-  InternalPluginName
-} from '@obsidian-typings/obsidian-public-latest/implementations';
+import { getDataAdapterEx } from '@obsidian-typings/obsidian-public-latest/implementations';
 import { t } from 'i18next';
 import {
   FileManager,
@@ -63,7 +59,6 @@ import { getCanvasReferences } from '../canvas.ts';
 import { getObsidianLibDebugger } from '../debug.ts';
 import { waitForPendingLinkUpdates } from '../file-manager.ts';
 import {
-  CANVAS_FILE_EXTENSION,
   getFile,
   getFileOrNull,
   getFolderOrNull,
@@ -73,6 +68,7 @@ import {
   isMarkdownFile,
   isNote
 } from '../file-system.ts';
+import { keepNativeLinkUpdates } from '../link-update-filter.ts';
 import {
   buildBacklinksSnapshot,
   editBacklinksSnapshot,
@@ -84,7 +80,6 @@ import {
   getBacklinksForFileOrPath,
   getBacklinksForFileSafe,
   getReferences,
-  hasBacklinkCachePlugin,
   registerFileCacheForNonExistingFile,
   registerFiles
 } from '../metadata-cache.ts';
@@ -832,27 +827,11 @@ class FileManagerRunAsyncLinkUpdatePatchComponent extends MonkeyAroundComponent 
       return;
     }
 
-    filterInPlace(
-      linkUpdates,
-      (linkUpdate) => {
-        if (settings.isPathIgnored?.(linkUpdate.sourceFile.path)) {
-          getObsidianLibDebugger('RenameDeleteHandler:runAsyncLinkUpdate')(
-            `Roll back to default link update of source file ${linkUpdate.sourceFile.path} as the path is ignored.`
-          );
-          return true;
-        }
-
-        if (settings.isPathIgnored?.(linkUpdate.resolvedFile.path)) {
-          getObsidianLibDebugger('RenameDeleteHandler:runAsyncLinkUpdate')(
-            `Roll back to default link update of resolved file ${linkUpdate.resolvedFile.path} as the path is ignored.`
-          );
-          return true;
-        }
-
-        return this.app.internalPlugins.getEnabledPluginById(InternalPluginName.Canvas) !== null && !hasBacklinkCachePlugin(this.app)
-          && (linkUpdate.sourceFile.extension === CANVAS_FILE_EXTENSION || linkUpdate.resolvedFile.extension === CANVAS_FILE_EXTENSION);
-      }
-    );
+    keepNativeLinkUpdates({
+      app: this.app,
+      isPathIgnored: (path) => settings.isPathIgnored?.(path) ?? false,
+      linkUpdates
+    });
   }
 }
 
