@@ -138,6 +138,23 @@ describe('addAlias', () => {
     await addAlias({ alias: 'existing-alias', app, pathOrFile: 'note.md', resourceLockComponent });
     expect(frontmatter.aliases).toEqual(['existing-alias']);
   });
+
+  it.each<[string, GenericObject, GenericObject]>([
+    ['no property', {}, { aliases: ['One'] }],
+    ['an empty property', { aliases: null }, { aliases: ['One'] }],
+    ['an empty text', { aliases: '' }, { aliases: ['One'] }],
+    ['a list', { aliases: ['First'] }, { aliases: ['First', 'One'] }],
+    ['a single text that contains the alias', { aliases: 'One name' }, { aliases: ['One name', 'One'] }],
+    ['a single text equal to the alias', { aliases: 'One' }, { aliases: 'One' }],
+    ['a single number', { aliases: 2026 }, { aliases: [2026, 'One'] }],
+    ['a key in another case', { Aliases: 'First' }, { Aliases: ['First', 'One'] }]
+  ])('should add an alias to %s', async (_description, frontmatter, expected) => {
+    vi.mocked(parseFrontmatter).mockReturnValue(frontmatter);
+    vi.mocked(getFile).mockReturnValue(strictProxy<TFile>({ basename: 'note', extension: 'md', name: 'note.md', path: 'note.md' }));
+
+    await addAlias({ alias: 'One', app, pathOrFile: 'note.md', resourceLockComponent });
+    expect(frontmatter).toEqual(expected);
+  });
 });
 
 describe('waitForPendingLinkUpdates', () => {
@@ -221,6 +238,19 @@ describe('deleteAlias', () => {
 
     await deleteAlias({ alias: 'only', app, pathOrFile: 'note.md', resourceLockComponent });
     expect(process).toHaveBeenCalled();
+  });
+
+  it.each<[string, GenericObject, GenericObject]>([
+    ['a list', { aliases: ['One', 'Two'] }, { aliases: ['Two'] }],
+    ['a list with nothing else', { aliases: ['One'] }, {}],
+    ['a single text equal to the alias', { aliases: 'One' }, {}],
+    ['a single text that only contains the alias', { aliases: 'One name' }, { aliases: 'One name' }],
+    ['a key in another case', { Aliases: ['One', 'Two'] }, { Aliases: ['Two'] }]
+  ])('should delete an alias from %s', async (_description, frontmatter, expected) => {
+    vi.mocked(parseFrontmatter).mockReturnValue(frontmatter);
+
+    await deleteAlias({ alias: 'One', app, pathOrFile: 'note.md', resourceLockComponent });
+    expect(frontmatter).toEqual(expected);
   });
 
   it('should do nothing when aliases property does not exist', async () => {

@@ -46,6 +46,8 @@ export type FrontmatterFormattingPreserver = (this: void, content: string, newFr
 export interface ObsidianFrontmatter {
   /**
    * An array of aliases for the note.
+   *
+   * A note may also hold a single text value here (`aliases: One name`), which Obsidian reads as one alias, so check the value before using it as an array.
    */
   // eslint-disable-next-line typescript-dev-toolkit/readonly-interface-members -- Alias updates replace or delete this frontmatter property.
   aliases?: string[];

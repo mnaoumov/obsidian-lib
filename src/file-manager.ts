@@ -102,7 +102,8 @@ export interface ProcessFrontmatterParams<CustomFrontmatter = unknown> extends P
    *
    * @param frontmatter - The front matter to modify.
    * @param abortSignal - The abort signal to listen to.
-   * @returns A value that may be `null` to abort the process.
+   * @returns `null` when the front matter cannot be modified YET: the callback is called again, as for a `null` from
+   * {@link ProcessParams.newContentProvider}. To leave the note alone for good, return nothing and modify nothing.
    */
   readonly frontmatterFunction: (frontmatter: CombinedFrontmatter<CustomFrontmatter>, abortSignal: AbortSignal) => Promisable<MaybeReturn<null>>;
 
@@ -112,8 +113,12 @@ export interface ProcessFrontmatterParams<CustomFrontmatter = unknown> extends P
   readonly pathOrFile: PathOrFile;
 }
 
+const ALIASES_KEY = 'aliases';
+
 /**
  * Adds an alias to the front matter of a given file if it does not already exist.
+ *
+ * A single text value (`aliases: One name`), which Obsidian reads as one alias, becomes a list when an alias is added.
  *
  * @param params - The parameters for adding the alias.
  * @returns A {@link Promise} that resolves when the alias has been added.
@@ -142,10 +147,11 @@ export async function addAlias(params: AddAliasParams): Promise<void> {
   await processFrontmatter({
     app,
     frontmatterFunction: (frontmatter) => {
-      frontmatter.aliases ??= [];
+      const key = getAliasesKey(frontmatter);
+      const aliases = toAliasList(frontmatter[key]);
 
-      if (!frontmatter.aliases.includes(alias)) {
-        frontmatter.aliases.push(alias);
+      if (!aliases.includes(alias)) {
+        frontmatter[key] = [...aliases, alias];
       }
     },
     pathOrFile,
@@ -178,14 +184,20 @@ export async function deleteAlias(params: DeleteAliasParams): Promise<void> {
   await processFrontmatter({
     app,
     frontmatterFunction: (frontmatter) => {
-      if (!frontmatter.aliases) {
+      const key = getAliasesKey(frontmatter);
+      const aliases = toAliasList(frontmatter[key]);
+
+      if (!aliases.includes(alias)) {
         return;
       }
 
-      frontmatter.aliases = frontmatter.aliases.filter((a) => a !== alias);
+      const remainingAliases = aliases.filter((a) => a !== alias);
 
-      if (frontmatter.aliases.length === 0) {
-        delete frontmatter.aliases;
+      if (remainingAliases.length === 0) {
+        // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- The key keeps the case the author wrote it in.
+        delete frontmatter[key];
+      } else {
+        frontmatter[key] = remainingAliases;
       }
     },
     pathOrFile,
@@ -262,4 +274,29 @@ export async function waitForPendingLinkUpdates(app: App): Promise<void> {
       timeoutInMilliseconds: TIMEOUT_IN_MILLISECONDS
     }
   });
+}
+
+/**
+ * Finds the key that holds the aliases. Obsidian matches it in any case and reads the first match.
+ *
+ * @param frontmatter - The front matter to search.
+ * @returns The key as written in the note, or `aliases` when the note has none.
+ */
+function getAliasesKey(frontmatter: object): string {
+  return Object.keys(frontmatter).find((key) => key.toLowerCase() === ALIASES_KEY) ?? ALIASES_KEY;
+}
+
+/**
+ * Converts the raw value of the aliases property to a list. A single value of any type is kept as its only item, so
+ * adding an alias never drops what the author wrote.
+ *
+ * @param value - The raw value of the property.
+ * @returns The list of aliases.
+ */
+function toAliasList(value: unknown): unknown[] {
+  if (Array.isArray(value)) {
+    return value;
+  }
+
+  return (value ?? '') === '' ? [] : [value];
 }
