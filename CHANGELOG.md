@@ -1,5 +1,30 @@
 # CHANGELOG
 
+## 15.3.0
+
+This release has 3 new features, 5 fixes and 4 improvements. 1 maintenance commit (tests, build, CI, refactoring, dependencies) is not listed.
+
+### New
+
+- **data-stores:** write and read a large shared store in time slices
+- **changelog-notice:** let a plugin updated later join the open notice
+- **notices:** hide informative notices by themselves
+
+### Fixed
+
+- **data-stores:** split a snapshot past the byte limit
+- **embeddable-editor:** run `onEnter` when a transaction interrupts Enter on Android
+- **vault-transaction:** never delete a staged note on a failed lookup
+- **file-manager:** add and delete aliases on a single text value
+- **file-explorer-root-menu:** hide `Make a copy` from the vault root again
+
+### Improved
+
+- **data-stores:** skip unchanged history of a relocated store
+- **parse-link:** parse markdown only when it could hold a link
+- **data-stores:** open a large store without blocking
+- **data-stores:** skip unchanged journal segments when synchronizing
+
 ## 15.2.0
 
 This release has 2 new features, 6 fixes and 2 documentation changes. 5 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
