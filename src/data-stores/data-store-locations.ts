@@ -5,7 +5,10 @@
 
 import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 
-import type { DataStoreTransportConstructorParams } from './data-store-transport.ts';
+import type {
+  DataStoreTransportConstructorParams,
+  DataStoreVerifiedCopy
+} from './data-store-transport.ts';
 
 import { DataStoreTransport } from './data-store-transport.ts';
 
@@ -61,6 +64,11 @@ export class DataStoreLocations {
   private locations: DataStoreLocation[];
 
   /**
+   * What the last copy between each pair of roots verified, so an unchanged history is not read again.
+   */
+  private readonly verifiedCopies = new Map<string, Map<string, DataStoreVerifiedCopy>>();
+
+  /**
    * Creates a coordinator without adapter calls.
    *
    * @param params - Permanent discovery anchor and store identity.
@@ -69,6 +77,13 @@ export class DataStoreLocations {
     this.anchor = new DataStoreTransport(params);
     this.initial = { folder: params.folder ?? 'Plugin data', format: params.format ?? 'markdown' };
     this.locations = [this.initial];
+  }
+
+  /**
+   * Makes the next {@link DataStoreLocations.refresh} read and compare the whole history again.
+   */
+  public forgetVerifiedCopies(): void {
+    this.verifiedCopies.clear();
   }
 
   /**
@@ -101,7 +116,7 @@ export class DataStoreLocations {
       for (const source of locations.slice(0, locations.indexOf(location))) {
         const transport = this.createTransport(source);
         if (transport.root !== target.root) {
-          await transport.copyHistoryTo(target);
+          await transport.copyHistoryTo(target, this.getVerifiedCopies(transport.root, target.root));
         }
       }
     }
@@ -158,6 +173,17 @@ export class DataStoreLocations {
 
   private createTransport(location: DataStoreLocation): DataStoreTransport {
     return new DataStoreTransport({ ...this.params, folder: location.folder, format: location.format ?? 'markdown' });
+  }
+
+  private getVerifiedCopies(sourceRoot: string, targetRoot: string): Map<string, DataStoreVerifiedCopy> {
+    // A root is a safe vault path, which never holds a colon.
+    const key = `${sourceRoot}:${targetRoot}`;
+    let copies = this.verifiedCopies.get(key);
+    if (!copies) {
+      copies = new Map();
+      this.verifiedCopies.set(key, copies);
+    }
+    return copies;
   }
 
   /**

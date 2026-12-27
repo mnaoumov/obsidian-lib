@@ -1130,6 +1130,8 @@ describe('SharedDataStore', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECON
       readonly files: Map<string, string>;
       // Paths of the journal segments read since the last call.
       readonly takeLogReads: () => string[];
+      // Paths of every file read since the last call.
+      readonly takeReads: () => string[];
       readonly touch: (path: string) => void;
     }
 
@@ -1161,14 +1163,16 @@ describe('SharedDataStore', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECON
           await base.write(path, value);
         }
       });
+      function takeReads(): string[] {
+        const taken = reads;
+        reads = [];
+        return taken;
+      }
       return {
         adapter,
         files,
-        takeLogReads(): string[] {
-          const logReads = reads.filter((path) => path.includes('/log-'));
-          reads = [];
-          return logReads;
-        },
+        takeLogReads: () => takeReads().filter((path) => path.includes('/log-')),
+        takeReads,
         touch(path): void {
           times.set(path, time++);
         }
@@ -1305,6 +1309,135 @@ describe('SharedDataStore', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECON
       expect(logPaths(disk)).toHaveLength(1);
       const reader = await openDevice(disk.files, { adapter: disk.adapter });
       expect(reader.entries()).toEqual([['a', { count: 1 }], ['b', 1]]);
+    });
+
+    describe('of a relocated store', () => {
+      interface RelocatedStore {
+        readonly disk: Disk;
+        readonly local: LocalDataStore;
+        readonly store: SharedDataStore;
+      }
+
+      function historyReads(disk: Disk): string[] {
+        return disk.takeReads().filter((path) => /\/(?:log|snapshot)-/.test(path));
+      }
+
+      function pathsUnder(disk: Disk, folder: string, part: string): string[] {
+        return [...disk.files.keys()].filter((path) => path.startsWith(`${folder}/`) && path.includes(part)).sort();
+      }
+
+      function toCopyPath(path: string): string {
+        return path.replace('Plugin data/', 'Moved/');
+      }
+
+      // The old root holds a snapshot and sealed segments, all copied and merged.
+      async function openRelocated(): Promise<RelocatedStore> {
+        const disk = createDisk();
+        const local = await openLocal();
+        const store = await openDevice(disk.files, { adapter: disk.adapter, local });
+        await store.set('compacted', 1);
+        await store.compact();
+        await writeSegments(store);
+        await store.relocate({ folder: 'Moved', format: 'json' });
+        await store.synchronize();
+        disk.takeReads();
+        return { disk, local, store };
+      }
+
+      it('are not read by a synchronize that finds nothing new', async () => {
+        const { disk, store } = await openRelocated();
+        expect(pathsUnder(disk, 'Moved', '/log-')).toHaveLength(BATCH_COUNT);
+        await store.synchronize();
+        // Only the transition record and this device's acknowledgement.
+        expect(disk.takeReads()).toEqual([expect.stringContaining('/locations-v1/'), expect.stringContaining('/have.json')]);
+      });
+
+      it('are read again when the source or the copy changed, and only those', async () => {
+        const { disk, store } = await openRelocated();
+        const [source = ''] = pathsUnder(disk, 'Plugin data', '/log-');
+        const copy = toCopyPath(source);
+        for (const path of [source, copy]) {
+          disk.touch(path);
+          await store.synchronize();
+          expect(new Set(historyReads(disk))).toEqual(new Set([copy, source]));
+          await store.synchronize();
+          expect(historyReads(disk)).toEqual([]);
+        }
+        const [chunk = ''] = pathsUnder(disk, 'Plugin data', '-manifest-0');
+        disk.files.set(toCopyPath(chunk), 'different bytes');
+        await expect(store.synchronize()).rejects.toThrow('Conflicting immutable');
+      });
+
+      it('are copied again when the copy is gone', async () => {
+        const { disk, store } = await openRelocated();
+        const [copy = ''] = pathsUnder(disk, 'Moved', '/log-');
+        const text = disk.files.get(copy);
+        disk.files.delete(copy);
+        await store.synchronize();
+        expect(disk.files.get(copy)).toBe(text);
+      });
+
+      it('are not read again after the copy grew longer than its source', async () => {
+        const { disk, store } = await openRelocated();
+        await store.set('small', 1);
+        await store.relocate({ folder: 'Third' });
+        await store.set('smaller', 2);
+        const [source = ''] = pathsUnder(disk, 'Moved', '/log-').slice(-1);
+        const copy = source.replace('Moved/', 'Third/');
+        expect(disk.files.get(copy)?.length).toBeGreaterThan(disk.files.get(source)?.length ?? 0);
+        await store.synchronize();
+        disk.takeReads();
+        await store.synchronize();
+        expect(historyReads(disk)).toEqual([]);
+      });
+
+      it('are all read again after a failure', async () => {
+        const { disk, local, store } = await openRelocated();
+        vi.spyOn(local, 'commit').mockRejectedValueOnce(new Error('Disk full'));
+        await expect(store.synchronize()).rejects.toThrow('Disk full');
+        disk.takeReads();
+        await store.synchronize();
+        const sources = [...pathsUnder(disk, 'Plugin data', '/log-'), ...pathsUnder(disk, 'Plugin data', '/snapshot-')];
+        expect(historyReads(disk)).toEqual(expect.arrayContaining([...sources, ...sources.map((path) => toCopyPath(path))]));
+      });
+
+      it('are looked at again while incomplete, and copied once complete', async () => {
+        const { disk, store } = await openRelocated();
+        const source = createDisk();
+        const other = await openDevice(source.files, { adapter: source.adapter });
+        await other.set('snapshot', 1);
+        await other.compact();
+        await other.set('log', 2);
+        const [log = ''] = pathsUnder(source, 'Plugin data', '/log-');
+        const [chunk = ''] = pathsUnder(source, 'Plugin data', '-manifest-0');
+        for (const [path, text] of source.files) {
+          disk.files.set(path, path === log || path === chunk ? text.slice(0, -1) : text);
+        }
+        await store.synchronize();
+        disk.takeReads();
+        await store.synchronize();
+        expect(historyReads(disk)).toEqual(expect.arrayContaining([chunk, log]));
+        expect(store.get('snapshot')).toBeUndefined();
+        for (const path of [log, chunk]) {
+          disk.files.set(path, source.files.get(path) ?? '');
+        }
+        await store.synchronize();
+        expect([store.get('snapshot'), store.get('log')]).toEqual([1, 2]);
+        expect(disk.files.get(toCopyPath(chunk))).toBe(source.files.get(chunk));
+        disk.takeReads();
+        await store.synchronize();
+        expect(historyReads(disk)).toEqual([]);
+      });
+
+      it('need no read after their source is gone', async () => {
+        const { disk, store } = await openRelocated();
+        for (const path of pathsUnder(disk, 'Plugin data', '/log-')) {
+          disk.files.delete(path);
+        }
+        await store.synchronize();
+        expect(historyReads(disk)).toEqual([]);
+        expect(store.entries()).toHaveLength(BATCH_COUNT + 1);
+      });
     });
   });
 
