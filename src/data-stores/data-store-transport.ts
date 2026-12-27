@@ -14,6 +14,7 @@ import {
   isFileSystemTimeoutError,
   retryOnFileSystemTimeout
 } from '../file-system-timeout.ts';
+import { forEachInTimeSlices } from './time-slices.ts';
 
 const DEFAULT_MAX_FILE_BYTES = 1_000_000;
 const MIN_FILE_BYTES = 256;
@@ -21,9 +22,18 @@ const MAX_FILE_BYTES = 4_000_000;
 const MAX_SNAPSHOT_BYTES = 64_000_000;
 const DOCUMENT_PREFIX = '```json\n';
 const DOCUMENT_SUFFIX = '\n```\n';
-const BISECTION_DIVISOR = 2;
 const HEX_RADIX = 16;
 const HEX_BYTE_LENGTH = 2;
+const MAX_ONE_BYTE_CODE_POINT = 0x7F;
+const MAX_TWO_BYTE_CODE_POINT = 0x7_FF;
+const MAX_THREE_BYTE_CODE_POINT = 0xFF_FF;
+const QUOTE_CODE_POINT = 0x22;
+const BACKSLASH_CODE_POINT = 0x5C;
+const ESCAPED_BYTES = 2;
+const TWO_BYTES = 2;
+const THREE_BYTES = 3;
+const SURROGATE_PAIR_BYTES = 4;
+const SURROGATE_PAIR_LENGTH = 2;
 const JOURNAL_SEGMENT_REG_EXP = /\/log-\d+\.(?:md|json)$/;
 
 /**
@@ -472,33 +482,14 @@ export class DataStoreTransport {
   /**
    * Publishes bounded immutable chunks before their manifest. Readers verify delivery completeness.
    *
+   * The payload is serialized and cut in time slices, each element of its top-level arrays on its own, so a large one
+   * never holds the main thread. It must not change until the call resolves.
+   *
    * @param params - Unique base path and snapshot payload.
    * @returns A promise that resolves when the manifest has been published.
    */
   public async writeSnapshot(params: DataStoreTransportWriteSnapshotParams): Promise<void> {
-    const payload = JSON.stringify(params.payload);
-    if (payload === undefined) {
-      throw new Error('Snapshot must be JSON-compatible');
-    }
-    if (new TextEncoder().encode(payload).length > this.maxSnapshotBytes) {
-      throw new Error('Data-store snapshot exceeds decoded byte limit');
-    }
-    const chunks: string[] = [];
-    let offset = 0;
-    while (offset < payload.length) {
-      let low = 1;
-      let high = Math.min(payload.length - offset, this.maxFileBytes);
-      while (low < high) {
-        const middle = Math.ceil((low + high) / BISECTION_DIVISOR);
-        if (this.fits(payload.slice(offset, offset + middle))) {
-          low = middle;
-        } else {
-          high = middle - 1;
-        }
-      }
-      chunks.push(payload.slice(offset, offset + low));
-      offset += low;
-    }
+    const chunks = await this.cutSnapshot(params.payload);
     const hashes: string[] = [];
     for (const chunk of chunks) {
       hashes.push(await digest(chunk));
@@ -600,6 +591,50 @@ export class DataStoreTransport {
     }
     await target.adapter.write(destination, text);
     return true;
+  }
+
+  /**
+   * Serializes a payload and cuts it into chunks whose documents fill the file limit without passing it.
+   *
+   * @param payload - JSON-compatible snapshot.
+   * @returns The chunks, whose concatenation is the payload's JSON.
+   */
+  private async cutSnapshot(payload: unknown): Promise<string[]> {
+    const chunks: string[] = [];
+    const maxChunkBytes = this.maxFileBytes - this.measure('');
+    let parts: string[] = [];
+    let chunkBytes = 0;
+    let snapshotBytes = 0;
+
+    const closeChunk = (): void => {
+      const chunk = parts.join('');
+      snapshotBytes += measureText(chunk);
+      if (snapshotBytes > this.maxSnapshotBytes) {
+        throw new Error('Data-store snapshot exceeds decoded byte limit');
+      }
+      chunks.push(chunk);
+      parts = [];
+      chunkBytes = 0;
+    };
+
+    await forEachInTimeSlices(stringifyInPieces(payload), (piece) => {
+      let partStart = 0;
+      let index = 0;
+      while (index < piece.length) {
+        const bytes = measureEscapedCodePoint(ensureNonNullable(piece.codePointAt(index)));
+        if (chunkBytes + bytes > maxChunkBytes) {
+          parts.push(piece.slice(partStart, index));
+          closeChunk();
+          partStart = index;
+        }
+        chunkBytes += bytes;
+        // A pair stays whole: each half alone would be stored as an escape and hashed as a replacement character.
+        index += bytes === SURROGATE_PAIR_BYTES ? SURROGATE_PAIR_LENGTH : 1;
+      }
+      parts.push(piece.slice(partStart));
+    });
+    closeChunk();
+    return chunks;
   }
 
   private encode(value: unknown, isJson = this.extension === '.json'): string {
@@ -752,10 +787,68 @@ function isSafeVaultPath(path: string): boolean {
   return path.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..' && !/[<>:"\\|?*\p{Control}]|[. ]$/u.test(part));
 }
 
+/**
+ * Counts the bytes one character of JSON text takes once that text is itself stored as a JSON string.
+ *
+ * `JSON.stringify` escapes control characters and lone surrogates, so its output holds neither, and the only
+ * characters escaped a second time are the quote and the backslash.
+ *
+ * @param codePoint - The character's code point.
+ * @returns UTF-8 bytes, escape included.
+ */
+function measureEscapedCodePoint(codePoint: number): number {
+  if (codePoint <= MAX_ONE_BYTE_CODE_POINT) {
+    return codePoint === QUOTE_CODE_POINT || codePoint === BACKSLASH_CODE_POINT ? ESCAPED_BYTES : 1;
+  }
+  if (codePoint <= MAX_TWO_BYTE_CODE_POINT) {
+    return TWO_BYTES;
+  }
+  return codePoint <= MAX_THREE_BYTE_CODE_POINT ? THREE_BYTES : SURROGATE_PAIR_BYTES;
+}
+
 function measureText(text: string): number {
   return new TextEncoder().encode(text).length;
 }
 
 async function retry<T>(verb: string, path: string, operationFunction: () => Promise<T>): Promise<T> {
   return await retryOnFileSystemTimeout({ operationFunction, operationName: `${verb} '${path}'` });
+}
+
+/**
+ * Splits `JSON.stringify` of a snapshot into pieces, so no single call serializes the whole store.
+ *
+ * @param value - JSON-compatible payload.
+ * @yields {string} Pieces whose concatenation is what `JSON.stringify(value)` answers: every element of an array directly
+ *   inside the payload is one, and so is every other member.
+ */
+function* stringifyInPieces(value: unknown): Generator<string, void> {
+  if (Object.prototype.toString.call(value) !== '[object Object]' || 'toJSON' in (value as object)) {
+    const json = JSON.stringify(value);
+    if (json === undefined) {
+      throw new Error('Snapshot must be JSON-compatible');
+    }
+    yield json;
+    return;
+  }
+  yield '{';
+  let separator = '';
+  for (const [key, member] of Object.entries(value as object)) {
+    if (Array.isArray(member)) {
+      yield `${separator}${JSON.stringify(key)}:[`;
+      let elementSeparator = '';
+      for (const element of member) {
+        yield `${elementSeparator}${JSON.stringify(element) ?? 'null'}`;
+        elementSeparator = ',';
+      }
+      yield ']';
+    } else {
+      const json = JSON.stringify(member);
+      if (json === undefined) {
+        continue;
+      }
+      yield `${separator}${JSON.stringify(key)}:${json}`;
+    }
+    separator = ',';
+  }
+  yield '}';
 }

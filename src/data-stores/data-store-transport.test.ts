@@ -20,6 +20,10 @@ import { DataStoreTransport } from './data-store-transport.ts';
 
 type AdapterMethodName = 'list' | 'mkdir' | 'read' | 'remove' | 'stat' | 'write';
 
+interface JsonDocument {
+  readonly payload: string;
+}
+
 const ROOT = 'Plugin data/test/store';
 const LOG_PATH = `${ROOT}/devices/one/log-1.md`;
 // The waits between five attempts: 0.5, 1, 2 and 4 seconds.
@@ -145,6 +149,59 @@ describe('DataStoreTransport on a path the disk cannot look up', () => {
     await expect(transport.read(LOG_PATH)).rejects.toThrow('EACCES');
     vi.spyOn(files, 'delete').mockReturnValue(false);
     await expect(transport.remove(LOG_PATH)).rejects.toThrow('EACCES');
+  });
+});
+
+describe('DataStoreTransport.writeSnapshot', () => {
+  const MAX_FILE_BYTES = 256;
+  // `JSON.stringify` escapes both, so neither reaches a chunk as it is.
+  const CONTROL_CHARACTER = String.fromCodePoint(1);
+  const LONE_SURROGATE = String.fromCodePoint(0xD8_3D);
+
+  function getChunks(format: 'json' | 'markdown'): string[] {
+    const chunks: string[] = [];
+    for (let index = 0;; index++) {
+      const text = files.get(`${ROOT}/snapshot-${String(index)}.${format === 'json' ? 'json' : 'md'}`);
+      if (text === undefined) {
+        return chunks;
+      }
+      expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(MAX_FILE_BYTES);
+      chunks.push(format === 'json' ? (JSON.parse(text) as JsonDocument).payload : JSON.parse(text.slice('```json\n'.length, -'\n```\n'.length)) as string);
+    }
+  }
+
+  it.each(['json', 'markdown'] as const)('should fill every %s chunk up to the file limit, escapes included', async (format) => {
+    // A manifest of many hashes would not fit the smallest limit, so the payload stays within three chunks.
+    const text = `say "hi" \\ \n ${CONTROL_CHARACTER}`;
+    const letters = 'é€😀'.repeat(30);
+    const payload: unknown = { entries: [{ text }, undefined, letters, LONE_SURROGATE], format: 1, missing: undefined, nested: { list: [1, 2] } };
+    const stored = JSON.stringify({ entries: [{ text }, null, letters, LONE_SURROGATE], format: 1, nested: { list: [1, 2] } });
+    const bounded = new DataStoreTransport({ adapter: createAdapter(), format, maxFileBytes: MAX_FILE_BYTES, pluginId: 'test', storeId: 'store' });
+    await bounded.writeSnapshot({ base: `${ROOT}/snapshot`, payload });
+    const chunks = getChunks(format);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.join('')).toBe(stored);
+    for (const [index, chunk] of chunks.entries()) {
+      // Encoding replaces half of a split pair, so the chunk would not come back.
+      expect(new TextDecoder().decode(new TextEncoder().encode(chunk))).toBe(chunk);
+      const [next] = chunks[index + 1] ?? '';
+      expect(next === undefined || !bounded.fits(chunk + next)).toBe(true);
+    }
+  });
+
+  it('should read back a payload with no array, an empty one, and one that serializes itself', async () => {
+    const payloads: [unknown, unknown][] = [[{ a: 1 }, { a: 1 }], [{}, {}], [{ b: [] }, { b: [] }], [{ toJSON: (): string => 'own' }, 'own']];
+    for (const [index, [payload, expected]] of payloads.entries()) {
+      const base = `${ROOT}/snapshot-${String(index)}`;
+      await transport.writeSnapshot({ base, payload });
+      await expect(transport.readSnapshot(`${base}.md`)).resolves.toEqual(expected);
+    }
+  });
+
+  it('should write nothing when the payload passes the snapshot limit', async () => {
+    const bounded = new DataStoreTransport({ adapter: createAdapter(), maxFileBytes: MAX_FILE_BYTES, maxSnapshotBytes: 1000, pluginId: 'test', storeId: 'store' });
+    await expect(bounded.writeSnapshot({ base: `${ROOT}/snapshot`, payload: { entries: ['x'.repeat(1000)] } })).rejects.toThrow('decoded byte limit');
+    expect(files.size).toBe(0);
   });
 });
 

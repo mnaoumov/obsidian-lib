@@ -896,6 +896,38 @@ describe('SharedDataStore', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECON
       expect(store.get('key-7')).toEqual({ heading: -7 });
     }, LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECONDS * 2);
 
+    it('imports with sync on by measuring each record once, filling each segment up to the file limit', async () => {
+      const files = new Map<string, string>();
+      const store = await openDevice(files, { maxFileBytes: 4000 });
+      await store.set('first', 'é"');
+      const measure = vi.spyOn(DataStoreTransport.prototype, 'measure');
+      const entries = Array.from({ length: 300 }, (_, index): [string, string] => [`key-${String(index)}`, 'é"'.repeat(index % 7)]);
+      await store.setMany(entries);
+      // One for each record, one for the empty document and one for the open segment.
+      expect(measure).toHaveBeenCalledTimes(302);
+      measure.mockRestore();
+      const sizes = [...files].filter(([path]) => path.includes('/log-')).map(([, text]) => new TextEncoder().encode(text).length);
+      expect(sizes.length).toBeGreaterThan(5);
+      expect(Math.max(...sizes)).toBeLessThanOrEqual(4000);
+      // A record takes less than 250 bytes, so every segment but the last holds as many as fit.
+      expect(sizes.filter((size) => size < 3750).length).toBeLessThanOrEqual(1);
+      const reader = await openDevice(files);
+      expect(new Map(reader.entries())).toEqual(new Map([['first', 'é"'], ...entries]));
+    });
+
+    it('starts a new segment after writes that never reached the journal', async () => {
+      const files = new Map<string, string>();
+      const store = await openDevice(files);
+      await store.set('a', 1);
+      await store.setSyncEnabled(false);
+      await store.set('b', 2);
+      await store.setSyncEnabled(true);
+      await store.set('c', 3);
+      expect([...files.keys()].filter((path) => path.includes('/log-')).map((path) => path.split('/').at(-1))).toEqual(['log-1.md', 'log-3.md']);
+      const reader = await openDevice(files);
+      expect(reader.entries()).toEqual([['a', 1], ['b', 2], ['c', 3]]);
+    });
+
     it('joins another connection commit and reloads after a copy that writes no commit id', async () => {
       const local = await openLocal();
       const first = await openDevice(new Map(), { isSyncEnabled: false, local });
@@ -1108,6 +1140,17 @@ describe('SharedDataStore', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECON
       expect(seen.length).toBeGreaterThan(2);
       expect(seen.every((entries) => entries.length === 2)).toBe(true);
       expect(store.entries()).toEqual([['a', 1], ['b', 2]]);
+    });
+
+    it.each(['last-write-wins', 'observed-remove-set'] as const)('reads every entry of a %s store in slices as it was at the call', async (kind) => {
+      const store = await openDevice(new Map(), { isSyncEnabled: false, kind });
+      await store.setMany([['c', true], ['a', true], ['b', true]]);
+      await store.delete('b');
+      const entries = store.entries();
+      const read = store.entriesInTimeSlices();
+      await store.set('d', true);
+      expect(await read).toEqual(entries);
+      expect(await store.entriesInTimeSlices()).toEqual([['a', true], ['c', true], ['d', true]]);
     });
 
     it('refuses a checkpoint holding an invalid operation', async () => {

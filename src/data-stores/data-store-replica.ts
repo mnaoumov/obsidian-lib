@@ -9,6 +9,7 @@ import type { JsonValue } from 'type-fest';
 import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 
 import { cloneDataStoreValue } from './data-store-value-clone.ts';
+import { forEachInTimeSlices } from './time-slices.ts';
 
 /**
  * A store fixes its merge rule for its entire lifetime and schema version.
@@ -161,9 +162,24 @@ export class DataStoreReplica {
       const keys = new Set(this.activeAdditions().map((operation) => operation.key));
       return [...keys].sort().map((key) => [key, true]);
     }
-    return [...this.registers.values()].filter((operation) => !operation.deleted)
-      .sort((first, second) => first.key.localeCompare(second.key))
-      .map((operation) => [operation.key, cloneDataStoreValue(operation.value)]);
+    return this.visibleRegisters().map((operation) => [operation.key, cloneDataStoreValue(operation.value)]);
+  }
+
+  /**
+   * Reads what {@link DataStoreReplica.entries} reads, copying the values in time slices.
+   *
+   * @returns The pairs as they were when this was called, whatever is joined meanwhile.
+   */
+  public async entriesInTimeSlices(): Promise<[string, unknown][]> {
+    if (this.kind === 'observed-remove-set') {
+      // Members carry no value to copy.
+      return this.entries();
+    }
+    const entries: [string, unknown][] = [];
+    await forEachInTimeSlices(this.visibleRegisters(), (operation) => {
+      entries.push([operation.key, cloneDataStoreValue(operation.value)]);
+    });
+    return entries;
   }
 
   /**
@@ -172,7 +188,7 @@ export class DataStoreReplica {
    * @returns Deterministically ordered operations sufficient to reconstruct this state.
    */
   public export(): DataStoreOperation[] {
-    return [...this.registers.values(), ...this.activeAdditions(), ...this.removals.values()]
+    return this.heldOperations()
       .sort((first, second) => tag(first).localeCompare(tag(second))).map((operation) => cloneDataStoreValue(operation));
   }
 
@@ -188,6 +204,17 @@ export class DataStoreReplica {
     }
     const operation = this.registers.get(key);
     return operation && !operation.deleted ? cloneDataStoreValue(operation.value) : undefined;
+  }
+
+  /**
+   * Lists what {@link DataStoreReplica.export} exports, in no particular order and without copying anything, so a large
+   * store can be written out in slices. A later join replaces an operation and never changes one, so the list stays the
+   * state of this moment.
+   *
+   * @returns The operations the replica itself holds. Only read them.
+   */
+  public heldOperations(): DataStoreOperation[] {
+    return [...this.registers.values(), ...this.activeAdditions(), ...this.removals.values()];
   }
 
   /**
@@ -274,6 +301,11 @@ export class DataStoreReplica {
     // Re-inserting keeps the map in revision order, which nothing relies on, but keeps it from holding stale order.
     this.changedRevisions.delete(key);
     this.changedRevisions.set(key, this._revision);
+  }
+
+  private visibleRegisters(): DataStoreOperation[] {
+    return [...this.registers.values()].filter((operation) => !operation.deleted)
+      .sort((first, second) => first.key.localeCompare(second.key));
   }
 
   private wins(next: DataStoreOperation, previous: DataStoreOperation): boolean {

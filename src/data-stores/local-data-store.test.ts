@@ -78,6 +78,52 @@ describe('LocalDataStore', () => {
     store.close();
   });
 
+  describe('a commit in time slices', () => {
+    async function openSliced(): Promise<LocalDataStore> {
+      const store = await LocalDataStore.open({ factory: new IDBFactory(), pluginId: 'plugin', storeId: 'cache', vaultId: 'vault' });
+      await store.commit({ entries: [['old', 1]] });
+      // Each reading is 4 ms later, so a slice ends at its third record.
+      let now = 0;
+      vi.spyOn(performance, 'now').mockImplementation(() => {
+        now += 4;
+        return now;
+      });
+      return store;
+    }
+
+    it('lets other tasks run between slices and commits every record at once', async () => {
+      const store = await openSliced();
+      const entries = Array.from({ length: 10 }, (_, index): [string, number] => [`key-${String(index)}`, index]);
+      const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+      const commit = store.commit({ entries, removedKeys: ['old'], shouldWriteInTimeSlices: true });
+      expect(put).toHaveBeenCalledTimes(3);
+      // Queued behind the open transaction, so it sees all of the commit or none of it.
+      const read = store.entries();
+      await commit;
+      expect(put).toHaveBeenCalledTimes(10);
+      expect(await read).toEqual(entries);
+      expect(await store.entries()).toEqual(entries);
+      store.close();
+    });
+
+    it('keeps every previous record when a later slice fails', async () => {
+      const store = await openSliced();
+      const entries: [string, unknown][] = [['a', 1], ['b', 2], ['c', 3], ['d', 4], ['bad', (): number => 1]];
+      await expect(store.commit({ entries, removedKeys: ['old'], shouldWriteInTimeSlices: true })).rejects.toThrow('transaction failed');
+      expect(await store.entries()).toEqual([['old', 1]]);
+      store.close();
+    });
+
+    it('writes everything before the call returns unless asked for slices', async () => {
+      const store = await openSliced();
+      const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+      const commit = store.commit({ entries: Array.from({ length: 10 }, (_, index) => [`key-${String(index)}`, index]) });
+      expect(put).toHaveBeenCalledTimes(10);
+      await commit;
+      store.close();
+    });
+  });
+
   it('clears and reseeds a store in one transaction, durably and only for that store', async () => {
     const factory = new IDBFactory();
     const params = { factory, pluginId: 'plugin', storeId: 'cache', vaultId: 'vault' };

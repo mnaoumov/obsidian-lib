@@ -4,6 +4,10 @@
  * Record-based device-local persistence, isolated by vault, plugin and store.
  */
 
+import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
+
+import { TIME_SLICE_IN_MILLISECONDS } from './time-slices.ts';
+
 /**
  * Why a {@link LocalDataStore} connection stopped accepting operations.
  */
@@ -55,6 +59,14 @@ export interface LocalDataStoreCommitParams {
    * @default `false`
    */
   readonly shouldClear?: boolean;
+  /**
+   * Writes the entries in slices of about 10 ms with other tasks running between them, still in the one transaction, so
+   * a large commit stays atomic without holding the main thread. IndexedDB copies each value when its slice is written,
+   * so the values must not change until the commit resolves.
+   *
+   * @default `false`, which copies every value before the call returns.
+   */
+  readonly shouldWriteInTimeSlices?: boolean;
 }
 
 /**
@@ -183,16 +195,38 @@ export class LocalDataStore {
    * @returns A promise that resolves only after all changes commit.
    */
   public async commit(params: LocalDataStoreCommitParams): Promise<void> {
-    await this.run('readwrite', (store) => {
+    const sliceMilliseconds = params.shouldWriteInTimeSlices ? TIME_SLICE_IN_MILLISECONDS : Infinity;
+    await this.run('readwrite', (store, fail) => {
+      let index = 0;
+
+      function writeSlice(): void {
+        const sliceStart = performance.now();
+        while (index < params.entries.length) {
+          const [key, value] = ensureNonNullable(params.entries[index]);
+          const request = store.put(value, key);
+          index++;
+          if (performance.now() - sliceStart < sliceMilliseconds) {
+            continue;
+          }
+          // Continued from this request's `success` event, which keeps the transaction active.
+          request.onsuccess = (): void => {
+            try {
+              writeSlice();
+            } catch (error) {
+              fail(error);
+            }
+          };
+          return;
+        }
+      }
+
       if (params.shouldClear) {
         store.clear();
       }
       for (const key of params.removedKeys ?? []) {
         store.delete(key);
       }
-      for (const [key, value] of params.entries) {
-        store.put(value, key);
-      }
+      writeSlice();
       // No request to resolve with: a closing `store.count()` would walk every record of the store on each commit.
     });
   }
@@ -309,7 +343,7 @@ export class LocalDataStore {
   }
 
   // eslint-disable-next-line typescript-dev-toolkit/no-undefined-return-type -- Mirrors IndexedDB: a missing record reads as `undefined`, which a stored `null` must stay distinct from.
-  private async run<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T> | undefined): Promise<T | undefined> {
+  private async run<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore, fail: (error: unknown) => void) => IDBRequest<T> | undefined): Promise<T | undefined> {
     return await new Promise((resolve, reject) => {
       let transaction: IDBTransaction;
       try {
@@ -321,12 +355,15 @@ export class LocalDataStore {
         reject(this.toClosedError(error));
         return;
       }
-      let request: IDBRequest<T> | undefined;
-      try {
-        request = action(transaction.objectStore('records'));
-      } catch (error) {
+      function fail(error: unknown): void {
         transaction.abort();
         reject(error instanceof Error ? error : new Error('Local data-store transaction failed', { cause: error }));
+      }
+      let request: IDBRequest<T> | undefined;
+      try {
+        request = action(transaction.objectStore('records'), fail);
+      } catch (error) {
+        fail(error);
         return;
       }
       transaction.oncomplete = (): void => {
