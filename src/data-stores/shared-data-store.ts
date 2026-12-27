@@ -732,6 +732,7 @@ export class SharedDataStore {
         this.mergedManifests.clear();
         this.mergedSegments.clear();
         this.pendingManifests.clear();
+        this.locations.forgetVerifiedCopies();
         throw error;
       }
     });
@@ -764,7 +765,7 @@ export class SharedDataStore {
     for (const path of segments) {
       const mergedStamp = this.mergedSegments.get(path);
       let segment: JournalSegmentFile | undefined;
-      if (mergedStamp && isSameStamp(mergedStamp, await transport.getStamp(path))) {
+      if (mergedStamp && await transport.isUnchanged(path, mergedStamp)) {
         if (path !== previousNewest?.path) {
           continue;
         }
@@ -1019,10 +1020,6 @@ function isCheckpoint(value: unknown): value is Checkpoint {
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isSameStamp(stamp: DataStoreDocumentStamp, current: DataStoreDocumentStamp | null): boolean {
-  return stamp.mtime === current?.mtime && stamp.size === current.size;
 }
 
 function isVector(value: unknown): value is VersionVector {

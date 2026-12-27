@@ -123,6 +123,20 @@ export interface DataStoreTransportWriteSnapshotParams {
 }
 
 /**
+ * The versions of a source document and of its copy that were last compared.
+ */
+export interface DataStoreVerifiedCopy {
+  /**
+   * Stamp of the copy that was found to hold everything the source holds.
+   */
+  readonly destination: DataStoreDocumentStamp;
+  /**
+   * Stamp of the source that was copied.
+   */
+  readonly source: DataStoreDocumentStamp;
+}
+
+/**
  * A store-scoped transport. Every published document is immutable except device acknowledgements and append-only
  * journal segments, which only their own device rewrites and only by extending them.
  */
@@ -176,31 +190,46 @@ export class DataStoreTransport {
    * Acknowledgements are local to each location and are not copied.
    *
    * @param target - Destination for this same plugin and store.
+   * @param verifiedCopies - What earlier calls for the same two roots verified, by source path, updated in place. While
+   *   both stamps of a segment, or of every file of a snapshot, still hold, it is skipped without a read. Without this
+   *   parameter, everything is read and compared.
    * @returns A promise that resolves after every copied file has been verified.
    */
-  public async copyHistoryTo(target: DataStoreTransport): Promise<void> {
+  public async copyHistoryTo(target: DataStoreTransport, verifiedCopies = new Map<string, DataStoreVerifiedCopy>()): Promise<void> {
     if (this.params.pluginId !== target.params.pluginId || this.params.storeId !== target.params.storeId) {
       throw new Error('Cannot copy data-store history to a different store');
     }
     const allFiles = await this.list();
     const files = allFiles.filter((path) => path.startsWith(`${this.root}/devices/`));
+    const listed = new Set(files);
+    for (const path of verifiedCopies.keys()) {
+      if (!listed.has(path)) {
+        verifiedCopies.delete(path);
+      }
+    }
     // Each group is copied in order and stops at the first file that vanished, so a snapshot manifest, which comes
     // last, is never copied without its chunks. A sync tool deleting a retired root file by file does exactly that.
     const groups: string[][] = [];
     for (const path of files) {
-      if (JOURNAL_SEGMENT_REG_EXP.test(path) && await this.read(path) !== undefined) {
-        groups.push([path]);
+      if (JOURNAL_SEGMENT_REG_EXP.test(path)) {
+        if (!await this.isGroupVerified(target, [path], verifiedCopies) && await this.read(path) !== undefined) {
+          groups.push([path]);
+        }
+        continue;
       }
-      if (!/\/snapshot-[\w-]+-manifest\.(?:md|json)$/.test(path) || await this.readSnapshot(path) === undefined) {
+      if (!/\/snapshot-[\w-]+-manifest\.(?:md|json)$/.test(path)) {
         continue;
       }
       const extension = path.endsWith('.json') ? '.json' : '.md';
       const base = path.slice(0, -extension.length);
-      groups.push([...files.filter((chunk) => chunk.startsWith(`${base}-`) && chunk.endsWith(extension)), path]);
+      const group = [...files.filter((chunk) => chunk.startsWith(`${base}-`) && chunk.endsWith(extension)), path];
+      if (!await this.isGroupVerified(target, group, verifiedCopies) && await this.readSnapshot(path) !== undefined) {
+        groups.push(group);
+      }
     }
     for (const group of groups) {
       for (const path of group) {
-        if (!await this.copyHistoryFile(target, path)) {
+        if (!await this.copyHistoryFile(target, path, verifiedCopies)) {
           break;
         }
       }
@@ -227,6 +256,18 @@ export class DataStoreTransport {
     this.checkPath(path);
     const stat = await this.adapter.stat(path);
     return stat && { mtime: stat.mtime, size: stat.size };
+  }
+
+  /**
+   * Checks whether a document is still the version a stamp names, without reading it.
+   *
+   * @param path - Vault-relative file within this store.
+   * @param stamp - The stamp of the version seen earlier.
+   * @returns Whether reading the document again would change nothing; `false` when it is missing.
+   */
+  public async isUnchanged(path: string, stamp: DataStoreDocumentStamp): Promise<boolean> {
+    const current = await this.getStamp(path);
+    return stamp.mtime === current?.mtime && stamp.size === current.size;
   }
 
   /**
@@ -265,7 +306,7 @@ export class DataStoreTransport {
    * @returns UTF-8 bytes, encoding wrapper included.
    */
   public measure(value: unknown): number {
-    return new TextEncoder().encode(this.encode(value)).length;
+    return measureText(this.encode(value));
   }
 
   /**
@@ -477,7 +518,7 @@ export class DataStoreTransport {
   }
 
   private checkSize(text: string): number {
-    const size = new TextEncoder().encode(text).length;
+    const size = measureText(text);
     if (size <= this.maxFileBytes) {
       return size;
     }
@@ -492,10 +533,13 @@ export class DataStoreTransport {
    *
    * @param target - Destination transport.
    * @param path - Source path.
+   * @param verifiedCopies - Where the verified versions are recorded.
    * @returns `false` when the source vanished before it was read, which a sync tool deleting a retired root causes.
    */
-  private async copyHistoryFile(target: DataStoreTransport, path: string): Promise<boolean> {
-    this.checkPath(path);
+  private async copyHistoryFile(target: DataStoreTransport, path: string, verifiedCopies: Map<string, DataStoreVerifiedCopy>): Promise<boolean> {
+    verifiedCopies.delete(path);
+    // Each stamp is taken before the read it describes, so a document rewritten in between is looked at again.
+    const sourceStamp = await this.getStamp(path);
     let text: string;
     try {
       text = await this.adapter.read(path);
@@ -508,18 +552,26 @@ export class DataStoreTransport {
     }
     this.checkSize(text);
     target.checkSize(text);
-    const destination = target.root + path.slice(this.root.length);
-    target.checkPath(destination);
-    if (await target.adapter.exists(destination)) {
-      if (await target.adapter.read(destination) !== text && !await this.copyOverDifferentHistory(target, path, destination, text)) {
-        return true;
-      }
+    const destination = target.getCopyPath(this, path);
+    let destinationStamp = await target.getStamp(destination);
+    let copied: null | string = null;
+    let isCopyLonger = false;
+    if (destinationStamp) {
+      copied = await target.adapter.read(destination);
+      isCopyLonger = copied !== text && !await this.copyOverDifferentHistory(target, path, destination, text);
     } else {
       await target.ensureParent(destination);
       await target.adapter.write(destination, text);
     }
-    if (await target.adapter.read(destination) !== text) {
-      throw new Error('Data-store history copy failed verification');
+    if (copied === null || (copied !== text && !isCopyLonger)) {
+      destinationStamp = await target.getStamp(destination);
+      copied = await target.adapter.read(destination);
+      if (copied !== text) {
+        throw new Error('Data-store history copy failed verification');
+      }
+    }
+    if (sourceStamp?.size === measureText(text) && destinationStamp?.size === measureText(copied)) {
+      verifiedCopies.set(path, { destination: destinationStamp, source: sourceStamp });
     }
     return true;
   }
@@ -574,6 +626,28 @@ export class DataStoreTransport {
         }
       }
     }
+  }
+
+  private getCopyPath(source: DataStoreTransport, path: string): string {
+    return this.root + path.slice(source.root.length);
+  }
+
+  /**
+   * Checks whether every file of a group and its copy are still the versions last verified.
+   *
+   * @param target - Destination transport.
+   * @param group - Source paths.
+   * @param verifiedCopies - The verified versions by source path.
+   * @returns Whether copying the group again would change nothing.
+   */
+  private async isGroupVerified(target: DataStoreTransport, group: readonly string[], verifiedCopies: ReadonlyMap<string, DataStoreVerifiedCopy>): Promise<boolean> {
+    for (const path of group) {
+      const copy = verifiedCopies.get(path);
+      if (!copy || !await this.isUnchanged(path, copy.source) || !await target.isUnchanged(target.getCopyPath(this, path), copy.destination)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private async readStoredList(path: string): Promise<null | unknown[]> {
@@ -676,6 +750,10 @@ function isListPrefix(prefix: readonly unknown[], list: readonly unknown[]): boo
 
 function isSafeVaultPath(path: string): boolean {
   return path.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..' && !/[<>:"\\|?*\p{Control}]|[. ]$/u.test(part));
+}
+
+function measureText(text: string): number {
+  return new TextEncoder().encode(text).length;
 }
 
 async function retry<T>(verb: string, path: string, operationFunction: () => Promise<T>): Promise<T> {
