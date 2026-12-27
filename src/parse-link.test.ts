@@ -935,6 +935,69 @@ describe('parseLinks embed-inside-link', () => {
   });
 });
 
+describe('parseLinks without a markdown parse', () => {
+  it.each([
+    { expectedRaws: ['[[note]]'], text: 'see [[note]]' },
+    { expectedRaws: ['![[note]]'], text: 'see ![[note]]' },
+    { expectedRaws: ['[a](note)'], text: 'see [a](note)' },
+    { expectedRaws: ['![a](note)'], text: 'see ![a](note)' },
+    { expectedRaws: ['<a@example.com>'], text: 'see <a@example.com>' },
+    { expectedRaws: ['<https://example.com>'], text: 'see <https://example.com>' },
+    { expectedRaws: ['https://example.com'], text: 'see https://example.com' },
+    { expectedRaws: ['mailto:a@example.com'], text: 'see mailto:a@example.com' },
+    { expectedRaws: ['www.example.com'], text: 'see www.example.com' },
+    { expectedRaws: ['www.example.com', 'https://example.com'], text: 'www.example.com https://example.com' },
+    { expectedRaws: [], text: 'see [note] (a) at 10:30, or a@example.com' }
+  ])('should find $expectedRaws in "$text"', ({ expectedRaws, text }) => {
+    expect(parseLinks(text).map((link) => link.raw)).toEqual(expectedRaws);
+  });
+
+  it('should find the links a markdown parse finds, whatever the string is made of', () => {
+    // The leading link makes the second call parse the text, whatever the text holds.
+    const PARSED_PREFIX = '[x](y)\n\n';
+    const FRAGMENTS = [
+      '[',
+      '[[',
+      ']]',
+      '](',
+      ')',
+      '!',
+      '<',
+      '>',
+      '`',
+      '~~~',
+      '\n',
+      ' ',
+      ' '.repeat(4),
+      '\t',
+      '- ',
+      'a',
+      'https://e.com',
+      'www.e.com',
+      'a@e.com'
+    ];
+
+    const mismatches: string[] = [];
+    for (const first of FRAGMENTS) {
+      for (const second of FRAGMENTS) {
+        for (const third of FRAGMENTS) {
+          const text = first + second + third;
+          const parsedLinks = parseLinks(PARSED_PREFIX + text).slice(1).map((link) => ({
+            ...link,
+            endOffset: link.endOffset - PARSED_PREFIX.length,
+            startOffset: link.startOffset - PARSED_PREFIX.length
+          }));
+          if (JSON.stringify(parseLinks(text)) !== JSON.stringify(parsedLinks)) {
+            mismatches.push(text);
+          }
+        }
+      }
+    }
+
+    expect(mismatches).toEqual([]);
+  });
+});
+
 describe('toParseLinkReference', () => {
   it('should map a parsed link to a reference cache with the correct position', () => {
     const content = 'line 0\nline 1 [doc](file:///F:/dir/x.txt) end';

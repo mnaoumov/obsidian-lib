@@ -44,6 +44,27 @@ const SPECIAL_MARKDOWN_LINK_SYMBOLS_REGEX = /[\\[\]<>_*~=`$]/g;
 const WIKILINK_DIVIDER = '|';
 
 /**
+ * The markdown parser {@link parseLinks} uses, frozen so that every call shares it. Sharing it saves little:
+ * `micromark` combines the syntax extensions again on every parse, so what makes a call cheap is not parsing.
+ */
+const LINKS_PROCESSOR = remark().use(remarkParse).use(wikiLinkPlugin, { aliasDivider: WIKILINK_DIVIDER }).freeze();
+
+/**
+ * Matches a string whose links depend on its markdown structure: one that could hold a wikilink (`[[`), a
+ * markdown link (`](`) or an autolink (`<`), or one that could hold code, whose text is not scanned for bare
+ * URLs. Code needs a backtick, a `~~~` fence or an indentation of four columns, so a tab or four spaces
+ * anywhere count as a possible indented block.
+ */
+const MARKDOWN_STRUCTURE_REG_EXP = /\[\[|\]\(|[\t<`]|~~~| {4}/;
+
+/**
+ * Matches a string {@link parseLinks} could find a link in. Every form it recognizes needs one of these: a
+ * wikilink `[[`, a markdown link `](`, an autolink `<`, a bare URL the `:` after its scheme, and a GFM
+ * extended autolink literal `www.`.
+ */
+const POSSIBLE_LINK_REG_EXP = /\[\[|\]\(|[:<]|www\./;
+
+/**
  * Matches a candidate GFM extended `www.` autolink literal: `www.` at the start of the text or after
  * whitespace, `*`, `_`, `~`, `(` or `<`, running up to the next whitespace, `<` or `>`. GFM itself
  * keeps a closing `>` in the literal (Obsidian renders `<www.example.com>` with an href ending in
@@ -637,6 +658,24 @@ export function parseLink($string: string, options?: ParseLinkOptions): null | P
  */
 export function parseLinks($string: string, options?: ParseLinksOptions): ParseLinkResult[] {
   const shouldRecognizeWwwAutolinkLiterals = options?.shouldRecognizeWwwAutolinkLiterals ?? true;
+
+  // Most frontmatter values are plain text or a bare URL, so a string is parsed only when its markdown structure could change the answer.
+  if (!POSSIBLE_LINK_REG_EXP.test($string)) {
+    return [];
+  }
+
+  if (!MARKDOWN_STRUCTURE_REG_EXP.test($string)) {
+    const bareLinks: ParseLinkResult[] = [];
+    extractTextLinks({
+      $string,
+      endOffset: $string.length - 1,
+      shouldRecognizeWwwAutolinkLiterals,
+      startOffset: 0,
+      textLinks: bareLinks
+    });
+    return bareLinks.sort((a, b) => a.startOffset - b.startOffset);
+  }
+
   const embedSymbolOffsets = new Set<number>();
 
   const EMBED_LINK_PREFIX = '![';
@@ -662,8 +701,7 @@ export function parseLinks($string: string, options?: ParseLinksOptions): ParseL
     searchValue: EMBED_LINK_PREFIX
   });
 
-  const processor = remark().use(remarkParse).use(wikiLinkPlugin, { aliasDivider: WIKILINK_DIVIDER });
-  const root = processor.parse(noEmbedString);
+  const root = LINKS_PROCESSOR.parse(noEmbedString);
 
   const links: ParseLinkResult[] = [];
   const textLinks: ParseLinkResult[] = [];
