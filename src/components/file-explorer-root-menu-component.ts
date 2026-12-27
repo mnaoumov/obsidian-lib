@@ -63,21 +63,26 @@ export const VAULT_NAME_SELECTORS = [
 ] as const;
 
 /**
+ * The menu items that must not act on the vault root, one entry per item, each listing the localization keys its title
+ * has had across Obsidian versions. They appear only when the root is presented as an ordinary folder, from Obsidian
+ * itself or from another plugin's `file-menu` handler.
+ *
+ * Obsidian `1.16.2` moved the title of `Make a copy` (`Duplicate` on macOS) from the File Explorer's own keys to the
+ * shared menu ones. In every supported version, each entry must have at least one key that resolves.
+ */
+export const ROOT_UNSAFE_ITEM_TITLE_KEYS = [
+  ['plugins.file-explorer.action-move-folder'],
+  ['plugins.file-explorer.menu-opt-delete'],
+  ['plugins.file-explorer.menu-opt-make-copy', 'interface.menu.make-copy'],
+  ['plugins.file-explorer.menu-opt-make-copy-mac', 'interface.menu.duplicate'],
+  ['plugins.file-explorer.menu-opt-rename'],
+  ['plugins.search.menu-opt-search-in-folder']
+] as const;
+
+/**
  * The `source` Obsidian passes with `file-menu` when the File Explorer opens a menu.
  */
 const FILE_EXPLORER_MENU_SOURCE = 'file-explorer-context-menu';
-
-/**
- * The menu items that must not act on the vault root, by the localization key of their title. They appear only when
- * the root is presented as an ordinary folder, from Obsidian itself or from another plugin's `file-menu` handler.
- */
-const ROOT_UNSAFE_ITEM_TITLE_KEYS = [
-  'plugins.file-explorer.action-move-folder',
-  'plugins.file-explorer.menu-opt-delete',
-  'plugins.file-explorer.menu-opt-make-copy',
-  'plugins.file-explorer.menu-opt-rename',
-  'plugins.search.menu-opt-search-in-folder'
-] as const;
 
 const SHARED_STATE_KEY = 'fileExplorerRootMenuV1';
 
@@ -424,6 +429,13 @@ function presentAsFolder(rootFolder: TFolder): () => void {
 }
 
 function removeRootUnsafeItems(menu: Menu): void {
-  const unsafeTitles = new Set<null | string>(ROOT_UNSAFE_ITEM_TITLE_KEYS.map((key) => activeWindow.i18next.t(key)));
+  const unsafeTitles = new Set<null | string>();
+  for (const key of ROOT_UNSAFE_ITEM_TITLE_KEYS.flat()) {
+    const title = activeWindow.i18next.t(key);
+    // A key this Obsidian version does not have resolves to itself, which is no item's title.
+    if (title !== key) {
+      unsafeTitles.add(title);
+    }
+  }
   menu.items = menu.items.filter((item) => !(item instanceof MenuItem) || !unsafeTitles.has(item.titleEl.textContent));
 }

@@ -10,7 +10,11 @@
 
 /// <reference types="obsidian-integration-testing/vitest/typings" />
 
-import type { Menu } from 'obsidian';
+import type { FileExplorerView } from '@obsidian-typings/obsidian-public-latest';
+import type {
+  Menu,
+  TAbstractFile
+} from 'obsidian';
 
 import { evalInObsidian } from 'obsidian-integration-testing';
 import {
@@ -21,13 +25,19 @@ import {
 
 import type { FileExplorerRootMenuSpot } from './file-explorer-root-menu-component.ts';
 
+interface FileExplorerViewWithContextMenu extends FileExplorerView {
+  readonly onFileContextMenu: (mouseEvent: MouseEvent, file: TAbstractFile) => void;
+}
+
 interface RootMenuResult {
   readonly copyPathTitle: string;
+  readonly folderMenuTitles: string[];
   readonly isRootAfter: boolean;
   readonly menuTitles: string[];
   readonly newNoteTitle: string;
   readonly openMenuCount: number;
   readonly spotsByHandler: FileExplorerRootMenuSpot[][];
+  readonly unresolvedTitleKeys: string[][];
 }
 
 type RootMenuTrigger = 'empty-area' | 'vault-name';
@@ -56,6 +66,10 @@ describe('FileExplorerRootMenuComponent', () => {
       expect(result.openMenuCount).toBe(1);
       expect(result.menuTitles).toContain(result.newNoteTitle);
       expect(result.menuTitles).toContain('Folder-only item');
+      // A key Obsidian renamed resolves to itself, and the filter would then silently let its item through.
+      expect(result.unresolvedTitleKeys).toEqual([]);
+      // An ordinary folder has all five, so their absence from the root menu is the filter's doing.
+      expect(result.folderMenuTitles.filter((title) => title === 'UNSAFE')).toHaveLength(5);
       expect(result.menuTitles).not.toContain('UNSAFE');
       expect(result.isRootAfter).toBe(true);
     }
@@ -70,20 +84,13 @@ async function openRootMenu(params: OpenRootMenuParams): Promise<RootMenuResult>
   return evalInObsidian({
     async callback({
       app,
-      lib: { clickElement, clickMouse, FileExplorerRootMenuComponent, waitUntil },
+      lib: { clickElement, clickMouse, FileExplorerRootMenuComponent, ROOT_UNSAFE_ITEM_TITLE_KEYS, waitUntil },
       obsidianModule,
       shouldPresentRootAsFolder,
       trigger
     }): Promise<RootMenuResult> {
       // Under the transport's ~30s per-closure cap, not at it. Two 10 s waits: the click point clearing, then the menu.
       const WAIT_TIMEOUT_IN_MILLISECONDS = 10_000;
-      const UNSAFE_TITLE_KEYS = [
-        'plugins.file-explorer.action-move-folder',
-        'plugins.file-explorer.menu-opt-delete',
-        'plugins.file-explorer.menu-opt-make-copy',
-        'plugins.file-explorer.menu-opt-rename',
-        'plugins.search.menu-opt-search-in-folder'
-      ];
 
       const leaf = app.workspace.getLeavesOfType('file-explorer')[0];
       if (!leaf) {
@@ -145,22 +152,49 @@ async function openRootMenu(params: OpenRootMenuParams): Promise<RootMenuResult>
           timeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
         });
         const openMenuCount = activeDocument.body.querySelectorAll(':scope > .menu').length;
-        const menuTitles = Array.from(activeDocument.body.querySelectorAll(':scope .menu .menu-item-title'), (el) => el.textContent);
-        const unsafeTitles = new Set(UNSAFE_TITLE_KEYS.map((key) => activeWindow.i18next.t(key)));
+        const menuTitles = getTitles();
+        const unsafeTitles = new Set<string>(ROOT_UNSAFE_ITEM_TITLE_KEYS.flat().map((key) => activeWindow.i18next.t(key)));
+        const unresolvedTitleKeys = ROOT_UNSAFE_ITEM_TITLE_KEYS
+          .filter((keys) => keys.every((key) => activeWindow.i18next.t(key) === key))
+          .map((keys) => [...keys]);
         (shownMenu as Menu | null)?.hide();
+
+        const folder = await app.vault.createFolder('root-menu-control');
+        const folderMenus: Menu[] = [];
+        const folderMenuEventRef = app.workspace.on('file-menu', (menu) => {
+          folderMenus.push(menu);
+        });
+        let folderMenuTitles: string[];
+        try {
+          (leaf.view as FileExplorerViewWithContextMenu).onFileContextMenu(new MouseEvent('contextmenu'), folder);
+          folderMenuTitles = getTitles();
+        } finally {
+          app.workspace.offref(folderMenuEventRef);
+          for (const folderMenu of folderMenus) {
+            folderMenu.hide();
+          }
+          await app.vault.delete(folder, true);
+        }
+
         return {
           copyPathTitle: activeWindow.i18next.t('interface.menu.copy-path'),
+          folderMenuTitles: folderMenuTitles.map((title) => unsafeTitles.has(title) ? 'UNSAFE' : title),
           isRootAfter: app.vault.getRoot().isRoot(),
           menuTitles: menuTitles.map((title) => unsafeTitles.has(title) ? 'UNSAFE' : title),
           newNoteTitle: activeWindow.i18next.t('plugins.file-explorer.menu-opt-new-note'),
           openMenuCount,
-          spotsByHandler
+          spotsByHandler,
+          unresolvedTitleKeys
         };
       } finally {
         app.workspace.offref(fileMenuEventRef);
         for (const component of components) {
           component.unload();
         }
+      }
+
+      function getTitles(): string[] {
+        return Array.from(activeDocument.body.querySelectorAll(':scope .menu .menu-item-title'), (el) => el.textContent);
       }
     },
     input: { shouldPresentRootAsFolder: params.shouldPresentRootAsFolder, trigger: params.trigger }
