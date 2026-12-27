@@ -57,6 +57,8 @@ interface ValidGlobSourceResult {
 const REG_EXP_ENTRY_REG_EXP = /^\/.*\/[a-z]*$/s;
 const CASE_INSENSITIVE_FLAG = 'i';
 const STATEFUL_FLAGS_REG_EXP = /[gy]/g;
+const LEADING_DOT_PLUS_REG_EXP = /^\.\+\??/;
+const LEADING_DOT_STAR_REG_EXP = /^\.\*\??/;
 const GLOB_CHARACTERS = new Set(['?', '[', '*']);
 const GLOBSTAR = '**';
 const GLOBSTAR_FOLDERS = '**/';
@@ -247,7 +249,7 @@ function compileRegExpEntry(entry: string, source: string, flags: string): Compi
     // Compiled with the flags as written first, so an unknown or repeated flag is reported rather than ignored.
     new RegExp(source, flags);
     const effectiveFlags = flags.replaceAll(STATEFUL_FLAGS_REG_EXP, '');
-    regExp = new RegExp(source, effectiveFlags.includes(CASE_INSENSITIVE_FLAG) ? effectiveFlags : `${effectiveFlags}${CASE_INSENSITIVE_FLAG}`);
+    regExp = new RegExp(simplifyLeadingDotQuantifier(source), effectiveFlags.includes(CASE_INSENSITIVE_FLAG) ? effectiveFlags : `${effectiveFlags}${CASE_INSENSITIVE_FLAG}`);
   } catch (error) {
     // A partially typed regex literal (`/^Inbox\/`) is not parseable.
     // Report it instead of throwing from a settings setter, which would break both the settings UI and the save path.
@@ -423,4 +425,22 @@ function makeMatchers(paths: string[], defaultMatcher: PathMatcher): null | Path
     matchers.push(matcher);
   }
   return matchers;
+}
+
+/**
+ * Rewrites a leading `.*` to nothing and a leading `.+` to one `.`, which changes no answer of `RegExp.test`.
+ *
+ * As written, such an expression takes time quadratic in the length of a path it does not match: from every start
+ * position, the quantifier runs to the end of the path and back. `/.+\.tldraw\.md$/` took about 15 µs per path of 100
+ * characters, and its simplified form well under 1 µs.
+ *
+ * When the expression matches, the rest of it matches right after the text the quantifier took. So it also matches
+ * with only the last character of that text for `.+`, and with none of it for `.*`. That holds for a first alternative
+ * alone and for a lazy quantifier too, and no capture group is renumbered.
+ *
+ * @param source - The source of the regular expression, already known to be valid.
+ * @returns The source to compile.
+ */
+function simplifyLeadingDotQuantifier(source: string): string {
+  return source.replace(LEADING_DOT_STAR_REG_EXP, '').replace(LEADING_DOT_PLUS_REG_EXP, '.');
 }

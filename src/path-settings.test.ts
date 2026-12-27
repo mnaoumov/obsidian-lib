@@ -193,6 +193,52 @@ describe('PathSettings', () => {
     });
   });
 
+  describe('regular expressions with a leading .* or .+', () => {
+    const EMOJI = '\u{1F600}';
+    const PATHS = [
+      '.tldraw.md',
+      'a.tldraw.md',
+      'folder/a.tldraw.md',
+      'folder/.tldraw.md',
+      'a.tldraw.md/b.md',
+      'A.TLDRAW.MD',
+      'a\n.tldraw.md',
+      `${EMOJI}.tldraw.md`,
+      'aa.md',
+      'b',
+      ''
+    ];
+
+    it.each([
+      String.raw`.+\.tldraw\.md$`,
+      String.raw`.*\.tldraw\.md$`,
+      String.raw`.+?\.tldraw\.md$`,
+      String.raw`.*?\.tldraw\.md$`,
+      String.raw`.+\.tldraw\.md$|^b$`,
+      String.raw`.*(a)\1`,
+      String.raw`.+(?<=a)\.tldraw`,
+      String.raw`\.+tldraw`,
+      '.+',
+      '.*',
+      '.'
+    ])('should answer as the expression as written does: %s', (source) => {
+      for (const flags of ['i', 'is', 'iu']) {
+        const ps = new PathSettings();
+        ps.excludePaths = [`/${source}/${flags}`];
+        const regExp = new RegExp(source, flags);
+        expect(PATHS.map((path) => ps.isPathIgnored(path))).toEqual(PATHS.map((path) => regExp.test(path)));
+      }
+    });
+
+    it('should not take quadratic time on a long path', () => {
+      // As written, the expression takes about 10^10 steps on this path, so the case would time out.
+      const LONG_PATH_LENGTH = 200_000;
+      const ps = new PathSettings();
+      ps.excludePaths = [String.raw`/.+\.tldraw\.md$/`];
+      expect(ps.isPathIgnored('a'.repeat(LONG_PATH_LENGTH))).toBe(false);
+    });
+  });
+
   describe('glob patterns', () => {
     it('should match a name-only glob at any depth', () => {
       const ps = new PathSettings();
