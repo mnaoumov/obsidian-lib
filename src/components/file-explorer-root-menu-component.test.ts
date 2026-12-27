@@ -396,6 +396,27 @@ describe('FileExplorerRootMenuComponent', () => {
     expect(Object.hasOwn(root, 'isRoot')).toBe(false);
   });
 
+  it.each([
+    ['Make a copy', 'plugins.file-explorer.menu-opt-make-copy'],
+    ['Make a copy', 'interface.menu.make-copy'],
+    ['Duplicate', 'plugins.file-explorer.menu-opt-make-copy-mac'],
+    ['Duplicate', 'interface.menu.duplicate']
+  ])('should remove `%s` when its title key is %s, and never an item titled like a missing key', (title, key) => {
+    vi.stubGlobal('i18next', { t: (requestedKey: string): string => requestedKey === key ? title : requestedKey });
+    const missingKey = 'plugins.file-explorer.menu-opt-delete';
+    app.workspace.on('file-menu', (menu) => {
+      addTitledItem(menu, title);
+      addTitledItem(menu, missingKey);
+    });
+    load({ handler: vi.fn(), shouldPresentRootAsFolder: true });
+
+    view.onFileContextMenu(new MouseEvent('contextmenu'), app.vault.getRoot());
+
+    const titles = getTitles(view.shownMenus[0]);
+    expect(titles).not.toContain(title);
+    expect(titles).toContain(missingKey);
+  });
+
   it('should keep a separator and restore an isRoot the folder already owned', () => {
     load({
       handler: (params) => {
