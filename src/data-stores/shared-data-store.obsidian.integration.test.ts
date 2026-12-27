@@ -7,6 +7,13 @@ import {
   it
 } from 'vitest';
 
+const LARGE_STORE_RECORD_COUNT = 10_000;
+/*
+ * Published in one piece, a store of this size held the main thread for about 2 s, and it now takes about 0.1 s at a
+ * time. The bound leaves room for a machine running several other jobs.
+ */
+const MAX_LARGE_STORE_TASK_IN_MILLISECONDS = 700;
+
 describe('shared data stores in Obsidian', () => {
   it('enables local history as JSON and relocates it through the real adapter', async ({ annotate }) => {
     const result = await evalInObsidian({
@@ -205,6 +212,47 @@ describe('shared data stores in Obsidian', () => {
       }
     });
     expect(result).toEqual({ count: 4, openReads: 3, unchangedReads: 0, writerReads: 0 });
+  });
+
+  it('imports, publishes, compacts and merges a large store without holding the main thread', async () => {
+    const result = await evalInObsidian({
+      async callback({ app, lib: { LocalDataStore, SharedDataStore }, recordCount }) {
+        const storeId = `integration-${window.crypto.randomUUID()}`;
+        const params = { pluginId: 'obsidian-lib-test', storeId, vaultId: app.appId };
+        const writerLocal = await LocalDataStore.open(params);
+        const readerLocal = await LocalDataStore.open({ ...params, vaultId: `${app.appId}-other` });
+        const tasks: number[] = [];
+        const observer = new PerformanceObserver((list) => {
+          tasks.push(...list.getEntries().map((entry) => entry.duration));
+        });
+        try {
+          const shared = { adapter: app.vault.adapter, kind: 'last-write-wins' as const, pluginId: params.pluginId, storeId };
+          const writer = await SharedDataStore.open({ ...shared, isSyncEnabled: false, local: writerLocal });
+          const records = Array.from({ length: recordCount }, (_, index): [string, string] => [`key-${String(index)}`, `"é😀" ${String(index)} `.repeat(40)]);
+          // Not observed: the first call validates its whole argument before it returns.
+          const imported = writer.setMany(records);
+          observer.observe({ entryTypes: ['longtask'] });
+          await imported;
+          await writer.setSyncEnabled(true);
+          await writer.compact();
+          const reader = await SharedDataStore.open({ ...shared, local: readerLocal });
+          const read = new Map(await reader.entriesInTimeSlices());
+          // Entries are delivered in a task of their own.
+          await sleep(500);
+          tasks.push(...observer.takeRecords().map((entry) => entry.duration));
+          observer.disconnect();
+          return { isSame: read.size === records.length && records.every(([key, value]) => read.get(key) === value), longest: Math.max(0, ...tasks) };
+        } finally {
+          observer.disconnect();
+          writerLocal.close();
+          readerLocal.close();
+          await app.vault.adapter.rmdir(`Plugin data/${params.pluginId}/${storeId}`, true);
+        }
+      },
+      input: { recordCount: LARGE_STORE_RECORD_COUNT }
+    });
+    expect(result.isSame).toBe(true);
+    expect(result.longest).toBeLessThan(MAX_LARGE_STORE_TASK_IN_MILLISECONDS);
   });
 
   it('coalesces a burst of writes of one key behind a real Web Lock', async () => {

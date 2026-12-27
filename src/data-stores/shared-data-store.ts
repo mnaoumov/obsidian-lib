@@ -131,6 +131,11 @@ interface Checkpoint {
 
 interface JournalSegment extends JournalSegmentFile {
   readonly added: DataStoreOperation[];
+  /**
+   * Encoded size of the document holding both the published and the added operations.
+   */
+  // eslint-disable-next-line typescript-dev-toolkit/readonly-interface-members -- Grows with `added`, so that adding an operation never measures the whole segment again.
+  bytes: number;
 }
 
 interface JournalSegmentFile {
@@ -351,6 +356,19 @@ export class SharedDataStore {
   }
 
   /**
+   * Reads what {@link SharedDataStore.entries} reads without holding the main thread for a large store: the values are
+   * copied in slices of about 10 ms, with other tasks running between them.
+   *
+   * Read {@link SharedDataStore.revision} before the call, not after it, to follow later changes with
+   * {@link SharedDataStore.changedKeys}.
+   *
+   * @returns The pairs as they were when this was called, in the same order.
+   */
+  public async entriesInTimeSlices(): Promise<[string, unknown][]> {
+    return await this.replica.entriesInTimeSlices();
+  }
+
+  /**
    * Reads a register or set membership from the current local query replica.
    *
    * @param key - Record key or set member.
@@ -476,8 +494,13 @@ export class SharedDataStore {
     return acknowledgements;
   }
 
-  private apply(operation: DataStoreOperation): void {
-    this.replica.apply(operation);
+  /**
+   * Joins an operation the replica may keep, already validated and never changed again.
+   *
+   * @param operation - The operation, the next one of its device.
+   */
+  private adopt(operation: DataStoreOperation): void {
+    this.replica.adopt(operation);
     this.vector.set(operation.device, operation.sequence);
     this.observeClock(operation.time, operation.counter);
   }
@@ -532,7 +555,7 @@ export class SharedDataStore {
   }
 
   private checkpoint(): Checkpoint {
-    return { counter: this.counter, format: 1, kind: this.params.kind, operations: this.replica.export(), time: this.time, vector: [...this.vector] };
+    return { counter: this.counter, format: 1, kind: this.params.kind, operations: this.replica.heldOperations(), time: this.time, vector: [...this.vector] };
   }
 
   private async commitChanges(changes: readonly Change[]): Promise<void> {
@@ -560,35 +583,60 @@ export class SharedDataStore {
       operations.push(operation);
     }
     if (!this.isSyncEnabled) {
-      for (const operation of operations) {
-        this.apply(operation);
+      // Copied in slices, because the values belong to the caller, then joined in one step no reader can look into.
+      for (const operation of await this.detach(operations)) {
+        this.adopt(operation);
       }
       this.hasUnpublishedChanges = true;
       await this.persist();
       return;
     }
     // Validate every single operation before publishing any prefix of a batch.
-    for (const operation of operations) {
-      if (!this.transport.fits([operation])) {
+    const emptyBytes = this.transport.measure([]);
+    const sizes: number[] = [];
+    await forEachInTimeSlices(operations, (operation) => {
+      sizes.push(this.transport.measure([operation]) - emptyBytes);
+    });
+    for (const [index, operation] of operations.entries()) {
+      if (emptyBytes + ensureNonNullable(sizes[index]) > this.transport.maxFileBytes) {
+        // Refuses the operation with the notice every oversized document gets.
         await this.transport.write(this.segmentPath(operation.sequence), [operation]);
       }
     }
     // Grow this device's open segment rather than create a file per batch; a sealed or missing one starts a new file.
     let segment = this.openSegment();
-    for (const operation of operations) {
-      if (segment && this.transport.fits([...segment.operations, ...segment.added, operation])) {
+    for (const [index, operation] of operations.entries()) {
+      const bytes = ensureNonNullable(sizes[index]);
+      // Sizes add up, with one comma per further operation. Measuring the grown segment for each one took 22 s for 4,000.
+      if (segment && segment.bytes + bytes + 1 <= this.transport.maxFileBytes) {
         segment.added.push(operation);
+        segment.bytes += bytes + 1;
         continue;
       }
       if (segment && segment.added.length > 0) {
         await this.publish(segment);
       }
-      segment = { added: [operation], operations: [], path: this.segmentPath(operation.sequence) };
+      segment = { added: [operation], bytes: emptyBytes + bytes, operations: [], path: this.segmentPath(operation.sequence) };
     }
     if (segment && segment.added.length > 0) {
       await this.publish(segment);
     }
     await this.persist();
+  }
+
+  /**
+   * Checks and copies operations whose values the caller of a write still holds, in time slices.
+   *
+   * @param operations - The operations.
+   * @returns Copies the replica may keep.
+   */
+  private async detach(operations: readonly DataStoreOperation[]): Promise<DataStoreOperation[]> {
+    const detached: DataStoreOperation[] = [];
+    await forEachInTimeSlices(operations, (operation) => {
+      this.replica.validate(operation);
+      detached.push(cloneDataStoreValue(operation));
+    });
+    return detached;
   }
 
   private deviceRoot(): string {
@@ -793,10 +841,20 @@ export class SharedDataStore {
     }
     const operations = read.flatMap((segment) => segment.operations);
     operations.sort((first, second) => first.device.localeCompare(second.device) || first.sequence - second.sequence);
-    for (const operation of operations) {
-      if (operation.sequence === (this.vector.get(operation.device) ?? 0) + 1) {
-        this.apply(operation);
+    const reached = new Map(this.vector);
+    const contiguous = operations.filter((operation) => {
+      const isNext = operation.sequence === (reached.get(operation.device) ?? 0) + 1;
+      if (isNext) {
+        reached.set(operation.device, operation.sequence);
       }
+      return isNext;
+    });
+    await forEachInTimeSlices(contiguous, (operation) => {
+      this.replica.validate(operation);
+    });
+    // Parsed from the files just read. The newest segment keeps them too, and like the replica it never changes one.
+    for (const operation of contiguous) {
+      this.adopt(operation);
     }
     for (const segment of read) {
       if (segment.stamp && segment.operations.every((operation) => operation.sequence <= (this.vector.get(operation.device) ?? 0))) {
@@ -856,7 +914,11 @@ export class SharedDataStore {
       return null;
     }
     const last = newest.operations.at(-1);
-    return last?.sequence !== this.vector.get(this.device) || this.transport.measure(newest.operations) >= this.openSegmentBytes() ? null : { added: [], operations: newest.operations, path: newest.path };
+    if (last?.sequence !== this.vector.get(this.device)) {
+      return null;
+    }
+    const bytes = this.transport.measure(newest.operations);
+    return bytes >= this.openSegmentBytes() ? null : { added: [], bytes, operations: newest.operations, path: newest.path };
   }
 
   private openSegmentBytes(): number {
@@ -873,7 +935,7 @@ export class SharedDataStore {
     const entries: [string, unknown][] = [];
     const removedKeys: string[] = [];
     // `loadLocal` sets the persisted revision within this replica, so the answer is never `null`.
-    for (const key of ensureNonNullable(this.replica.changedKeys(this.persistedRevision))) {
+    await forEachInTimeSlices(ensureNonNullable(this.replica.changedKeys(this.persistedRevision)), (key) => {
       const recordKeys = new Set<string>();
       for (const operation of this.replica.operationsOf(key)) {
         const identity = this.params.kind === 'observed-remove-set' ? `${operation.device}:${String(operation.sequence)}` : operation.key;
@@ -881,16 +943,16 @@ export class SharedDataStore {
         entries.push([`${RECORD_PREFIX}${identity}`, operation]);
       }
       if (this.params.kind !== 'observed-remove-set') {
-        continue;
+        return;
       }
       removedKeys.push(...[...(this.persistedIdentities.get(key) ?? [])].filter((recordKey) => !recordKeys.has(recordKey)));
       this.persistedIdentities.set(key, recordKeys);
-    }
+    });
     // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- realm-independent, and the main window outlives every popout
     const commitId = window.crypto.randomUUID();
     const checkpoint: Checkpoint = { commitId, counter: this.counter, format: 1, kind: this.params.kind, operations: [], time: this.time, vector: [...this.vector] };
     entries.push([CHECKPOINT_KEY, checkpoint], ['shared-unpublished-v1', this.hasUnpublishedChanges], ['shared-transport-roots-v1', this.transportRoots]);
-    await this.params.local.commit({ entries, removedKeys });
+    await this.params.local.commit({ entries, removedKeys, shouldWriteInTimeSlices: true });
     this.commitId = commitId;
     this.persistedRevision = this.replica.revision;
     for (const path of this.pendingManifests) {
@@ -910,10 +972,11 @@ export class SharedDataStore {
 
   private async publish(segment: JournalSegment): Promise<void> {
     // Detached, because the added values belong to the caller, who may change them after this write.
-    const operations = [...segment.operations, ...segment.added.map((operation) => cloneDataStoreValue(operation))];
+    const added = await this.detach(segment.added);
+    const operations = [...segment.operations, ...added];
     const stamp = await this.transport.writeAppendOnly(segment.path, operations);
-    for (const operation of segment.added) {
-      this.apply(operation);
+    for (const operation of added) {
+      this.adopt(operation);
     }
     this.newestOwnSegments.set(this.transport.root, { operations, path: segment.path });
     if (stamp) {
