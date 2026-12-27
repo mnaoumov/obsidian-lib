@@ -203,6 +203,93 @@ describe('DataStoreTransport.writeSnapshot', () => {
     await expect(bounded.writeSnapshot({ base: `${ROOT}/snapshot`, payload: { entries: ['x'.repeat(1000)] } })).rejects.toThrow('decoded byte limit');
     expect(files.size).toBe(0);
   });
+
+  describe('past the snapshot limit', () => {
+    const LIMIT = 1000;
+    const BASE = `${ROOT}/snapshot`;
+    const VECTOR = [['one', 3]] as const;
+    let bounded: DataStoreTransport;
+
+    interface SplitManifest {
+      readonly chunkCounts: number[];
+      readonly format: number;
+      readonly hashes: string[];
+    }
+
+    beforeEach(() => {
+      bounded = new DataStoreTransport({ adapter: createAdapter(), maxFileBytes: LIMIT, maxSnapshotBytes: LIMIT, pluginId: 'test', storeId: 'store' });
+    });
+
+    async function readParts(): Promise<string[]> {
+      const manifest = await bounded.read(`${BASE}.md`) as SplitManifest;
+      // An older copy reads only format 1, and waits for the delivery of anything else.
+      expect(manifest.format).toBe(2);
+      const parts: string[] = [];
+      let index = 0;
+      for (const chunkCount of manifest.chunkCounts) {
+        let part = '';
+        for (let chunk = 0; chunk < chunkCount; chunk++) {
+          part += await bounded.read(`${BASE}-${String(index++)}.md`) as string;
+        }
+        parts.push(part);
+      }
+      return parts;
+    }
+
+    it('should split the payload into parts that each stay within it', async () => {
+      const payload = {
+        counter: 1,
+        empty: [],
+        entries: Array.from({ length: 30 }, (_, index) => `"é😀" ${String(index)}`.repeat(5)),
+        note: 'x'.repeat(600),
+        other: 'y'.repeat(600),
+        vector: VECTOR
+      };
+      await bounded.writeSnapshot({ base: BASE, payload, vector: VECTOR });
+      const parts = await readParts();
+      expect(parts.length).toBeGreaterThan(3);
+      for (const part of parts) {
+        expect(new TextEncoder().encode(part).length).toBeLessThanOrEqual(LIMIT);
+        expect(Object.keys(JSON.parse(part) as object)).not.toHaveLength(0);
+      }
+      await expect(bounded.readSnapshot(`${BASE}.md`)).resolves.toEqual(payload);
+      await expect(bounded.readSnapshotVector(`${BASE}.md`)).resolves.toEqual(VECTOR);
+    });
+
+    it('should give an element that nearly fills the limit a part of its own', async () => {
+      const payload = { entries: ['a', 'b'.repeat(LIMIT - 20), 'c'] };
+      await bounded.writeSnapshot({ base: BASE, payload });
+      const parts = await readParts();
+      expect(parts).toEqual(payload.entries.map((entry) => JSON.stringify({ entries: [entry] })));
+      await expect(bounded.readSnapshot(`${BASE}.md`)).resolves.toEqual(payload);
+    });
+
+    it('should answer nothing until every part is delivered', async () => {
+      await bounded.writeSnapshot({ base: BASE, payload: { entries: ['a'.repeat(900), 'b'.repeat(900)] } });
+      files.delete(`${BASE}-1.md`);
+      await expect(bounded.readSnapshot(`${BASE}.md`)).resolves.toBeUndefined();
+    });
+
+    it('should take a manifest with an unknown layout for an incomplete one', async () => {
+      const manifestPath = `${BASE}.md`;
+      await bounded.writeSnapshot({ base: BASE, payload: { entries: ['a'.repeat(900), 'b'.repeat(900)] } });
+      const manifest = await bounded.read(`${BASE}.md`) as SplitManifest;
+      for (const change of [{ chunkCounts: undefined }, { chunkCounts: [1] }, { chunkCounts: [2, 0] }, { chunkCounts: ['1', '1'] }, { format: 3 }, { hashes: [] }, { hashes: [1, 2] }]) {
+        await bounded.write(`${BASE}.md`, { ...manifest, ...change });
+        await expect(bounded.readSnapshot(manifestPath)).resolves.toBeUndefined();
+      }
+      await bounded.write(manifestPath, { ...manifest, format: 3, vector: VECTOR });
+      await expect(bounded.readSnapshotVector(manifestPath)).resolves.toBeUndefined();
+    });
+
+    it('should refuse a part that is not an object', async () => {
+      await bounded.writeSnapshot({ base: BASE, payload: 1 });
+      const { hashes: [hash] } = await bounded.read(`${BASE}.md`) as SplitManifest;
+      await bounded.write(`${BASE}-1.md`, '1');
+      await bounded.write(`${BASE}.md`, { chunkCounts: [1, 1], format: 2, hashes: [hash, hash] });
+      await expect(bounded.readSnapshot(`${BASE}.md`)).rejects.toThrow('Invalid data-store snapshot part');
+    });
+  });
 });
 
 function createAdapter(): DataAdapter {

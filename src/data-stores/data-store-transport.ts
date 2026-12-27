@@ -20,6 +20,17 @@ const DEFAULT_MAX_FILE_BYTES = 1_000_000;
 const MIN_FILE_BYTES = 256;
 const MAX_FILE_BYTES = 4_000_000;
 const MAX_SNAPSHOT_BYTES = 64_000_000;
+/**
+ * The size each part of a split snapshot aims at. It is far below the limit because a reader parses a part in one piece.
+ */
+const SNAPSHOT_PART_BYTES = 8_000_000;
+const SNAPSHOT_LIMIT_MESSAGE = 'Data-store snapshot exceeds decoded byte limit';
+const WHOLE_SNAPSHOT_FORMAT = 1;
+/**
+ * A manifest whose chunks form several parts. A library copy that does not know it takes the snapshot for one still
+ * being delivered, so it keeps waiting and never merges a part as if it were the whole.
+ */
+const SPLIT_SNAPSHOT_FORMAT = 2;
 const DOCUMENT_PREFIX = '```json\n';
 const DOCUMENT_SUFFIX = '\n```\n';
 const HEX_RADIX = 16;
@@ -98,7 +109,8 @@ export interface DataStoreTransportConstructorParams {
    */
   readonly maxFileBytes?: number;
   /**
-   * Maximum UTF-8 bytes in the reconstructed snapshot, before JSON parsing.
+   * Maximum UTF-8 bytes of snapshot JSON parsed in one piece. A snapshot past it is published in several parts, each
+   * within it, so only a single array element or other top-level member past it is refused.
    *
    * @default `64000000`
    */
@@ -144,6 +156,112 @@ export interface DataStoreVerifiedCopy {
    * Stamp of the source that was copied.
    */
   readonly source: DataStoreDocumentStamp;
+}
+
+/**
+ * The members of a snapshot manifest a reader needs to rebuild the payload.
+ */
+interface SnapshotManifest {
+  /**
+   * How many consecutive chunks each part has.
+   */
+  readonly chunkCounts: readonly number[];
+  /**
+   * SHA-256 of each chunk.
+   */
+  readonly hashes: readonly string[];
+}
+
+/**
+ * Collects the JSON of a snapshot into chunks, and the chunks into parts.
+ */
+class SnapshotCutter {
+  /**
+   * Whether a part passed the snapshot limit, so the parts are of no use.
+   */
+  public isTooLarge = false;
+  /**
+   * The chunks of every closed part.
+   */
+  public readonly parts: string[][] = [];
+  private chunkBytes = 0;
+  private chunks: string[] = [];
+  private closedBytes = 0;
+  private pieces: string[] = [];
+
+  /**
+   * Creates a cutter.
+   *
+   * @param maxChunkBytes - Maximum bytes of a chunk once it is stored as a JSON string.
+   * @param partBytes - The size at which a new part starts.
+   * @param maxPartBytes - The size no part may pass.
+   */
+  public constructor(private readonly maxChunkBytes: number, private readonly partBytes: number, private readonly maxPartBytes: number) {}
+
+  /**
+   * Adds the next piece of the payload's JSON.
+   *
+   * @param piece - The piece, or `null` where a new part starts.
+   */
+  public add(piece: null | string): void {
+    if (piece === null) {
+      this.closePart();
+      return;
+    }
+    let pieceStart = 0;
+    let index = 0;
+    while (index < piece.length) {
+      const bytes = measureEscapedCodePoint(ensureNonNullable(piece.codePointAt(index)));
+      if (this.chunkBytes + bytes > this.maxChunkBytes) {
+        this.pieces.push(piece.slice(pieceStart, index));
+        this.closeChunk();
+        pieceStart = index;
+      }
+      this.chunkBytes += bytes;
+      // A pair stays whole: each half alone would be stored as an escape and hashed as a replacement character.
+      index += bytes === SURROGATE_PAIR_BYTES ? SURROGATE_PAIR_LENGTH : 1;
+    }
+    this.pieces.push(piece.slice(pieceStart));
+  }
+
+  /**
+   * Ends the current part.
+   */
+  public closePart(): void {
+    this.closeChunk();
+    this.parts.push(this.chunks);
+    this.chunks = [];
+    this.closedBytes = 0;
+  }
+
+  /**
+   * Serializes a payload, stopping once a part is too large.
+   *
+   * @param payload - JSON-compatible snapshot.
+   * @yields {null | string} What {@link stringifyInPieces} yields. Each piece must be added before the next is taken.
+   */
+  public *readPieces(payload: unknown): Generator<null | string, void> {
+    for (const piece of stringifyInPieces(payload, (text) => this.hasRoomFor(text))) {
+      if (this.isTooLarge) {
+        return;
+      }
+      yield piece;
+    }
+  }
+
+  private closeChunk(): void {
+    const chunk = this.pieces.join('');
+    this.closedBytes += measureText(chunk);
+    this.isTooLarge ||= this.closedBytes > this.maxPartBytes;
+    this.chunks.push(chunk);
+    this.pieces = [];
+    this.chunkBytes = 0;
+  }
+
+  private hasRoomFor(text: string): boolean {
+    // The open chunk is counted with its escapes, so a part may start slightly early and never late.
+    return this.partBytes === Infinity || this.closedBytes + this.chunkBytes + measureText(text) <= this.partBytes;
+  }
 }
 
 /**
@@ -337,30 +455,32 @@ export class DataStoreTransport {
    * @returns Its payload, or `undefined` while delivery is incomplete.
    */
   public async readSnapshot(path: string): Promise<unknown> {
-    const manifest = await this.read(path);
-    if (
-      typeof manifest !== 'object' || manifest === null || !('format' in manifest) || manifest.format !== 1
-      || !('hashes' in manifest) || !Array.isArray(manifest.hashes)
-      || manifest.hashes.length === 0 || manifest.hashes.some((hash: unknown) => typeof hash !== 'string')
-    ) {
+    const manifest = parseSnapshotManifest(await this.read(path));
+    if (!manifest) {
       return undefined;
     }
-    const chunks: string[] = [];
-    let bytes = 0;
-    for (const [index, hash] of manifest.hashes.entries()) {
-      const extension = path.endsWith('.json') ? '.json' : '.md';
-      const chunk = await this.read(`${path.slice(0, -extension.length)}-${String(index)}${extension}`);
-      if (typeof chunk !== 'string' || await digest(chunk) !== hash) {
-        return undefined;
+    const extension = path.endsWith('.json') ? '.json' : '.md';
+    const base = path.slice(0, -extension.length);
+    const parts: unknown[] = [];
+    let index = 0;
+    for (const chunkCount of manifest.chunkCounts) {
+      const chunks: string[] = [];
+      let bytes = 0;
+      for (const hash of manifest.hashes.slice(index, index + chunkCount)) {
+        const chunk = await this.read(`${base}-${String(index)}${extension}`);
+        if (typeof chunk !== 'string' || await digest(chunk) !== hash) {
+          return undefined;
+        }
+        bytes += measureText(chunk);
+        if (bytes > this.maxSnapshotBytes) {
+          throw new Error(SNAPSHOT_LIMIT_MESSAGE);
+        }
+        chunks.push(chunk);
+        index++;
       }
-      bytes += new TextEncoder().encode(chunk).length;
-      if (bytes > this.maxSnapshotBytes) {
-        throw new Error('Data-store snapshot exceeds decoded byte limit');
-      }
-      chunks.push(chunk);
+      parts.push(JSON.parse(chunks.join('')));
     }
-    const parsed: unknown = JSON.parse(chunks.join(''));
-    return parsed;
+    return parts.length === 1 ? parts[0] : joinSnapshotParts(parts);
   }
 
   /**
@@ -372,9 +492,7 @@ export class DataStoreTransport {
    */
   public async readSnapshotVector(path: string): Promise<unknown> {
     const manifest = await this.read(path);
-    return typeof manifest === 'object' && manifest !== null && 'format' in manifest && manifest.format === 1 && 'vector' in manifest
-      ? manifest.vector
-      : undefined;
+    return isSnapshotManifest(manifest) ? manifest['vector'] : undefined;
   }
 
   /**
@@ -485,16 +603,27 @@ export class DataStoreTransport {
    * The payload is serialized and cut in time slices, each element of its top-level arrays on its own, so a large one
    * never holds the main thread. It must not change until the call resolves.
    *
+   * A payload within the snapshot limit is published whole, as every copy of the library reads it. A larger one is
+   * published in parts under one manifest, which older copies take for an incomplete snapshot. A payload that cannot be
+   * split far enough is refused before anything is written.
+   *
    * @param params - Unique base path and snapshot payload.
    * @returns A promise that resolves when the manifest has been published.
    */
   public async writeSnapshot(params: DataStoreTransportWriteSnapshotParams): Promise<void> {
-    const chunks = await this.cutSnapshot(params.payload);
+    const parts = await this.cutSnapshot(params.payload, Infinity)
+      ?? await this.cutSnapshot(params.payload, Math.min(SNAPSHOT_PART_BYTES, this.maxSnapshotBytes));
+    if (!parts) {
+      throw new Error(SNAPSHOT_LIMIT_MESSAGE);
+    }
+    const chunks = parts.flat();
     const hashes: string[] = [];
     for (const chunk of chunks) {
       hashes.push(await digest(chunk));
     }
-    const manifest = { format: 1, hashes, vector: params.vector };
+    const manifest = parts.length === 1
+      ? { format: WHOLE_SNAPSHOT_FORMAT, hashes, vector: params.vector }
+      : { chunkCounts: parts.map((part) => part.length), format: SPLIT_SNAPSHOT_FORMAT, hashes, vector: params.vector };
     this.checkSize(this.encode(manifest));
     for (const [index, chunk] of chunks.entries()) {
       await this.write(`${params.base}-${String(index)}${this.extension}`, chunk);
@@ -597,44 +726,17 @@ export class DataStoreTransport {
    * Serializes a payload and cuts it into chunks whose documents fill the file limit without passing it.
    *
    * @param payload - JSON-compatible snapshot.
-   * @returns The chunks, whose concatenation is the payload's JSON.
+   * @param partBytes - The size at which a new part starts, or `Infinity` for a single part.
+   * @returns The chunks of each part, whose concatenation is the part's JSON, or `null` when a part passes the snapshot
+   *   limit.
    */
-  private async cutSnapshot(payload: unknown): Promise<string[]> {
-    const chunks: string[] = [];
-    const maxChunkBytes = this.maxFileBytes - this.measure('');
-    let parts: string[] = [];
-    let chunkBytes = 0;
-    let snapshotBytes = 0;
-
-    const closeChunk = (): void => {
-      const chunk = parts.join('');
-      snapshotBytes += measureText(chunk);
-      if (snapshotBytes > this.maxSnapshotBytes) {
-        throw new Error('Data-store snapshot exceeds decoded byte limit');
-      }
-      chunks.push(chunk);
-      parts = [];
-      chunkBytes = 0;
-    };
-
-    await forEachInTimeSlices(stringifyInPieces(payload), (piece) => {
-      let partStart = 0;
-      let index = 0;
-      while (index < piece.length) {
-        const bytes = measureEscapedCodePoint(ensureNonNullable(piece.codePointAt(index)));
-        if (chunkBytes + bytes > maxChunkBytes) {
-          parts.push(piece.slice(partStart, index));
-          closeChunk();
-          partStart = index;
-        }
-        chunkBytes += bytes;
-        // A pair stays whole: each half alone would be stored as an escape and hashed as a replacement character.
-        index += bytes === SURROGATE_PAIR_BYTES ? SURROGATE_PAIR_LENGTH : 1;
-      }
-      parts.push(piece.slice(partStart));
+  private async cutSnapshot(payload: unknown, partBytes: number): Promise<null | string[][]> {
+    const cutter = new SnapshotCutter(this.maxFileBytes - this.measure(''), partBytes, this.maxSnapshotBytes);
+    await forEachInTimeSlices(cutter.readPieces(payload), (piece) => {
+      cutter.add(piece);
     });
-    closeChunk();
-    return chunks;
+    cutter.closePart();
+    return cutter.isTooLarge ? null : cutter.parts;
   }
 
   private encode(value: unknown, isJson = this.extension === '.json'): string {
@@ -779,12 +881,57 @@ async function digest(text: string): Promise<string> {
   return [...new Uint8Array(hash)].map((byte) => byte.toString(HEX_RADIX).padStart(HEX_BYTE_LENGTH, '0')).join('');
 }
 
+function isChunkCounts(value: unknown): value is number[] {
+  return Array.isArray(value) && value.every((count: unknown) => Number.isSafeInteger(count) && Number(count) > 0);
+}
+
+function isHashList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0 && value.every((hash: unknown) => typeof hash === 'string');
+}
+
 function isListPrefix(prefix: readonly unknown[], list: readonly unknown[]): boolean {
   return prefix.length <= list.length && prefix.every((value, index) => JSON.stringify(value) === JSON.stringify(list[index]));
 }
 
 function isSafeVaultPath(path: string): boolean {
   return path.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..' && !/[<>:"\\|?*\p{Control}]|[. ]$/u.test(part));
+}
+
+/**
+ * Checks for a snapshot manifest of a format this copy reads.
+ *
+ * @param value - Parsed JSON.
+ * @returns Whether it is one; its other members are not checked.
+ */
+function isSnapshotManifest(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && 'format' in value
+    && (value.format === WHOLE_SNAPSHOT_FORMAT || value.format === SPLIT_SNAPSHOT_FORMAT);
+}
+
+/**
+ * Rebuilds a payload from its parts: an array that continues in a later part is one array again.
+ *
+ * @param parts - The parsed parts, in order.
+ * @returns The payload.
+ */
+function joinSnapshotParts(parts: readonly unknown[]): unknown {
+  const members = new Map<string>();
+  for (const part of parts) {
+    if (typeof part !== 'object' || part === null) {
+      throw new Error('Invalid data-store snapshot part');
+    }
+    for (const [key, member] of Object.entries(part)) {
+      const started = members.get(key);
+      if (!Array.isArray(started) || !Array.isArray(member)) {
+        members.set(key, member);
+        continue;
+      }
+      for (const element of member) {
+        started.push(element);
+      }
+    }
+  }
+  return Object.fromEntries(members);
 }
 
 /**
@@ -810,6 +957,28 @@ function measureText(text: string): number {
   return new TextEncoder().encode(text).length;
 }
 
+/**
+ * Reads the layout of a snapshot from its manifest.
+ *
+ * @param value - Parsed JSON.
+ * @returns The layout, or `null` for an incomplete manifest or one of an unknown format.
+ */
+function parseSnapshotManifest(value: unknown): null | SnapshotManifest {
+  if (!isSnapshotManifest(value)) {
+    return null;
+  }
+  const hashes = value['hashes'];
+  if (!isHashList(hashes)) {
+    return null;
+  }
+  const chunkCounts = value['format'] === WHOLE_SNAPSHOT_FORMAT ? [hashes.length] : value['chunkCounts'];
+  if (!isChunkCounts(chunkCounts)) {
+    return null;
+  }
+  const total = chunkCounts.reduce((sum, count) => sum + count, 0);
+  return total === hashes.length ? { chunkCounts, hashes } : null;
+}
+
 async function retry<T>(verb: string, path: string, operationFunction: () => Promise<T>): Promise<T> {
   return await retryOnFileSystemTimeout({ operationFunction, operationName: `${verb} '${path}'` });
 }
@@ -818,10 +987,13 @@ async function retry<T>(verb: string, path: string, operationFunction: () => Pro
  * Splits `JSON.stringify` of a snapshot into pieces, so no single call serializes the whole store.
  *
  * @param value - JSON-compatible payload.
- * @yields {string} Pieces whose concatenation is what `JSON.stringify(value)` answers: every element of an array directly
- *   inside the payload is one, and so is every other member.
+ * @param hasRoomFor - Whether the current part can take a text without passing its size. Otherwise a new part starts,
+ *   unless the current one is still empty.
+ * @yields {null | string} Pieces whose concatenation is what `JSON.stringify(value)` answers: every element of an array
+ *   directly inside the payload is one, and so is every other member. `null` starts a new part: an object of its own
+ *   that holds the next members, the rest of an unfinished array first.
  */
-function* stringifyInPieces(value: unknown): Generator<string, void> {
+function* stringifyInPieces(value: unknown, hasRoomFor: (text: string) => boolean): Generator<null | string, void> {
   if (Object.prototype.toString.call(value) !== '[object Object]' || 'toJSON' in (value as object)) {
     const json = JSON.stringify(value);
     if (json === undefined) {
@@ -833,21 +1005,37 @@ function* stringifyInPieces(value: unknown): Generator<string, void> {
   yield '{';
   let separator = '';
   for (const [key, member] of Object.entries(value as object)) {
-    if (Array.isArray(member)) {
-      yield `${separator}${JSON.stringify(key)}:[`;
-      let elementSeparator = '';
-      for (const element of member) {
-        yield `${elementSeparator}${JSON.stringify(element) ?? 'null'}`;
-        elementSeparator = ',';
-      }
-      yield ']';
-    } else {
-      const json = JSON.stringify(member);
-      if (json === undefined) {
-        continue;
-      }
-      yield `${separator}${JSON.stringify(key)}:${json}`;
+    const name = JSON.stringify(key);
+    const json = Array.isArray(member) ? '[]' : JSON.stringify(member);
+    if (json === undefined) {
+      continue;
     }
+    if (separator && !hasRoomFor(`,${name}:${json}}`)) {
+      yield '}';
+      yield null;
+      yield '{';
+      separator = '';
+    }
+    if (!Array.isArray(member)) {
+      yield `${separator}${name}:${json}`;
+      separator = ',';
+      continue;
+    }
+    yield `${separator}${name}:[`;
+    let elementSeparator = '';
+    for (const element of member) {
+      const elementJson = JSON.stringify(element) ?? 'null';
+      if ((separator || elementSeparator) && !hasRoomFor(`,${elementJson}]}`)) {
+        yield ']}';
+        yield null;
+        yield `{${name}:[`;
+        separator = '';
+        elementSeparator = '';
+      }
+      yield `${elementSeparator}${elementJson}`;
+      elementSeparator = ',';
+    }
+    yield ']';
     separator = ',';
   }
   yield '}';

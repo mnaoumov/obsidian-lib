@@ -546,6 +546,80 @@ describe('SharedDataStore', { timeout: LOADED_MACHINE_TEST_TIMEOUT_IN_MILLISECON
     expect([...source.values()].every((text) => new TextEncoder().encode(text).length <= 1024)).toBe(true);
   });
 
+  it('keeps compacting past the snapshot limit, and merges the split snapshot only once it is whole', async () => {
+    const files = new Map<string, string>();
+    const limits = { maxFileBytes: 2048, maxSnapshotBytes: 2048 };
+    const local = await openLocal();
+    const writer = await openDevice(files, { ...limits, local });
+    await writer.setMany(Array.from({ length: 30 }, (_, index) => [`key-${String(index)}`, 'value'.repeat(20)]));
+    await writer.delete('key-3');
+    await writer.compact();
+    await writer.set('later', 1);
+    await writer.compact();
+    expect([...files.keys()].some((path) => path.includes('/log-'))).toBe(false);
+    expect([...files.keys()].filter((path) => path.endsWith('-manifest.md'))).toHaveLength(1);
+    const lastPart = [...files].find(([path]) => path.endsWith('-manifest-2.md'));
+    if (!lastPart) {
+      throw new Error('Expected a snapshot of several parts');
+    }
+    const delivered = new Map([...files].filter(([path]) => path !== lastPart[0]));
+    const reader = await openDevice(delivered, limits);
+    expect(reader.entries()).toEqual([]);
+    delivered.set(...lastPart);
+    await reader.synchronize();
+    expect(reader.entries()).toHaveLength(30);
+    expect(reader.entries()).toEqual(writer.entries());
+    // A relocated store copies the parts, and a fresh device reads them there.
+    await writer.relocate({ folder: 'Moved' });
+    const moved = new Map([...files].filter(([path]) => path.startsWith('Moved/')));
+    const fresh = await openDevice(moved, { ...limits, folder: 'Moved' });
+    expect(fresh.entries()).toEqual(writer.entries());
+  });
+
+  it('keeps the journal usable when a compaction fails, and compacts once it can', async () => {
+    const files = new Map<string, string>();
+    const adapter = createAdapter(files);
+    const local = await openLocal();
+    const writer = await openDevice(files, { adapter, local, maxFileBytes: 1024 });
+    await writer.setMany(Array.from({ length: 20 }, (_, index) => [`key-${String(index)}`, 'value'.repeat(20)]));
+    const journal = [...files].filter(([path]) => path.includes('/log-'));
+    const write = vi.spyOn(adapter, 'write').mockImplementation((path, value) => {
+      if (path.endsWith('-manifest-1.md')) {
+        return Promise.reject(new Error('Disk full'));
+      }
+      files.set(path, value);
+      return noopAsync();
+    });
+    await expect(writer.compact()).rejects.toThrow('Disk full');
+    expect([...files].filter(([path]) => path.includes('/log-'))).toEqual(journal);
+    expect([...files.keys()].filter((path) => path.includes('/snapshot-'))).toHaveLength(1);
+    await writer.set('after', 1);
+    const reader = await openDevice(files);
+    expect(reader.entries()).toHaveLength(21);
+    const reopened = await openDevice(files, { adapter, local, maxFileBytes: 1024 });
+    expect(reopened.entries()).toEqual(reader.entries());
+    write.mockRestore();
+    await reopened.compact();
+    expect([...files.keys()].some((path) => path.includes('/log-'))).toBe(false);
+    // The chunk the failed compaction left behind is gone with it.
+    expect(new Set([...files.keys()].filter((path) => path.includes('/snapshot-')).map((path) => path.replace(/-manifest.*/, ''))).size).toBe(1);
+    const fresh = await openDevice(files);
+    expect(fresh.entries()).toEqual(reader.entries());
+  });
+
+  it('keeps the journal when one record alone passes the snapshot limit', async () => {
+    const files = new Map<string, string>();
+    const writer = await openDevice(files, { maxSnapshotBytes: 1024 });
+    await writer.set('large', 'x'.repeat(2000));
+    const stored = new Map(files);
+    await expect(writer.compact()).rejects.toThrow('decoded byte limit');
+    expect(files).toEqual(stored);
+    await writer.set('small', 1);
+    const reader = await openDevice(files);
+    expect(reader.entries()).toEqual(writer.entries());
+    expect(reader.get('small')).toBe(1);
+  });
+
   it('retains unacknowledged history until retirement and rejoins an old device from a snapshot', async () => {
     let now = 100;
     vi.spyOn(Date, 'now').mockImplementation(() => now);
