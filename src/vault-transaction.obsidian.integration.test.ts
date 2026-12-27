@@ -47,6 +47,11 @@ interface EditorClobberResult {
   readonly editorAfterRollbackAndSave: string;
 }
 
+interface FailedLookupResult {
+  readonly isStagingFolderGone: boolean;
+  readonly restoredContents: readonly string[];
+}
+
 interface SubtreeRollbackResult {
   readonly areChildrenGoneAfterTrash: boolean;
   readonly restoredChildContents: readonly string[];
@@ -181,6 +186,54 @@ describe('VaultTransaction', () => {
 
     expect(result.areChildrenGoneAfterTrash).toBe(true);
     expect(result.restoredChildContents).toEqual(['content a', 'content c']);
+  });
+
+  it('should restore two same-named files while `exists` answers `false` for every lookup', async () => {
+    const result = await evalInObsidian({
+      async callback({ app, lib: { VaultTransaction }, stagingFolderPath }): Promise<FailedLookupResult> {
+        const adapter = app.vault.adapter;
+        const folderPaths = ['vt-lookup-x', 'vt-lookup-y'];
+        const paths = folderPaths.map((folderPath) => `${folderPath}/note.md`);
+        for (const [index, folderPath] of folderPaths.entries()) {
+          await app.vault.createFolder(folderPath);
+          await app.vault.create(`${folderPath}/note.md`, `content ${String(index)}`);
+        }
+
+        const vaultTransaction = new VaultTransaction({ app });
+        try {
+          // What Obsidian answers for a locked or denied path as well as for a missing one.
+          Object.defineProperty(adapter, 'exists', { configurable: true, value: () => Promise.resolve(false) });
+          try {
+            for (const path of paths) {
+              await vaultTransaction.trash(path);
+            }
+            await vaultTransaction.rollback();
+          } finally {
+            Reflect.deleteProperty(adapter, 'exists');
+          }
+
+          const restoredContents: string[] = [];
+          for (const path of paths) {
+            restoredContents.push(await adapter.exists(path) ? await adapter.read(path) : '<missing>');
+          }
+
+          return {
+            isStagingFolderGone: !await adapter.exists(stagingFolderPath),
+            restoredContents
+          };
+        } finally {
+          for (const path of [...folderPaths, stagingFolderPath]) {
+            if (await adapter.exists(path)) {
+              await adapter.trashLocal(path);
+            }
+          }
+        }
+      },
+      input: { stagingFolderPath: STAGING_FOLDER_PATH }
+    });
+
+    expect(result.restoredContents).toEqual(['content 0', 'content 1']);
+    expect(result.isStagingFolderGone).toBe(true);
   });
 
   it('should copy a binary file and a folder subtree, and remove only the copies on rollback', async () => {

@@ -12,9 +12,13 @@
  * staged resources are **untracked** — they do not churn the metadata cache, flash in the file
  * explorer, or get propagated by sync while the transaction is in flight. The flip side is that
  * `vault.*` methods cannot see the staging area, so ALL staging I/O goes through
- * {@link App.vault.adapter} (`mkdir`/`rename`/`exists`/`trashSystem`/`rmdir`).
+ * {@link App.vault.adapter} (`mkdir`/`rename`/`stat`/`list`/`trashSystem`/`rmdir`).
  * {@link VaultTransaction.commit} then trashes the staged resources for real; {@link VaultTransaction.rollback}
  * moves them back.
+ *
+ * A staged resource may be the only copy of a user's note, so two rules protect it. It counts as missing only when
+ * `stat` answers `null`, because `exists` answers `false` for a locked or denied path too. And the staging folder,
+ * which every transaction with the same path shares, is removed only once it is empty.
  */
 
 import type {
@@ -27,7 +31,9 @@ import { assertNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 
 import type { PathOrAbstractFile } from './file-system.ts';
 
+import { getObsidianLibDebugger } from './debug.ts';
 import { syncOpenEditorBuffersForPath } from './editor.ts';
+import { retryOnFileSystemTimeout } from './file-system-timeout.ts';
 import {
   getAbstractFileOrNull,
   getPath
@@ -119,7 +125,7 @@ export class VaultTransaction {
 
   /**
    * Commits the transaction: finalizes soft-deletes by trashing the staged resources for real and
-   * removes the staging folder. After this the transaction can no longer be mutated or rolled back.
+   * removes the staging folder if nothing else is in it. After this the transaction can no longer be mutated or rolled back.
    *
    * @returns A {@link Promise} that resolves when the commit completes.
    */
@@ -127,14 +133,17 @@ export class VaultTransaction {
     this.assertOpen();
     this.state = 'committed';
     const adapter = this.app.vault.adapter;
-    for (const stagedPath of this.stagedTrashPaths) {
-      const wasTrashedToSystem = await adapter.trashSystem(stagedPath);
-      if (!wasTrashedToSystem) {
-        await adapter.trashLocal(stagedPath);
+    try {
+      for (const stagedPath of this.stagedTrashPaths) {
+        const wasTrashedToSystem = await adapter.trashSystem(stagedPath);
+        if (!wasTrashedToSystem) {
+          await adapter.trashLocal(stagedPath);
+        }
       }
+      await this.removeStagingFolder();
+    } finally {
+      this.disposeMutationBypass();
     }
-    await this.removeStagingFolder();
-    this.disposeMutationBypass();
   }
 
   /**
@@ -266,9 +275,13 @@ export class VaultTransaction {
 
   /**
    * Rolls back the transaction: undoes the completed steps in reverse order and removes the staging
-   * folder. Idempotent.
+   * folder if nothing else is in it. Idempotent.
+   *
+   * It stops at the first step it cannot undo, because the earlier steps build on it: undoing a folder creation
+   * deletes whatever a failed step left inside. The staging folder is then kept.
    *
    * @returns A {@link Promise} that resolves when the rollback completes.
+   * @throws When a step cannot be undone. For a soft-deleted resource the message names where it is kept.
    */
   public async rollback(): Promise<void> {
     if (this.state === 'rolledBack') {
@@ -276,11 +289,14 @@ export class VaultTransaction {
     }
     this.assertNotCommitted();
     this.state = 'rolledBack';
-    for (const step of [...this.undoSteps].reverse()) {
-      await step.undo();
+    try {
+      for (const step of [...this.undoSteps].reverse()) {
+        await step.undo();
+      }
+      await this.removeStagingFolder();
+    } finally {
+      this.disposeMutationBypass();
     }
-    await this.removeStagingFolder();
-    this.disposeMutationBypass();
   }
 
   /**
@@ -315,9 +331,7 @@ export class VaultTransaction {
     await adapter.rename(originalPath, stagedPath);
     this.stagedTrashPaths.push(stagedPath);
     this.pushUndo(async () => {
-      if (await adapter.exists(stagedPath)) {
-        await adapter.rename(stagedPath, originalPath);
-      }
+      await this.restoreStaged(stagedPath, originalPath);
     });
   }
 
@@ -331,6 +345,20 @@ export class VaultTransaction {
     if (this.state !== 'open') {
       throw new Error(`Cannot mutate a ${this.state} transaction.`);
     }
+  }
+
+  /**
+   * Looks a path up without `DataAdapter.exists`, which answers `false` for a locked or denied path too.
+   *
+   * @param path - The path to look up.
+   * @returns Whether something is at the path; rejects when the disk cannot tell.
+   */
+  private async checkExists(path: string): Promise<boolean> {
+    const stat = await retryOnFileSystemTimeout({
+      operationFunction: () => this.app.vault.adapter.stat(path),
+      operationName: `Look up '${path}'`
+    });
+    return stat !== null;
   }
 
   private disposeMutationBypass(): void {
@@ -352,14 +380,14 @@ export class VaultTransaction {
   }
 
   private async getAvailableStagedPath(name: string): Promise<string> {
-    const adapter = this.app.vault.adapter;
     const dotIndex = name.lastIndexOf('.');
     const hasExtension = dotIndex > 0;
     const baseName = hasExtension ? name.slice(0, dotIndex) : name;
     const extension = hasExtension ? name.slice(dotIndex) : '';
     let candidate = `${this.stagingFolderPath}/${name}`;
     let counter = 1;
-    while (await adapter.exists(candidate)) {
+    // `rename` itself trusts `exists`, so a name wrongly taken for free could replace an already staged resource.
+    while (await this.checkExists(candidate)) {
       candidate = `${this.stagingFolderPath}/${baseName} ${String(counter)}${extension}`;
       counter++;
     }
@@ -384,10 +412,33 @@ export class VaultTransaction {
     }
     this.hasStagingFolder = false;
     const adapter = this.app.vault.adapter;
-    if (await adapter.exists(this.stagingFolderPath)) {
-      await adapter.rmdir(this.stagingFolderPath, true);
+    if (await this.checkExists(this.stagingFolderPath)) {
+      // Not `listSafe`, which can answer an unreadable folder with an empty list.
+      const { files, folders } = await retryOnFileSystemTimeout({
+        operationFunction: () => adapter.list(this.stagingFolderPath),
+        operationName: `List '${this.stagingFolderPath}'`
+      });
+      if (files.length === 0 && folders.length === 0) {
+        await adapter.rmdir(this.stagingFolderPath, true);
+      } else {
+        getObsidianLibDebugger('VaultTransaction')(`Kept ${this.stagingFolderPath}, because it still holds other resources.`, { files, folders });
+      }
     }
     await this.trashRetiredStagingFolder();
+  }
+
+  private async restoreStaged(stagedPath: string, originalPath: string): Promise<void> {
+    try {
+      if (!await this.checkExists(stagedPath)) {
+        return;
+      }
+      if (await this.checkExists(originalPath)) {
+        throw new Error(`Something else is at '${originalPath}'.`);
+      }
+      await this.app.vault.adapter.rename(stagedPath, originalPath);
+    } catch (error) {
+      throw new Error(`Could not restore '${originalPath}'. It is kept at '${stagedPath}'.`, { cause: error });
+    }
   }
 
   private async trashRetiredStagingFolder(): Promise<void> {
