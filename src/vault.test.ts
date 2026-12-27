@@ -690,6 +690,24 @@ describe('getSafeRenamePath', () => {
     expect(result).toBe('Old.md');
   });
 
+  it('should keep a new path that differs only in case though Obsidian counts the file itself as a conflict', () => {
+    // Obsidian's own `getAvailablePath` ignores letter case on every adapter; the mock's does not.
+    vi.spyOn(app.vault, 'getAvailablePath').mockReturnValue('Old 1.md');
+    expect(getSafeRenamePath({ app, newPath: 'Old.md', oldPathOrAbstractFile: 'old.md' })).toBe('Old.md');
+  });
+
+  it('should return the same path when nothing changes', () => {
+    expect(getSafeRenamePath({ app, newPath: 'old.md', oldPathOrAbstractFile: 'old.md' })).toBe('old.md');
+  });
+
+  it('should return an available path when another file differs only in case (case-sensitive filesystem)', () => {
+    mockApp = App.createConfigured__({
+      files: { 'Alpha/one.png': '', 'ALPHA/one.png': '' }
+    });
+    app = mockApp.asOriginalType__();
+    expect(getSafeRenamePath({ app, newPath: 'ALPHA/one.png', oldPathOrAbstractFile: 'Alpha/one.png' })).toBe('ALPHA/one 1.png');
+  });
+
   it('should return newPath directly when paths match case-insensitively on insensitive filesystem', () => {
     getDataAdapterEx(app).insensitive = true;
     // Need a parent folder for the while loop to find
@@ -737,11 +755,46 @@ describe('renameSafe', () => {
     vi.spyOn(app.vault, 'getAvailablePath').mockReturnValue('Source.md');
     vi.spyOn(app.fileManager, 'renameFile');
     const result = await renameSafe({ app, newPath: 'Source.md', oldPathOrAbstractFile: 'source.md' });
-    // Source.md and Source.md differ in case, so lowercase compare matches
-    // getSafeRenamePath returns getAvailablePath result
-    // then oldAbstractFile.path.toLowerCase() === newAvailablePath.toLowerCase() is checked
     expect(result).toBe('Source.md');
     expect(vi.mocked(app.fileManager.renameFile)).toHaveBeenCalled();
+  });
+
+  it('should create the folder at a new path that differs only in case (case-sensitive filesystem)', async () => {
+    mockApp = App.createConfigured__({
+      files: { 'Alpha/one.png': '' }
+    });
+    app = mockApp.asOriginalType__();
+    // Asserted by the call, because the mock's rename creates a missing folder, where a real one fails with `ENOENT`.
+    vi.spyOn(app.vault, 'createFolder');
+    const result = await renameSafe({ app, newPath: 'ALPHA/one.png', oldPathOrAbstractFile: 'Alpha/one.png' });
+    expect(result).toBe('ALPHA/one.png');
+    expect(vi.mocked(app.vault.createFolder)).toHaveBeenCalledWith('ALPHA');
+    expect(app.vault.getFileByPath('ALPHA/one.png')).not.toBeNull();
+    expect(app.vault.getFileByPath('Alpha/one.png')).toBeNull();
+  });
+
+  it('should keep the file already at a new path that differs only in case (case-sensitive filesystem)', async () => {
+    mockApp = App.createConfigured__({
+      files: { 'Alpha/one.png': 'moved', 'ALPHA/one.png': 'kept' }
+    });
+    app = mockApp.asOriginalType__();
+    const result = await renameSafe({ app, newPath: 'ALPHA/one.png', oldPathOrAbstractFile: 'Alpha/one.png' });
+    expect(result).toBe('ALPHA/one 1.png');
+    expect(await app.vault.adapter.read('ALPHA/one.png')).toBe('kept');
+    expect(await app.vault.adapter.read('ALPHA/one 1.png')).toBe('moved');
+  });
+
+  it('should rename in one step when only the case differs (case-insensitive filesystem)', async () => {
+    mockApp = App.createConfigured__({
+      files: { 'source.md': '' },
+      isAdapterCaseInsensitive: true
+    });
+    app = mockApp.asOriginalType__();
+    vi.spyOn(app.vault, 'createFolder');
+    const result = await renameSafe({ app, newPath: 'Source.md', oldPathOrAbstractFile: 'source.md' });
+    expect(result).toBe('Source.md');
+    expect(vi.mocked(app.vault.createFolder)).not.toHaveBeenCalled();
+    expect(app.vault.getFileByPath('Source.md')).not.toBeNull();
   });
 
   it('should create parent folder for new path', async () => {

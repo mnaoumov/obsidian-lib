@@ -754,6 +754,9 @@ export async function getOrCreateFolderSafe(app: App, path: string): Promise<TFo
 /**
  * Gets a safe rename path for a file.
  *
+ * A new path that differs from the old one only in letter case is kept, unless another file is there already, which only
+ * an adapter that tells letter case apart can hold.
+ *
  * @param params - The parameters for getting a safe rename path.
  * @returns The safe rename path for the abstract file.
  */
@@ -761,8 +764,9 @@ export function getSafeRenamePath(params: GetSafeRenamePathParams): string {
   const { app, oldPathOrAbstractFile } = params;
   let { newPath } = params;
   const oldPath = getPath(app, oldPathOrAbstractFile);
+  const { insensitive: isInsensitive } = getDataAdapterEx(app);
 
-  if (getDataAdapterEx(app).insensitive) {
+  if (isInsensitive) {
     let folderPath = dirname(newPath);
     let nonExistingPath = basename(newPath);
     let folder: null | TFolder;
@@ -778,7 +782,15 @@ export function getSafeRenamePath(params: GetSafeRenamePathParams): string {
     newPath = join(folder.getParentPrefix(), nonExistingPath);
   }
 
-  return oldPath.toLowerCase() === newPath.toLowerCase() ? newPath : getAvailablePath(app, newPath);
+  if (oldPath.toLowerCase() === newPath.toLowerCase()) {
+    // `Vault.getAvailablePath` ignores letter case on every adapter, so it would take the file itself for a conflict.
+    const isTakenByAnotherFile = !isInsensitive && newPath !== oldPath && getAbstractFileOrNull({ app, pathOrFile: newPath }) !== null;
+    if (!isTakenByAnotherFile) {
+      return newPath;
+    }
+  }
+
+  return getAvailablePath(app, newPath);
 }
 
 /**
@@ -1059,10 +1071,13 @@ export async function renameSafe(params: RenameSafeParams): Promise<string> {
 
   const newAvailablePath = getSafeRenamePath({ app, newPath, oldPathOrAbstractFile });
 
-  if (oldAbstractFile.path.toLowerCase() === newAvailablePath.toLowerCase()) {
-    if (oldAbstractFile.path !== newPath) {
-      await app.fileManager.renameFile(oldAbstractFile, newAvailablePath);
-    }
+  if (oldAbstractFile.path === newAvailablePath) {
+    return newAvailablePath;
+  }
+
+  if (getDataAdapterEx(app).insensitive && oldAbstractFile.path.toLowerCase() === newAvailablePath.toLowerCase()) {
+    // Both paths name one file, so its folder exists. The check below would also find the file at both of them.
+    await app.fileManager.renameFile(oldAbstractFile, newAvailablePath);
     return newAvailablePath;
   }
 
