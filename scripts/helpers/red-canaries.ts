@@ -200,7 +200,7 @@ export function buildCanaryIssueText(params: BuildCanaryIssueTextParams): string
     '',
     'A red canary usually means this Obsidian no longer has the bug the workaround covers. Confirm it from the failure '
     + 'below, then remove the workaround, its marker and its canary in one commit, or gate the workaround by app version '
-    + 'while the latest public Obsidian still needs it. See the `Obsidian workaround canaries` section of `AGENTS.md`.',
+    + 'while the latest public Obsidian still needs it. See `docs/agents/workaround-canaries.md`.',
     '',
     `- Test: \`${redCanary.title}\``,
     ...(runUrl === null ? [] : [`- Run: ${runUrl}`]),

@@ -7,8 +7,9 @@ import { buildDesktopTestEnvironmentOptions } from './scripts/helpers/obsidian-t
 import { selfSourcePlugin } from './scripts/vitest-self-source.ts';
 
 // The same budget `defineObsidianPluginVitestConfig` gives every plugin's Obsidian projects: it clears the
-// transports' per-eval cap, so an over-long closure fails with the harness's own diagnosis. See AGENTS.md. Hooks take it
-// too: under heavy load the setup file's one-eval style injection outran the 10 s default hook timeout (2026-11-26).
+// transports' per-eval cap, so an over-long closure fails with the harness's own diagnosis. See
+// docs/agents/integration-tests.md. Hooks take it too: under heavy load the setup file's
+// one-eval style injection outran the 10 s default hook timeout (2026-11-26).
 const INTEGRATION_TEST_TIMEOUT_IN_MILLISECONDS = 45_000;
 
 const SHARED_RESOLVE = {
@@ -50,7 +51,7 @@ const ANDROID_INTEGRATION_TEST_FILES = [
 const ANDROID_TEST_TIMEOUT_IN_MILLISECONDS = 60_000;
 const ANDROID_HOOK_TIMEOUT_MULTIPLIER = 4;
 
-// The only file here that `vi.stubGlobal`s a DOM global the VM pool cannot redefine. See AGENTS.md.
+// The only file here that `vi.stubGlobal`s a DOM global the VM pool cannot redefine. See docs/agents/unit-tests.md.
 const GLOBAL_STUB_TEST_FILES = ['src/is-in-obsidian.test.ts'];
 
 const UNIT_TEST_SETUP_FILES = [
@@ -62,7 +63,7 @@ const BIG_TIMEOUT_IN_MILLISECONDS = 30_000;
 
 // Each Obsidian project below owns a SEPARATE Obsidian instance; distinct ascending group orders run their tests one
 // after another, so only one instance is ever busy. Vitest still runs every selected project's global setup up front,
-// so `test:integration` invokes each project on its own to keep only one instance alive. See AGENTS.md.
+// so `test:integration` invokes each project on its own to keep only one instance alive. See docs/agents/integration-tests.md.
 const OBSIDIAN_SHARED_INSTANCE_GROUP_ORDER = 2;
 const OBSIDIAN_DEMO_VAULT_HELPER_GROUP_ORDER = 3;
 const OBSIDIAN_CONSUMER_LIB_GROUP_ORDER = 4;
@@ -196,7 +197,7 @@ export default defineLibraryVitestConfig({
     {
       test: {
         environment: 'node',
-        // The shared harness plugin on the Android emulator, driven through Appium. See AGENTS.md.
+        // The shared harness plugin on the Android emulator, driven through Appium. See docs/agents/integration-tests.md.
         environmentOptions: {
           obsidianTransport: {
             appiumUrl: 'http://localhost:4723',
