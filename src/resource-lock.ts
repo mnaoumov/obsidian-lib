@@ -162,7 +162,7 @@ export interface ResourceLockComponentLockForPathParams {
   /**
    * When `true`, the lock also **blocks vault mutations** of the covered path(s): any attempt to edit,
    * delete, rename, move, or (re)create the resource through the `Vault`/`FileManager` API throws a
-   * {@link ResourceLockedError}. Installed lazily on the first such lock and removed when the last one
+   * {@link ResourceLockedError}. Installed on demand on the first such lock and removed when the last one
    * is released. When `false` (the default) the lock only makes the editor read-only — legacy behavior,
    * so existing consumers that write to a note they hold an editor lock on are unaffected.
    *
@@ -986,7 +986,7 @@ class ResourceLockManager {
 /**
  * Monkey-patches the vault-mutation choke points on `Vault`/`FileManager` so that any edit, delete,
  * rename, move, or (re)create of a mutation-blocked path throws a {@link ResourceLockedError}.
- * Installed lazily by {@link ResourceLockManager} on the first `shouldBlockMutations` lock and removed
+ * Installed on demand by {@link ResourceLockManager} on the first `shouldBlockMutations` lock and removed
  * when the last one is released; being a {@link MonkeyAroundComponent}, every patch is torn down on
  * `unload`. Rename/copy check both source and destination; the other methods check their single path.
  */

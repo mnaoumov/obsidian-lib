@@ -77,7 +77,7 @@ export function getLanguagesToLoad(language: string): string[] {
  * Initializes the `i18n` module.
  *
  * Calling this again re-runs `i18next.init()`, which fully replaces the resource store and language, so a reload picks
- * up a changed language or translations map. The lazy fallback in {@link t} and external callers rely on
+ * up a changed language or translations map. The deferred fallback in {@link t} and external callers rely on
  * `i18next.isInitialized` (set by `i18next.init()`) as the single source of truth, so no separate guard is kept here.
  *
  * A {@link LocaleLoader} entry is called only for a language that can be shown (see {@link getLanguagesToLoad}), and
@@ -156,8 +156,8 @@ function tImpl(
  * The `t` function.
  *
  * If {@link initI18N} has not been called yet — which is the case for a plugin that extends Obsidian's raw `Plugin`
- * instead of `PluginBase`, since `PluginBase.onload` is the only caller of {@link initI18N} — the first call lazily
- * initializes the library's default translations and still returns the correct string. That fallback is a
+ * instead of `PluginBase`, since `PluginBase.onload` is the only caller of {@link initI18N} — the first call
+ * initializes the library's default translations on demand and still returns the correct string. That fallback is a
  * supported path, so it is reported through the `obsidian-lib:I18N:t` debug namespace rather than the console:
  * it stays silent unless debug messages are enabled. See
  * {@link https://mnaoumov.dev/obsidian-lib/guides/debugging/}.

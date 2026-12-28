@@ -53,7 +53,7 @@ export class LayoutReadyComponent extends ComponentEx {
         // Loaded after the layout was already ready: `onload` has run but the async load may still be in flight —
         // this component's own (`onloadAsync` and children) and, just as often, a SIBLING's. The usual sibling is
         // the plugin's settings component, still reading `data.json`, so a handler that ran now would read every
-        // setting as its default. That is the path a runtime enable, an update and a lazy plugin loader all take.
+        // setting as its default. That is the path a runtime enable, an update and a deferred plugin loader all take.
         // So wait for the load of every `ComponentEx` ancestor, which under `PluginBase` is the whole plugin.
         // Skip if the component was unloaded during the wait, or if its own load ultimately failed.
         invokeAsyncSafely(async () => {

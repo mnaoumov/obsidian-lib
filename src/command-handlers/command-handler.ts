@@ -168,7 +168,7 @@ export abstract class CommandHandler {
    *
    * Throws when the same instance is registered twice. A handler stores per-registration state — the
    * plugin name here, the active-file provider and the submenu override in `AbstractFileCommandHandler`,
-   * plus whatever a subclass records — and the menu closures registered here read that state lazily, at
+   * plus whatever a subclass records — and the menu closures registered here read that state on demand, at
    * menu-render time. So a second registration silently rewrites what the first registration's closures
    * will see. `CommandHandlerComponent` registers a handler set once per menu surface, which is why
    * `CommandHandlerFactory` must build FRESH instances on every call; this guard turns a factory that

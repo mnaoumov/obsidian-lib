@@ -106,7 +106,7 @@ export interface GetAvailablePathForAttachmentsExtendedFunctionParams {
   readonly oldNotePathOrFile?: PathOrFile | undefined;
 
   /**
-   * Lazily reads the content of the attachment file.
+   * Reads the content of the attachment file on demand.
    *
    * The content is read on demand only when a consumer actually needs the bytes (e.g. a template
    * token that embeds them). For the default templates nothing pulls the bytes, so the potentially
@@ -202,7 +202,7 @@ const CUSTOM_ATTACHMENT_LOCATION_ATTACHMENT_PATH_API_CONTRACT: ApiContract<Custo
 };
 
 /**
- * Dummy path.
+ * Placeholder path.
  */
 export const DUMMY_PATH = '__DUMMY__';
 
@@ -568,7 +568,7 @@ export async function getAttachmentFolderPath(params: GetAttachmentFolderPathPar
  * {@link GetAttachmentFilePathParams.shouldSkipGeneratedAttachmentFileName}, so `Custom Attachment Location` skips
  * generating a name, which can walk every link of the note.
  *
- * The answer can differ from {@link getAttachmentFolderPath}'s, which asks on behalf of a dummy attachment: a
+ * The answer can differ from {@link getAttachmentFolderPath}'s, which asks on behalf of a placeholder attachment: a
  * folder template may read the attachment's own name, extension or stats.
  *
  * @param params - Parameters for the get attachment folder path for attachment function.
@@ -703,12 +703,12 @@ export async function hasOwnAttachmentFolder(params: HasOwnAttachmentFolderParam
     context,
     notePathOrFile: path
   });
-  const dummyAttachmentFolderPath = await getAttachmentFolderPath({
+  const placeholderAttachmentFolderPath = await getAttachmentFolderPath({
     app,
     context,
     notePathOrFile: join(dirname(path), `${DUMMY_PATH}.${MARKDOWN_FILE_EXTENSION}`)
   });
-  return attachmentFolderPath !== dummyAttachmentFolderPath;
+  return attachmentFolderPath !== placeholderAttachmentFolderPath;
 }
 
 /**
@@ -937,7 +937,7 @@ function resolveAttachmentFolder(params: ResolveAttachmentFolderParams): Resolve
     })
     : null;
 
-  // A note that does not exist yet (a rename target, a dummy sibling) still belongs to its own folder.
+  // A note that does not exist yet (a rename target, a placeholder sibling) still belongs to its own folder.
   // Materializing it from its path keeps that folder, where a vault lookup would fall back to the root.
   // Only an explicitly note-less attachment resolves to the vault root.
   const noteFileOrNull = notePathOrFile === null
