@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## 15.3.1
+
+This release has 1 fix, 1 improvement and 1 documentation change. 1 maintenance commit (tests, build, CI, refactoring, dependencies) is not listed.
+
+### Fixed
+
+- **vault:** make case-only renames work where letter case matters
+
+### Improved
+
+- **rename-delete:** stop a folder rename from blocking on the ignore patterns
+
+### Documentation
+
+- record how EditContext changes the lost Android Enter
+
 ## 15.3.0
 
 This release has 3 new features, 5 fixes and 4 improvements. 1 maintenance commit (tests, build, CI, refactoring, dependencies) is not listed.
