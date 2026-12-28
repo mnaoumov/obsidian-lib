@@ -83,7 +83,7 @@ function stubMainProcess(hasVaultRemoveHandler = true): MainProcess {
     remote: {
       getCurrentWindow: (): FakeBrowserWindow => browserWindow,
       require: (moduleName: string): unknown => {
-        expect(moduleName).toBe('vm');
+        expect(moduleName).toBe('node:vm');
         return mainProcessVm;
       }
     }
