@@ -313,7 +313,7 @@ export interface RegisterFileCacheForNonExistingFileParams {
 
 /**
  * The slice of `Advanced Metadata Cache`'s published API this module calls, declared here rather than imported,
- * because that plugin is not a dependency (rule L9 in `AGENTS.md`). Its `api.d.ts` declares the whole of it.
+ * because that plugin is not a dependency (rule L9 in `docs/agents/cross-plugin-apis.md`). Its `api.d.ts` declares the whole of it.
  */
 interface AdvancedMetadataCacheBacklinksApi {
   /**
@@ -716,7 +716,7 @@ export function getReferences(params: GetReferencesParams): Reference[] {
  *
  * Such a plugin keeps a drain-on-read backlink index and indexes canvas metadata, so a caller that compensates for Obsidian's own gaps can stand down while one is present. Both ids are recognized; {@link BACKLINK_CACHE_PLUGIN_ID} records when the retired one may be dropped.
  *
- * This reads the LOADED plugin instance rather than `app.plugins.enabledPlugins`, deliberately: the question is whether the plugin's patches are in place right now, and they are not until it has loaded. Plugins load in an unspecified order, so call this from a user-driven path rather than from plugin load - see rule L25 in `AGENTS.md`.
+ * This reads the LOADED plugin instance rather than `app.plugins.enabledPlugins`, deliberately: the question is whether the plugin's patches are in place right now, and they are not until it has loaded. Plugins load in an unspecified order, so call this from a user-driven path rather than from plugin load - see rule L25 in `docs/agents/cross-plugin-apis.md`.
  *
  * @param app - The Obsidian app instance.
  * @returns `true` if a backlink cache plugin is loaded, otherwise `false`.
@@ -893,7 +893,7 @@ function getRegisteredFilesCounts(): Map<string, number> {
 }
 
 /**
- * Structurally recognizes the backlinks dictionary another plugin's copy built, or `null`. The class it was built from lives in that copy, so `instanceof` cannot be used (rule L9 in `AGENTS.md`).
+ * Structurally recognizes the backlinks dictionary another plugin's copy built, or `null`. The class it was built from lives in that copy, so `instanceof` cannot be used (rule L9 in `docs/agents/cross-plugin-apis.md`).
  *
  * @param value - The value to check.
  * @returns Whether the value is `null` or reads as a backlinks dictionary.

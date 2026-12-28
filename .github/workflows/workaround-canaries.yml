@@ -3,8 +3,8 @@ name: Workaround Canaries
 # Runs the Obsidian workaround canaries (`npm run test:canaries`) against the latest public and the latest catalyst
 # Obsidian, booted headless under xvfb on ubuntu. A canary reproduces an Obsidian bug with its workaround off and
 # asserts the bug is still there, so a red canary means that Obsidian fixed it: the report step opens one issue per
-# workaround id, or comments on the open one, naming the id and the Obsidian version. See the `Obsidian workaround
-# canaries` section of AGENTS.md.
+# workaround id, or comments on the open one, naming the id and the Obsidian version. See
+# `docs/agents/workaround-canaries.md`.
 #
 # A CI runner has no Obsidian installed, so the run pins the public installer shell and swaps the version under test
 # onto it (`OBSIDIAN_TEST_*`, read by `scripts/helpers/obsidian-test-transport-env.ts`), with the Chromium sandbox off.

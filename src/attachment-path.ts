@@ -135,7 +135,7 @@ export interface GetAvailablePathForAttachmentsExtendedFunctionParams {
 
 /**
  * The slice of `Custom Attachment Location`'s registry API this module calls, declared here rather than imported:
- * that plugin ships its surface as a hand-written `api.d.ts`, not as a package (see rule L9 in `AGENTS.md`).
+ * that plugin ships its surface as a hand-written `api.d.ts`, not as a package (see rule L9 in `docs/agents/cross-plugin-apis.md`).
  */
 interface CustomAttachmentLocationAttachmentPathApi {
   /**

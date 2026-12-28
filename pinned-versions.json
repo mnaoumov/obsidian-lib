@@ -25,7 +25,7 @@
     },
     "@lezer/common": {
       "section": "devDependencies",
-      "why": "Types must match the version bundled in Obsidian; see AGENTS.md for the distinguishing bundle markers. Re-checked against Obsidian 1.15.1 on 2026-11-26: its StructureCursor is still the 1.5.2 shape, while npm moved to 1.5.7.",
+      "why": "Types must match the version bundled in Obsidian; see docs/agents/dependencies.md for the distinguishing bundle markers. Re-checked against Obsidian 1.15.1 on 2026-11-26: its StructureCursor is still the 1.5.2 shape, while npm moved to 1.5.7.",
       "check": "npm view @lezer/common version",
       "expect": "1.5.7"
     },
