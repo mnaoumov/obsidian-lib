@@ -115,7 +115,7 @@ export function isExtractedDemoVaultPath(vaultPath: string, extractedDemoVaultsR
 export function registerVaultRemovalOnWindowClose(browserWindow: unknown, vaultPath: string): VaultRemovalRegistrationResult {
   type MainProcessRegistrar = (browserWindow: unknown, vaultPath: string) => boolean;
   // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- the main process is reached through the main window's bridge
-  const mainProcessVm = window.electron.remote.require('vm') as typeof import('node:vm');
+  const mainProcessVm = window.electron.remote.require('node:vm') as typeof import('node:vm');
   const checkAndRegisterInMainProcess = mainProcessVm.runInThisContext(REGISTER_VAULT_REMOVAL_SCRIPT) as MainProcessRegistrar;
   return checkAndRegisterInMainProcess(browserWindow, vaultPath)
     ? VaultRemovalRegistrationResult.Registered
