@@ -680,14 +680,14 @@ export function parseLinks($string: string, options?: ParseLinksOptions): ParseL
 
   const EMBED_LINK_PREFIX = '![';
   const NO_EMBED_LINK_PREFIX = '@[';
-  const DUMMY_CHARACTER = '@';
+  const PLACEHOLDER_CHARACTER = '@';
 
   const EMBED_INSIDE_LINK_REG_EXP = /\[(?<LinkAlias>!\[.*?\]\(.+?\))\]\((?<Link>.+?)\)/g;
   const noInsideEmbedsLinksString = replaceAll({
     $string,
     replacer: ({ capturedGroupArguments: [linkAlias = '', link = ''] }) => {
-      const dummyAlias = DUMMY_CHARACTER.repeat(linkAlias.length);
-      return `[${dummyAlias}](${link})`;
+      const placeholderAlias = PLACEHOLDER_CHARACTER.repeat(linkAlias.length);
+      return `[${placeholderAlias}](${link})`;
     },
     searchValue: EMBED_INSIDE_LINK_REG_EXP
   });

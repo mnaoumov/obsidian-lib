@@ -53,7 +53,7 @@ export class PluginEventSourceImpl implements PluginEventSource {
    * events.off('my-event', myListener);
    * ```
    */
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- We need to use the dummy parameter to get type inference.
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- The extra type parameter gives type inference.
   public off<EventName extends StringKeys<PluginEventMap>, Arguments extends CallbackArguments<PluginEventMap, EventName>>(
     name: EventName,
     callback: (...$arguments: Arguments) => Promisable<void>
@@ -90,7 +90,7 @@ export class PluginEventSourceImpl implements PluginEventSource {
    * });
    * ```
    */
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- We need to use the dummy parameter to get type inference.
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- The extra type parameter gives type inference.
   public on<EventName extends StringKeys<PluginEventMap>, Arguments extends CallbackArguments<PluginEventMap, EventName>>(
     name: EventName,
     callback: (...$arguments: Arguments) => Promisable<void>,
@@ -119,7 +119,7 @@ export class PluginEventSourceImpl implements PluginEventSource {
    * });
    * ```
    */
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- We need to use the dummy parameter to get type inference.
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- The extra type parameter gives type inference.
   public once<EventName extends StringKeys<PluginEventMap>, Arguments extends CallbackArguments<PluginEventMap, EventName>>(
     name: EventName,
     callback: (...$arguments: Arguments) => Promisable<void>,

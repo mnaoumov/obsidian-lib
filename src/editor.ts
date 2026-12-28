@@ -111,7 +111,7 @@ function ensureCompartment(editor: Editor): Compartment {
   const compartment = new Compartment();
   compartmentByCodeMirror.set(codeMirror, compartment);
   // A `Compartment` only takes effect once it is part of the editor's configuration.
-  // The compartment is created lazily here, so install it (initially empty) via `appendConfig`.
+  // The compartment is created on demand here, so install it (initially empty) via `appendConfig`.
   codeMirror.dispatch({
     effects: StateEffect.appendConfig.of(compartment.of([]))
   });

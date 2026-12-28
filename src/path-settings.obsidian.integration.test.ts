@@ -13,7 +13,7 @@
  * implied — the pooled Obsidian instance carries no `PluginBase` plugin, so nothing else would render it.
  *
  * It also proves the `pathsValidator` message resolves through this library's real i18n in a live Obsidian, not
- * just through the lazily initialized fallback a unit test sees.
+ * just through the fallback initialized on demand a unit test sees.
  */
 
 /// <reference types="obsidian-integration-testing/vitest/typings" />

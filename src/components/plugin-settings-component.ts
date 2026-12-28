@@ -653,7 +653,7 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
    */
   public off<
     EventName extends StringKeys<PluginSettingsComponentBaseEventMap<PluginSettings>>,
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- We need to use the dummy parameter to get type inference.
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- The extra type parameter gives type inference.
     Arguments extends CallbackArguments<PluginSettingsComponentBaseEventMap<PluginSettings>, EventName>
   >(name: EventName, callback: (...$arguments: Arguments) => Promisable<void>): void {
     this.asyncEvents.off(name, callback);
@@ -682,7 +682,7 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
    */
   public on<
     EventName extends StringKeys<PluginSettingsComponentBaseEventMap<PluginSettings>>,
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- We need to use the dummy parameter to get type inference.
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- The extra type parameter gives type inference.
     Arguments extends CallbackArguments<PluginSettingsComponentBaseEventMap<PluginSettings>, EventName>
   >(name: EventName, callback: (...$arguments: Arguments) => Promisable<void>, thisArgument?: unknown): AsyncEventRef {
     return this.asyncEvents.on(name, callback, thisArgument);
@@ -704,7 +704,7 @@ export class PluginSettingsComponentBase<PluginSettings extends object> extends 
    */
   public once<
     EventName extends StringKeys<PluginSettingsComponentBaseEventMap<PluginSettings>>,
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- We need to use the dummy parameter to get type inference.
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- The extra type parameter gives type inference.
     Arguments extends CallbackArguments<PluginSettingsComponentBaseEventMap<PluginSettings>, EventName>
   >(name: EventName, callback: (...$arguments: Arguments) => Promisable<void>, thisArgument?: unknown): AsyncEventRef {
     return this.asyncEvents.once(name, callback, thisArgument);

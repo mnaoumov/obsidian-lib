@@ -528,7 +528,7 @@ export class EmbeddableMarkdownEditorComponent extends ComponentEx {
 function createEditorClass(BaseConstructor: ScrollableMarkdownEditorConstructor): EmbeddedScrollableMarkdownEditorConstructor {
   return class EmbeddedScrollableMarkdownEditor extends BaseConstructor {
     public constructor(app: App, containerEl: HTMLElement, owner: MarkdownScrollableEditViewOwner, private readonly hooks: EditorHooks) {
-      // The base builds its extensions lazily, on the first `set()`, so the hooks are not needed during `super()`.
+      // The base builds its extensions on demand, on the first `set()`, so the hooks are not needed during `super()`.
       super(app, containerEl, owner);
     }
 

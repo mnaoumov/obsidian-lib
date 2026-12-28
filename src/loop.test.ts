@@ -656,7 +656,7 @@ describe('loop', () => {
     const fragment = castTo<DocumentFragment>(contents[0]);
     expect(fragment.textContent).toBe('My Progress');
     expect(fragment.querySelector('progress')).not.toBeNull();
-    // The progress bar reports the current state, so the lazily built content never needs replacing.
+    // The progress bar reports the current state, so the content built on demand never needs replacing.
     expect(fake.setContent).not.toHaveBeenCalled();
     expect(fake.dispose).toHaveBeenCalledTimes(1);
   });

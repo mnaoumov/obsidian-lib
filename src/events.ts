@@ -266,7 +266,7 @@ export class EventsAsyncEventSource<Source extends Events> implements AsyncEvent
    * @param name - The name of the event.
    * @param callback - The callback to remove.
    */
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- We need to use the dummy parameter to get type inference.
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- The extra type parameter gives type inference.
   public off<EventName extends StringKeys<EventsAsyncEventMap<Source>>, Arguments extends CallbackArguments<EventsAsyncEventMap<Source>, EventName>>(
     name: EventName,
     callback: (...$arguments: Arguments) => Promisable<void>
@@ -304,7 +304,7 @@ export class EventsAsyncEventSource<Source extends Events> implements AsyncEvent
    *
    * @remarks Not refactored to parameter-object pattern, to keep the parity with {@link obsidian#Events#on}.
    */
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- We need to use the dummy parameter to get type inference.
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- The extra type parameter gives type inference.
   public on<EventName extends StringKeys<EventsAsyncEventMap<Source>>, Arguments extends CallbackArguments<EventsAsyncEventMap<Source>, EventName>>(
     name: EventName,
     callback: (...$arguments: Arguments) => Promisable<void>,
@@ -325,7 +325,7 @@ export class EventsAsyncEventSource<Source extends Events> implements AsyncEvent
    *
    * @remarks Not refactored to parameter-object pattern, to keep the parity with {@link obsidian#Events#on}.
    */
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- We need to use the dummy parameter to get type inference.
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- The extra type parameter gives type inference.
   public once<EventName extends StringKeys<EventsAsyncEventMap<Source>>, Arguments extends CallbackArguments<EventsAsyncEventMap<Source>, EventName>>(
     name: EventName,
     callback: (...$arguments: Arguments) => Promisable<void>,

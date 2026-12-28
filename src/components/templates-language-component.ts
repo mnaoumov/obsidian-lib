@@ -130,7 +130,7 @@ const DEFAULT_TOKEN_PATTERN = /^[a-zA-Z0-9_]+/;
 const FORMAT_DELIMITER_PATTERN = /^:/;
 
 /**
- * A whole placeholder, lazily matched so adjacent placeholders do not merge into one.
+ * A whole placeholder, matched non-greedily so adjacent placeholders do not merge into one.
  */
 const PLACEHOLDER_PATTERN = /\{\{.+?\}\}/;
 
@@ -201,7 +201,7 @@ export class TemplatesLanguageComponent extends SyntaxHighlightingComponent {
   private buildGrammar(factoryParams: SyntaxHighlightingComponentGrammarFactoryParams): Grammar {
     const formatToken = this.resolveFormatToken(factoryParams);
 
-    // A scalar format half fits inside ONE lazily-matched placeholder token.
+    // A scalar format half fits inside ONE non-greedily matched placeholder token.
     // That is the shape core's own `{{date:YYYY-MM-DD}}` has.
     // It is also the shape every consumer had before this component existed, so emitting exactly it leaves them unchanged.
     //

@@ -131,7 +131,7 @@ export interface PluginNoticeComponentShowNoticeAfterDelayParams {
   readonly cancelButtonText?: string;
 
   /**
-   * The notice content, resolved lazily only if the delay elapses — so an operation that finishes
+   * The notice content, resolved on demand only if the delay elapses — so an operation that finishes
    * sooner never builds it.
    */
   readonly content: ValueProvider<DocumentFragment | string>;
@@ -336,7 +336,7 @@ interface PluginNoticeComponentBuildMessageWithButtonsParams {
 interface PluginNoticeComponentBuildNoticeContentParams {
   /**
    * Resolves the notice this content belongs to, used by the close button's handler. The notice does
-   * not exist yet when the content is built, so it is resolved lazily at click time. Required when a
+   * not exist yet when the content is built, so it is resolved on demand at click time. Required when a
    * close button is shown.
    */
   readonly getNotice?: () => Notice | null;
@@ -1030,7 +1030,7 @@ export class PluginNoticeComponent extends ComponentEx {
 
     const hasCloseButton = requiresExplicitClose && shouldShowCloseButton;
     // The close button's click handler needs the `Notice`, which does not exist until it is built from
-    // this content; capture it lazily via a holder resolved at click time. The getter is created only
+    // this content; capture it on demand via a holder resolved at click time. The getter is created only
     // when a close button is shown.
     let builtNotice: Notice | null = null;
     const { contentEl, fragment } = this.buildNoticeContent(normalizeOptionalProperties<PluginNoticeComponentBuildNoticeContentParams>({
