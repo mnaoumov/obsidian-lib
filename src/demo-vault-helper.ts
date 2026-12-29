@@ -96,6 +96,12 @@ interface CodeScriptToolkitSettings {
   readonly modulesRoot: string;
 
   /**
+   * Where the user stands with the notice about the old code block names (`code-button`, `code-script`).
+   * `Dismissed` keeps away both the notice and the hint line under each old block.
+   */
+  readonly oldCodeBlockNamesNoticeState: string;
+
+  /**
    * Whether `CodeScript Toolkit` handles `obsidian://` protocol URLs.
    */
   readonly shouldHandleProtocolUrls: boolean;
@@ -139,6 +145,8 @@ const CODE_SCRIPT_TOOLKIT_SETTINGS: CodeScriptToolkitSettings = {
   defaultCodeButtonConfig: '---\nsourceVisibility: collapsed\n---',
   invocableScriptsFolder: 'Invocables',
   modulesRoot: CODE_SCRIPT_TOOLKIT_MODULES_ROOT,
+  // A demo vault may still use the old names, and its reader has nothing to do about them.
+  oldCodeBlockNamesNoticeState: 'Dismissed',
   shouldHandleProtocolUrls: true,
   startupScriptPath: 'startup.ts'
 };
