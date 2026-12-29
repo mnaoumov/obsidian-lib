@@ -43,6 +43,7 @@ const CODE_SCRIPT_TOOLKIT_SETTINGS = {
   defaultCodeButtonConfig: '---\nsourceVisibility: collapsed\n---',
   invocableScriptsFolder: 'Invocables',
   modulesRoot: '_assets/CodeScriptToolkit',
+  oldCodeBlockNamesNoticeState: 'Dismissed',
   shouldHandleProtocolUrls: true,
   startupScriptPath: 'startup.ts'
 };
