@@ -56,4 +56,21 @@ describe('WeekComponent', () => {
     expect(result.weekNumber).toBe(52);
     expect(result.year).toBe(2024);
   });
+
+  // The ISO year of a week differs from the calendar year of some of its days, and the week used to be built
+  // from today's date. So a week around New Year came back in another year, and any week did on some days.
+  it.each(['2026-12-31', '2027-01-01', '2026-06-15'])('should round-trip the weeks around New Year when today is %s', (today) => {
+    vi.useFakeTimers({ now: new Date(`${today}T12:00:00`) });
+    try {
+      const comp = createComponent();
+      for (const week of ['2024-W52', '2025-W01', '2026-W01', '2026-W53', '2027-W01']) {
+        expect(comp.valueToString(comp.valueFromString(week))).toBe(week);
+      }
+
+      expect(comp.valueFromString('2026-W01')).toEqual({ weekNumber: 1, year: 2026 });
+      expect(comp.valueToString({ weekNumber: 52, year: 2024 })).toBe('2024-W52');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

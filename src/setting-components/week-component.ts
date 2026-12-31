@@ -17,7 +17,8 @@ import { TypedRangeTextComponent } from './typed-range-text-component.ts';
 
 const moment = extractDefaultExportInterop(moment_);
 
-const DATE_FORMAT = 'YYYY-[W]WW';
+// `GGGG` is the ISO year, the one a week number belongs to. The calendar year differs from it around New Year.
+const DATE_FORMAT = 'GGGG-[W]WW';
 
 /**
  * An ISO 8601 week date.
@@ -29,7 +30,7 @@ export interface IsoWeek {
   readonly weekNumber: number;
 
   /**
-   * A year (1-9999).
+   * The ISO 8601 year the week belongs to (1-9999). It can differ from the calendar year around New Year.
    */
   readonly year: number;
 }
@@ -72,7 +73,7 @@ export class WeekComponent extends TypedRangeTextComponent<IsoWeek> {
 
     return {
       weekNumber: parsed.isoWeek(),
-      year: parsed.year()
+      year: parsed.isoWeekYear()
     };
   }
 
@@ -83,7 +84,7 @@ export class WeekComponent extends TypedRangeTextComponent<IsoWeek> {
    * @returns The string.
    */
   public override valueToString(value: IsoWeek): string {
-    const date = moment().year(value.year).isoWeek(value.weekNumber);
+    const date = moment().isoWeekYear(value.year).isoWeek(value.weekNumber);
     return date.format(DATE_FORMAT);
   }
 }
