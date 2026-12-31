@@ -50,6 +50,7 @@ export function setNoticeAutoHide(notice: Notice, durationInMilliseconds: number
  * @returns The notice.
  */
 export function showAutoHideNotice(message: DocumentFragment | string, durationInMilliseconds = AUTO_HIDE_NOTICE_DURATION_IN_MILLISECONDS): Notice {
+  // eslint-disable-next-line obsidian-dev-toolkit/no-raw-notice -- This is the function the rule sends every other caller to.
   const notice = new Notice(message, durationInMilliseconds);
   trackNotice(notice, durationInMilliseconds);
   if (durationInMilliseconds > 0 && isWindowHidden(notice)) {

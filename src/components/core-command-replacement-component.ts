@@ -434,7 +434,7 @@ export class CoreCommandReplacementComponent extends ComponentEx {
       methodName: 'listCommands',
       patchHandler: ({ fallback }) => {
         const commands = fallback();
-        const listedIds = new Set(commands.map((command: Command) => command.id));
+        const listedIds = new Set(commands.map((command) => command.id));
         return commands.filter((command: Command) => {
           const pluginCommandId = ownedReplacements.get(command.id);
           return pluginCommandId === undefined || !listedIds.has(pluginCommandId);

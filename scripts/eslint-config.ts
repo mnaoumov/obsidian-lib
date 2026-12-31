@@ -193,7 +193,7 @@ function getTsdocsConfigs(context: EslintConfigContext): Linter.Config[] {
   ]);
 }
 
-export const configs: Linter.Config[] = defineEslintConfigs({
+export const configs = defineEslintConfigs({
   customConfigs(context) {
     return defineConfig([
       ...getIgnoreConfigs(),

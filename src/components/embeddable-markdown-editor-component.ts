@@ -430,7 +430,7 @@ export class EmbeddableMarkdownEditorComponent extends ComponentEx {
           this.isAndroidLineBreakPending = Platform.isAndroidApp && LINE_BREAK_INPUT_TYPES.has($event.inputType);
         }
       }),
-      EditorView.inputHandler.of((view: EditorView, from: number, to: number, text: string): boolean => this.isDoubledLineBreakHandled(view, from, to, text)),
+      EditorView.inputHandler.of((view, from, to, text): boolean => this.isDoubledLineBreakHandled(view, from, to, text)),
       EditorView.domEventHandlers({
         blur: (): void => {
           this.app.keymap.popScope(this.keymapScope);

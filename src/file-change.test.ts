@@ -581,7 +581,7 @@ describe('canvas changes via applyFileChanges', () => {
       nodes: [{ file: 'old.md', id: '1', type: 'file' }]
     };
     const changes = [makeCanvasFileNodeChange(0)];
-    let resultContent: null | string = null;
+    let resultContent = null as null | string;
 
     vi.mocked(process).mockImplementation(async ({ newContentProvider }) => {
       const controller = new AbortController();
@@ -674,7 +674,7 @@ describe('canvas changes via applyFileChanges', () => {
       nodes: [{ file: 'old.md', id: '1', type: 'file' }]
     };
     const changes = [makeContentChange('old', 'new', 0), makeCanvasFileNodeChange(0)];
-    let resultContent: null | string = null;
+    let resultContent = null as null | string;
 
     vi.spyOn(console, 'error').mockImplementation(() => {
       noop();
@@ -741,7 +741,7 @@ describe('canvas changes via applyFileChanges', () => {
       nodes: [{ id: '1', text: 'Hello [[old]] world', type: 'text' }]
     };
     const changes = [makeCanvasTextNodeChange('[[old]]', '[[new]]', 6)];
-    let resultContent: null | string = null;
+    let resultContent = null as null | string;
 
     vi.mocked(process).mockImplementation(async ({ newContentProvider }) => {
       const controller = new AbortController();
@@ -768,7 +768,7 @@ describe('canvas changes via applyFileChanges', () => {
       makeCanvasTextNodeChange('[[old]]', '[[new]]', 6),
       makeCanvasTextNodeChange('[[other]]', '[[replaced]]', 18)
     ];
-    let resultContent: null | string = null;
+    let resultContent = null as null | string;
 
     vi.mocked(process).mockImplementation(async ({ newContentProvider }) => {
       const controller = new AbortController();
@@ -796,7 +796,7 @@ describe('canvas changes via applyFileChanges', () => {
     // The regenerated link uses an unescaped divider; the escaping must be restored so the table
     // and the embed size survive.
     const changes = [makeCanvasTextNodeChange(String.raw`![[old.png\|500]]`, '![[new.png|500]]', 2)];
-    let resultContent: null | string = null;
+    let resultContent = null as null | string;
 
     vi.mocked(process).mockImplementation(async ({ newContentProvider }) => {
       const controller = new AbortController();

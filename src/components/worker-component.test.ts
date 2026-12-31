@@ -167,7 +167,7 @@ describe('WorkerComponent', () => {
   it('rejects with a WorkerCallError carrying the worker-side error', async () => {
     const component = new WorkerComponent<TestApi>({ source: '' });
     component.load();
-    const error = await component.call('fail', []).catch((error_: unknown) => error_);
+    const error = await component.call('fail', []).catch((error_) => error_);
     expect(error).toBeInstanceOf(WorkerCallError);
     expect(error).toMatchObject({ message: 'worker boom', name: 'WorkerCallError', remoteName: 'RangeError' });
     expect((error as WorkerCallError).remoteStack).toContain('worker boom');

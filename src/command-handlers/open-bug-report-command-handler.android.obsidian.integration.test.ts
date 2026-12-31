@@ -155,6 +155,7 @@ describe('OpenBugReportCommandHandler on Android', () => {
           if (isHadOwnWriteText) {
             clipboard.writeText = originalWriteText;
           } else {
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-never -- `Object.hasOwn` is typed as a type guard, so TypeScript takes the clipboard for `never` once it answers `false`.
             Reflect.deleteProperty(clipboard, 'writeText');
           }
         }

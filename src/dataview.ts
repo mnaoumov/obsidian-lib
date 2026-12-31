@@ -158,7 +158,7 @@ function getDataviewApiFromPlugin(plugin: Plugin): DataviewApi | null {
     return null;
   }
 
-  const api: unknown = plugin.api;
+  const api = plugin.api;
   return isDataviewApi(api) ? api : null;
 }
 

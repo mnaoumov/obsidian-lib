@@ -406,7 +406,7 @@ describe('waitForEvent on an AsyncEventSource', () => {
     asyncEvents.trigger('pair', 1, 'first');
     asyncEvents.trigger('pair', 2, 'second');
 
-    const result: [number, string] = await promise;
+    const result = await promise;
     expect(result).toEqual([1, 'first']);
     expect(offref).toHaveBeenCalled();
   });

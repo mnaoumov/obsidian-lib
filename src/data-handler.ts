@@ -303,7 +303,7 @@ export class PluginDataHandler implements DataHandler {
     if (sizeInBytes !== null && sizeInBytes > this.maxSizeInBytes) {
       throw this.createError(PluginDataOperation.Load, sizeInBytes);
     }
-    const data: unknown = await this.plugin.loadData();
+    const data = await this.plugin.loadData();
     if (data !== undefined && data !== null) {
       this.isStoredContentAccountedFor = true;
       return data;

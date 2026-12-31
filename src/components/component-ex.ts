@@ -361,7 +361,7 @@ export class ComponentEx extends Component implements Disposable {
   private captureSettled(loadPromisable: null | Promisable<void>): null | Promise<void> {
     return loadPromisable === null || loadPromisable === undefined
       ? null
-      : Promise.resolve(loadPromisable).then(noop).catch((error: unknown) => {
+      : Promise.resolve(loadPromisable).then(noop).catch((error) => {
         this.captureError(error);
       });
   }

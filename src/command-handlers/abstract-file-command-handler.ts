@@ -374,7 +374,7 @@ export abstract class AbstractFileCommandHandler extends GlobalCommandHandler {
    * @returns The active file or `null` if none is active.
    */
   protected getActiveFile(): null | TAbstractFile {
-    return this.activeFileProvider.getActiveFile() ?? null;
+    return this.activeFileProvider.getActiveFile();
   }
 
   /**

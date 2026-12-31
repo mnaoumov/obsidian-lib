@@ -519,6 +519,7 @@ export class ModalCommandBuilder {
         return 'shift';
       }
       default: {
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-never -- A modifier Obsidian adds later is not in the type yet, and shows under its own name.
         return modifier;
       }
     }

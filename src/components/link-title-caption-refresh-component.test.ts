@@ -37,7 +37,7 @@ vi.mock('@mnaoumov/typescript-lib/async', async (importOriginal) => {
         original.invokeAsyncSafely(asyncFunction);
         return;
       }
-      asyncFunction().catch((error: unknown) => {
+      asyncFunction().catch((error) => {
         asyncMock.errors.push(error);
       });
     })

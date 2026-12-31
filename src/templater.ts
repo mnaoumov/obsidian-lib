@@ -513,7 +513,7 @@ function getTemplaterApiFromPlugin(plugin: Plugin): null | TemplaterApi {
     return null;
   }
 
-  const templater: unknown = plugin.templater;
+  const templater = plugin.templater;
   return isTemplaterApi(templater) ? templater : null;
 }
 
@@ -523,7 +523,7 @@ function getTemplaterPluginApiFromPlugin(plugin: Plugin): null | TemplaterPlugin
     return null;
   }
 
-  const editorHandler: unknown = plugin.editor_handler;
+  const editorHandler = plugin.editor_handler;
   return isTemplaterEditorHandler(editorHandler) ? { editorHandler, templater } : null;
 }
 

@@ -343,7 +343,7 @@ export function isDataStoreOperation(value: unknown): value is DataStoreOperatio
     && 'time' in value && isNonNegativeInteger(value.time)
     && 'counter' in value && isNonNegativeInteger(value.counter)
     && 'deleted' in value && typeof value.deleted === 'boolean' && 'value' in value && isDataStoreJsonValue(value.value)
-    && (!('tags' in value) || (Array.isArray(value.tags) && value.tags.every((item: unknown) => typeof item === 'string')));
+    && (!('tags' in value) || (Array.isArray(value.tags) && value.tags.every((item) => typeof item === 'string')));
 }
 
 function isJsonValue(value: unknown, ancestors: Set<object>): boolean {
