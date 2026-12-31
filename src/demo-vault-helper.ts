@@ -49,13 +49,11 @@ import type { App } from 'obsidian';
 
 import { join } from '@mnaoumov/typescript-lib/path';
 import { EMPTY } from '@mnaoumov/typescript-lib/string';
-import {
-  Notice,
-  Platform
-} from 'obsidian';
+import { Platform } from 'obsidian';
 
 import type { DemoVaultHelperSettings } from './demo-vault-helper-settings.ts';
 
+import { showAutoHideNotice } from './auto-hide-notice.ts';
 import {
   configureCommunityPlugin,
   ConfigureCommunityPluginResult,
@@ -224,7 +222,7 @@ export async function bootstrapDemoVault(params: BootstrapDemoVaultParams): Prom
 
 // Adds a path to one of `CodeScript Toolkit`'s trusted-path lists, keeping every path already trusted there.
 function addCodeScriptToolkitTrustedPath(app: App, key: string, path: string): void {
-  const stored: unknown = app.loadLocalStorage(key);
+  const stored = app.loadLocalStorage(key);
   let paths: string[] = [];
   if (Array.isArray(stored)) {
     paths = stored.filter((storedPath): storedPath is string => typeof storedPath === 'string' && storedPath !== EMPTY);
@@ -359,7 +357,7 @@ function showSandboxNotice(params: ShowSandboxNoticeParams): void {
   const pluginName = app.plugins.manifests[demoedPluginId]?.name ?? demoedPluginId;
   const fragment = buildSandboxNoticeFragment(pluginName, willLeaveVaultList);
   app.setting.close();
-  new Notice(fragment, SANDBOX_NOTICE_DURATION_IN_MILLISECONDS);
+  showAutoHideNotice(fragment, SANDBOX_NOTICE_DURATION_IN_MILLISECONDS);
 }
 
 // Trusts the vault's startup script and invocable scripts folder in `CodeScript Toolkit` on this device, so the demo

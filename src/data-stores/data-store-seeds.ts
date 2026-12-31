@@ -220,7 +220,7 @@ export async function validateDataStoreSeed(params: ValidateDataStoreSeedParams)
 function isSeed(value: unknown): value is Seed {
   return typeof value === 'object' && value !== null && 'format' in value && value.format === 1
     && 'time' in value && typeof value.time === 'number' && Number.isFinite(value.time)
-    && 'entries' in value && Array.isArray(value.entries) && value.entries.every((entry: unknown) =>
+    && 'entries' in value && Array.isArray(value.entries) && value.entries.every((entry) =>
       typeof entry === 'object' && entry !== null && 'path' in entry && typeof entry.path === 'string'
       && 'mtime' in entry && typeof entry.mtime === 'number' && Number.isFinite(entry.mtime)
       && 'size' in entry && typeof entry.size === 'number' && Number.isFinite(entry.size)

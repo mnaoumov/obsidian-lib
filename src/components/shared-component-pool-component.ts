@@ -278,7 +278,7 @@ export class SharedComponentPoolComponent<TKey, TComponent extends Component> ex
       if (loadPromise) {
         loadPromise.then(() => {
           entry.ready.resolve();
-        }).catch((error: unknown) => {
+        }).catch((error) => {
           this.unloadEntry(entry, error);
         });
       } else {

@@ -421,14 +421,14 @@ export class BulkOperationGitRepo {
 
   private createThrottledHeartbeat(): () => void {
     let lastHeartbeatAt = Date.now();
-    let pendingHeartbeat: Promise<void> = noopAsync();
+    let pendingHeartbeat = noopAsync();
     return () => {
       const now = Date.now();
       if (now - lastHeartbeatAt < HEARTBEAT_THROTTLE_IN_MILLISECONDS) {
         return;
       }
       lastHeartbeatAt = now;
-      pendingHeartbeat = pendingHeartbeat.then(() => this.heartbeat()).catch((error: unknown) => {
+      pendingHeartbeat = pendingHeartbeat.then(() => this.heartbeat()).catch((error) => {
         console.error('Failed to refresh the bulk operation lock heartbeat', error);
       });
     };
@@ -521,7 +521,7 @@ export class BulkOperationGitRepo {
   private async recover(lock: BulkOperationLock): Promise<string> {
     const operationId = lock.operationId || await this.findNextOperationId();
     await this.commitOperation({ isInterrupted: true, operationId, pluginId: lock.pluginId || 'unknown' });
-    await unlink(this.lockFilePath).catch((error: unknown) => {
+    await unlink(this.lockFilePath).catch((error) => {
       if (!isErrorWithCode(error, 'ENOENT')) {
         throw error;
       }
@@ -536,7 +536,7 @@ export class BulkOperationGitRepo {
     if (!isOwnLock) {
       return;
     }
-    await unlink(this.lockFilePath).catch((error: unknown) => {
+    await unlink(this.lockFilePath).catch((error) => {
       if (!isErrorWithCode(error, 'ENOENT')) {
         throw error;
       }

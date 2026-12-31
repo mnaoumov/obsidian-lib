@@ -131,7 +131,7 @@ describe('ComponentEx', () => {
 
       const promise = component.loadWithPromises();
       assertNonNullable(promise);
-      const rejection = await promise.catch((error_: unknown) => error_);
+      const rejection = await promise.catch((error_) => error_);
       expect(rejection).toBeInstanceOf(AggregateError);
       if (rejection instanceof AggregateError) {
         expect(rejection.errors).toEqual([error]);
@@ -148,7 +148,7 @@ describe('ComponentEx', () => {
 
       const promise = parent.loadWithPromises();
       assertNonNullable(promise);
-      const rejection = await promise.catch((error: unknown) => error);
+      const rejection = await promise.catch((error) => error);
       expect(rejection).toBeInstanceOf(AggregateError);
       if (!(rejection instanceof AggregateError)) {
         return;
@@ -173,13 +173,13 @@ describe('ComponentEx', () => {
 
       const promise = parent.loadWithPromises();
       assertNonNullable(promise);
-      const rejection = await promise.catch((error: unknown) => error);
+      const rejection = await promise.catch((error) => error);
       expect(rejection).toBeInstanceOf(AggregateError);
       if (!(rejection instanceof AggregateError)) {
         return;
       }
       expect(rejection.errors).toHaveLength(2);
-      const messages = rejection.errors.map((childAggregate: unknown) =>
+      const messages = rejection.errors.map((childAggregate) =>
         childAggregate instanceof AggregateError && childAggregate.errors[0] instanceof Error
           ? childAggregate.errors[0].message
           : 'unexpected'
@@ -193,7 +193,7 @@ describe('ComponentEx', () => {
 
       const promise = component.loadWithPromises();
       assertNonNullable(promise);
-      const rejection = await promise.catch((error: unknown) => error);
+      const rejection = await promise.catch((error) => error);
       expect(rejection).toBeInstanceOf(AggregateError);
       if (rejection instanceof AggregateError) {
         expect(rejection.message).toBe('load failed');
@@ -208,7 +208,7 @@ describe('ComponentEx', () => {
 
       const promise = parent.loadWithPromises();
       assertNonNullable(promise);
-      const rejection = await promise.catch((error: unknown) => error);
+      const rejection = await promise.catch((error) => error);
       expect(rejection).toBeInstanceOf(AggregateError);
       if (rejection instanceof AggregateError) {
         expect(rejection.message).toBe('child failed');
@@ -226,7 +226,7 @@ describe('ComponentEx', () => {
 
       const promise = parent.loadWithPromises();
       assertNonNullable(promise);
-      const rejection = await promise.catch((error: unknown) => error);
+      const rejection = await promise.catch((error) => error);
       expect(rejection).toBeInstanceOf(AggregateError);
       if (rejection instanceof AggregateError) {
         expect(rejection.message).toBe('2 error(s) occurred');
@@ -239,7 +239,7 @@ describe('ComponentEx', () => {
 
       const promise = component.loadWithPromises();
       assertNonNullable(promise);
-      const rejection = await promise.catch((error: unknown) => error);
+      const rejection = await promise.catch((error) => error);
       expect(rejection).toBeInstanceOf(AggregateError);
       if (!(rejection instanceof AggregateError)) {
         return;
@@ -268,7 +268,7 @@ describe('ComponentEx', () => {
 
       const promise = parent.loadWithPromises();
       assertNonNullable(promise);
-      const rejection = await promise.catch((error: unknown) => error);
+      const rejection = await promise.catch((error) => error);
       expect(rejection).toBeInstanceOf(AggregateError);
       if (!(rejection instanceof AggregateError)) {
         return;

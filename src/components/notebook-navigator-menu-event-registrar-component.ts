@@ -239,7 +239,7 @@ export class NotebookNavigatorMenuEventRegistrarComponent extends LayoutReadyCom
    * @param context - The `Notebook Navigator` menu being built.
    */
   private handleFolderMenu(context: NotebookNavigatorFolderMenuContext): void {
-    this.contribute(context, (menu: Menu): void => {
+    this.contribute(context, (menu): void => {
       this.runFileMenuHandlers(menu, context.folder);
     });
   }

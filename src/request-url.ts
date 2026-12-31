@@ -338,7 +338,7 @@ export function createRequestUrlFetch(options: CreateRequestUrlFetchOptions = {}
       body = await request.arrayBuffer();
     }
     const params: RequestUrlExParams = {
-      abortSignal: init.signal ?? request?.signal ?? undefined,
+      abortSignal: init.signal ?? request?.signal,
       body,
       headers,
       method,
@@ -648,7 +648,7 @@ async function readStream(stream: ReadableStream<Uint8Array>): Promise<ArrayBuff
 }
 
 async function requestThroughObsidian(request: EncodedRequestUrlRequest): Promise<RequestUrlResponse> {
-  const obsidianRequest: RequestUrlParam = normalizeOptionalProperties<RequestUrlParam>({
+  const obsidianRequest = normalizeOptionalProperties<RequestUrlParam>({
     body: request.body,
     headers: { ...request.headers },
     method: request.method,

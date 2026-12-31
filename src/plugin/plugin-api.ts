@@ -858,7 +858,7 @@ function createMethodWrapper(params: CreateMethodWrapperParams): (...$arguments:
     }
 
     if (checkIsPromiseLike(returnValue)) {
-      return returnValue.then((resolvedValue: unknown) => {
+      return returnValue.then((resolvedValue) => {
         validatePayload({
           methodName: params.methodName,
           payloadKind: PluginApiPayloadKind.Output,

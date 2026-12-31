@@ -1087,7 +1087,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 function isVector(value: unknown): value is VersionVector {
-  return Array.isArray(value) && value.every((entry: unknown) =>
+  return Array.isArray(value) && value.every((entry) =>
     Array.isArray(entry) && entry.length === VECTOR_ENTRY_LENGTH
     && typeof entry[0] === 'string' && /^[\w-]+$/.test(entry[0]) && Number.isSafeInteger(entry[1]) && Number(entry[1]) >= 0
   );

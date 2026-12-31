@@ -163,7 +163,7 @@ describe('markdown-code-block-processor', () => {
             });
           } catch (error) {
             // The write runs under a timeout wrapper, so the refusal arrives as a cause.
-            let current: unknown = error;
+            let current = error;
             while (current instanceof Error) {
               replaceErrorMessages.push(current.message);
               current = current.cause;

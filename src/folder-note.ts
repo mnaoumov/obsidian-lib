@@ -658,7 +658,7 @@ function hasOptionalString(value: object, key: string): boolean {
 
 function hasOptionalStringArray(value: object, key: string): boolean {
   const property = readProperty(value, key);
-  return property === undefined || (Array.isArray(property) && property.every((element: unknown) => typeof element === 'string'));
+  return property === undefined || (Array.isArray(property) && property.every((element) => typeof element === 'string'));
 }
 
 function hasString(value: object, key: string): boolean {

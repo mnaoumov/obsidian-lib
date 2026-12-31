@@ -66,7 +66,7 @@ vi.mock('./debug.ts', () => ({
 vi.mock('@mnaoumov/typescript-lib/error', () => ({
   ASYNC_WRAPPER_ERROR_MESSAGE: 'async wrapper error',
   CustomStackTraceError: class CustomStackTraceError extends Error {
-    public stackTraceString: string;
+    public stackTraceString: CustomStackTraceErrorConstructorParams['stackTrace'];
 
     public constructor(params: CustomStackTraceErrorConstructorParams) {
       super(params.message, { cause: params.cause });
@@ -367,7 +367,7 @@ describe('loop', () => {
   it('should set progress bar max to items length', async () => {
     const items = ['a', 'b', 'c', 'd', 'e'];
 
-    let capturedProgressEl: HTMLProgressElement | null = null;
+    let capturedProgressEl = null as HTMLProgressElement | null;
     const createElementSpy = mockImplementation({
       $object: globalThis,
       impl: (originalImplementation, tag: keyof HTMLElementTagNameMap): HTMLElement => {
@@ -389,7 +389,7 @@ describe('loop', () => {
     });
 
     assertNonNullable(capturedProgressEl);
-    const progressEl: HTMLProgressElement = capturedProgressEl;
+    const progressEl = capturedProgressEl;
     expect(progressEl.max).toBe(5);
     expect(progressEl.value).toBe(5);
 
@@ -506,7 +506,7 @@ describe('loop', () => {
   });
 
   it('should increment progress bar value for each processed item', async () => {
-    let capturedProgressEl: HTMLProgressElement | null = null;
+    let capturedProgressEl = null as HTMLProgressElement | null;
     const createElementSpy = mockImplementation({
       $object: globalThis,
       impl: (originalImplementation, tag: keyof HTMLElementTagNameMap): HTMLElement => {
@@ -539,13 +539,13 @@ describe('loop', () => {
     // are 0, 1, 2 because value++ happens after processItem returns.
     expect(values).toEqual([0, 1, 2]);
     assertNonNullable(capturedProgressEl);
-    expect((capturedProgressEl as HTMLProgressElement).value).toBe(3);
+    expect(capturedProgressEl.value).toBe(3);
 
     createElementSpy.mockRestore();
   });
 
   it('should still increment progress bar value even when processItem throws', async () => {
-    let capturedProgressEl: HTMLProgressElement | null = null;
+    let capturedProgressEl = null as HTMLProgressElement | null;
     const createElementSpy = mockImplementation({
       $object: globalThis,
       impl: (originalImplementation, tag: keyof HTMLElementTagNameMap): HTMLElement => {
@@ -572,7 +572,7 @@ describe('loop', () => {
     });
 
     assertNonNullable(capturedProgressEl);
-    expect((capturedProgressEl as HTMLProgressElement).value).toBe(2);
+    expect(capturedProgressEl.value).toBe(2);
 
     vi.mocked(console.error).mockRestore();
     createElementSpy.mockRestore();

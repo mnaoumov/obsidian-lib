@@ -166,7 +166,7 @@ describe('clickElement', () => {
     });
 
     async function getClickError(element: HTMLElement): Promise<string> {
-      const promise = clickElement({ element }).then(() => '').catch((error: unknown) => error instanceof Error ? error.message : String(error));
+      const promise = clickElement({ element }).then(() => '').catch((error) => error instanceof Error ? error.message : String(error));
       await vi.advanceTimersByTimeAsync(INPUT_TIMEOUT_IN_MILLISECONDS + INPUT_POLL_INTERVAL_IN_MILLISECONDS);
       return await promise;
     }

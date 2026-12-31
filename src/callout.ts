@@ -102,7 +102,7 @@ export function renderCallout(params: RenderCalloutParams): void {
   const contentDiv = ensureNonNullable(callout.querySelector<HTMLDivElement>('.content'), 'Content div not found');
   dv.paragraph('Loading... ⏳', { container: contentDiv });
 
-  const observer = new IntersectionObserver((entries: IntersectionObserverEntry[]) => {
+  const observer = new IntersectionObserver((entries) => {
     for (const entry of entries) {
       if (!entry.isIntersecting) {
         continue;

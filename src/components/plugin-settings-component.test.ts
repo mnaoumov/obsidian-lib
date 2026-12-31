@@ -1288,7 +1288,7 @@ describe('PluginSettingsComponentBase reset, export and import', () => {
     await component.loadWithPromises();
     vi.mocked(dataHandler.saveData).mockClear();
 
-    const invalidJsonError = await component.importFromJson('{').catch((error: unknown) => error);
+    const invalidJsonError = await component.importFromJson('{').catch((error) => error);
     expect(invalidJsonError).toBeInstanceOf(PluginSettingsImportError);
     expect(invalidJsonError).toMatchObject({ message: 'The text is not valid JSON.', name: 'PluginSettingsImportError' });
     expect((invalidJsonError as Error).cause).toBeInstanceOf(SyntaxError);

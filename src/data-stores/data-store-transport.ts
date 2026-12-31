@@ -882,11 +882,11 @@ async function digest(text: string): Promise<string> {
 }
 
 function isChunkCounts(value: unknown): value is number[] {
-  return Array.isArray(value) && value.every((count: unknown) => Number.isSafeInteger(count) && Number(count) > 0);
+  return Array.isArray(value) && value.every((count) => Number.isSafeInteger(count) && Number(count) > 0);
 }
 
 function isHashList(value: unknown): value is string[] {
-  return Array.isArray(value) && value.length > 0 && value.every((hash: unknown) => typeof hash === 'string');
+  return Array.isArray(value) && value.length > 0 && value.every((hash) => typeof hash === 'string');
 }
 
 function isListPrefix(prefix: readonly unknown[], list: readonly unknown[]): boolean {

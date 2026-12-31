@@ -43,8 +43,7 @@ import type { FrontmatterLinkCacheWithOffsets } from './frontmatter-link-cache-w
 import type { CachedMetadataEx } from './metadata-cache.ts';
 import type {
   ParseLinkFrontmatterReference,
-  ParseLinkFrontmatterReferenceWithOffsets,
-  ParseLinkReference
+  ParseLinkFrontmatterReferenceWithOffsets
 } from './parse-link.ts';
 
 import { retryWithTimeoutNotice } from './async-with-notice.ts';
@@ -464,7 +463,7 @@ describe('getReferences external selection', () => {
   const content = '[x](file:///a.txt)';
   const parseLinkResult = parseLink(content);
   assertNonNullable(parseLinkResult);
-  const externalLink: ParseLinkReference = toParseLinkReference({ content, parseLinkResult });
+  const externalLink = toParseLinkReference({ content, parseLinkResult });
   const frontmatterExternalLink: ParseLinkFrontmatterReference = {
     key: 'url',
     link: parseLinkResult.url,

@@ -594,7 +594,7 @@ describe('EmbedExtensionsComponent with a subpath-aware format', () => {
         if (!fixture || !note) {
           throw new Error('The fixture is not set up.');
         }
-        const noteFile: TFile = note;
+        const noteFile = note;
         const leaves: WorkspaceLeaf[] = [];
         async function render(): Promise<HTMLElement> {
           const leaf = app.workspace.getLeaf('tab');

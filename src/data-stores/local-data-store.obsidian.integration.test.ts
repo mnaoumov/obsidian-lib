@@ -109,7 +109,7 @@ describe('LocalDataStore in Obsidian', () => {
         await store.set('key', true);
         await store.clear();
         store.close();
-        const error = await store.get('key').then(() => null).catch((error_: unknown) => error_);
+        const error = await store.get('key').then(() => null).catch((error_) => error_);
         return {
           isClosed: store.isClosed,
           isNamedError: error instanceof LocalDataStoreClosedError,

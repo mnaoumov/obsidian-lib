@@ -204,6 +204,7 @@ const CUSTOM_ATTACHMENT_LOCATION_ATTACHMENT_PATH_API_CONTRACT: ApiContract<Custo
 /**
  * Placeholder path.
  */
+// eslint-disable-next-line typescript-dev-toolkit/no-judging-words -- A published name, renamed only in a major release.
 export const DUMMY_PATH = '__DUMMY__';
 
 /**

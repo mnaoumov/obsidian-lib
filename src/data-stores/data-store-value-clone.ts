@@ -30,7 +30,7 @@ function cloneValue(value: unknown): unknown {
     return value;
   }
   if (Array.isArray(value)) {
-    return value.map((item: unknown) => cloneValue(item));
+    return value.map((item) => cloneValue(item));
   }
   if (Object.prototype.toString.call(value) !== '[object Object]' || !isPlainPrototype(value)) {
     // eslint-disable-next-line obsidian-dev-toolkit/prefer-active-window -- realm-independent, and the main window outlives every popout

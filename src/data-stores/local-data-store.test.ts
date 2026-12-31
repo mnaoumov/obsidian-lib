@@ -238,7 +238,7 @@ describe('LocalDataStore', () => {
     store.close();
     store.close();
     expect(store.isClosed).toBe(true);
-    const error = await store.get('key').catch((error_: unknown) => error_);
+    const error = await store.get('key').catch((error_) => error_);
     expect(error).toBeInstanceOf(LocalDataStoreClosedError);
     expect(error).toMatchObject({
       databaseName: `obsidian-lib:${JSON.stringify(['vault', 'plugin', 'cache'])}`,
@@ -288,7 +288,7 @@ describe('LocalDataStore', () => {
     const transaction = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(() => {
       throw invalidState;
     });
-    const error = await store.get('key').catch((error_: unknown) => error_);
+    const error = await store.get('key').catch((error_) => error_);
     expect(error).toBeInstanceOf(LocalDataStoreClosedError);
     expect(error).toMatchObject({ cause: invalidState, reason: LocalDataStoreCloseReason.ClosedByBrowser });
 

@@ -228,6 +228,8 @@ type Uninstaller = () => void;
  * All patches registered via this component are automatically uninstalled when the component unloads.
  */
 export class MonkeyAroundComponent extends ComponentEx {
+  /* eslint-disable @typescript-eslint/no-unsafe-never -- The function keys of an unresolved `$Object` are `never` until a caller names the object. */
+
   /**
    * Registers a patch for a single function-like member (a method, or a callable such as a `Debouncer`) using a simplified handler.
    *
@@ -323,6 +325,8 @@ export class MonkeyAroundComponent extends ComponentEx {
       monkeyAroundPatches.delete(patchedMethod);
     });
   }
+
+  /* eslint-enable @typescript-eslint/no-unsafe-never -- The generic patch methods end here. */
 
   /**
    * Registers a patch using raw factories (advanced API).

@@ -660,6 +660,7 @@ export class PluginNoticeComponent extends ComponentEx {
    */
   private appendCloseButton(params: PluginNoticeComponentAppendCloseButtonParams): void {
     const { contentEl, getNotice, onCloseClick } = params;
+    // eslint-disable-next-line obsidian-dev-toolkit/no-hand-made-notice-button -- The close icon in the corner of the notice, not an action in the button row.
     const closeButtonEl = contentEl.createEl('button', {
       attr: { 'aria-label': t(($) => $.obsidianLib.notices.closeAriaLabel) }
     });

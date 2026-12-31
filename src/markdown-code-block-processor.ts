@@ -34,7 +34,6 @@ import { ViewType } from '@obsidian-typings/obsidian-public-latest/implementatio
 import { MarkdownView } from 'obsidian';
 
 import type { CodeBlockMarkdownInformation } from './code-block-markdown-information.ts';
-import type { CodeBlockFocusSnapshot } from './code-block-render-handoff.ts';
 import type { ResourceLockComponent } from './resource-lock.ts';
 import type { ContentArguments } from './vault.ts';
 
@@ -361,7 +360,7 @@ export async function replaceCodeBlock(params: ReplaceCodeBlockParams): Promise<
   const { app, codeBlockProvider, context } = params;
   params.abortSignal?.throwIfAborted();
   const shouldRecordHandoff = params.shouldCarryFocusToNextRender === true || params.nextRenderState !== undefined;
-  const focus: CodeBlockFocusSnapshot | null = params.shouldCarryFocusToNextRender ? captureCodeBlockFocus(params.el) : null;
+  const focus = params.shouldCarryFocusToNextRender ? captureCodeBlockFocus(params.el) : null;
   let isHandoffRecorded = false;
 
   await process({

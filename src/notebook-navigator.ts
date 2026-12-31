@@ -171,7 +171,7 @@ function getNotebookNavigatorApiFromPlugin(plugin: Plugin): NotebookNavigatorApi
     return null;
   }
 
-  const api: unknown = plugin.api;
+  const api = plugin.api;
   return isNotebookNavigatorApi(api) ? api : null;
 }
 

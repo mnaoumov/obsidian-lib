@@ -269,7 +269,7 @@ function redactValue(value: unknown, lowerCaseSecretKeys: ReadonlySet<string>, s
   seen.add(value);
 
   if (Array.isArray(value)) {
-    const result = value.map((item: unknown) => redactValue(item, lowerCaseSecretKeys, seen));
+    const result = value.map((item) => redactValue(item, lowerCaseSecretKeys, seen));
     seen.delete(value);
     return result;
   }
