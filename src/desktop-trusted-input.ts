@@ -400,6 +400,9 @@ export async function moveMouse(params: MoveMouseParams): Promise<void> {
  * Use it for special keys (`'Enter'`, `'Escape'`, `'Tab'`, arrow keys) and modifier combinations. It does
  * **not** poll for any effect; the caller focuses the target first, then awaits the expected effect.
  *
+ * A key held with Ctrl, Cmd or Alt makes no text, so no `char` is sent and `keypress` and the text events
+ * do not fire. Ctrl and Alt together are AltGr, which makes text. Enter keeps its `char` under every modifier.
+ *
  * **Must be awaited** — see {@link clickElement}.
  *
  * @param params - The key to press and any modifiers to hold.
@@ -412,9 +415,12 @@ export async function pressKey(params: PressKeyParams): Promise<void> {
   const electronModifiers = toElectronModifiers(modifiers);
   const webContents = getTargetWebContents(params.window);
 
-  // A trusted key press is keyDown -> char -> keyUp: the full real key pipeline.
+  // A trusted key press is keyDown -> char -> keyUp: the full real key pipeline. A press that makes no
+  // text has no char, as on a real keyboard.
   webContents.sendInputEvent({ keyCode: key, modifiers: electronModifiers, type: 'keyDown' });
-  webContents.sendInputEvent({ keyCode: key, modifiers: electronModifiers, type: 'char' });
+  if (checkHasCharEvent(key, electronModifiers)) {
+    webContents.sendInputEvent({ keyCode: key, modifiers: electronModifiers, type: 'char' });
+  }
   webContents.sendInputEvent({ keyCode: key, modifiers: electronModifiers, type: 'keyUp' });
 }
 
@@ -502,6 +508,24 @@ export async function unhoverElement(params: UnhoverElementParams): Promise<void
         + 'An element that spans the full viewport has no point outside its box to move to — use `moveMouse` to a known empty coordinate instead.'
     );
   }
+}
+
+/**
+ * Checks whether a key press carries a `char` event.
+ *
+ * Chromium inserts the text of a `char` whatever modifiers it carries, so a `char` sent with Ctrl+A types an
+ * `a` whenever nothing handles the `keydown`. Ctrl, Cmd and Alt each turn a key into a shortcut; Ctrl and Alt
+ * together are AltGr, which does make text. Enter keeps its `char` under every modifier: it is what fires
+ * `keypress` and activates a focused button.
+ *
+ * @param key - The Electron key name.
+ * @param electronModifiers - The modifiers, already resolved.
+ * @returns Whether to send the `char` event.
+ */
+function checkHasCharEvent(key: string, electronModifiers: readonly ElectronModifier[]): boolean {
+  const isEnter = key === 'Enter' || key === 'Return';
+  const isAltGrOrPlain = !electronModifiers.includes('meta') && electronModifiers.includes('control') === electronModifiers.includes('alt');
+  return isEnter || isAltGrOrPlain;
 }
 
 function describeCenterCover(element: HTMLElement, cover: CenterCover): string {

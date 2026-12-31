@@ -31,6 +31,12 @@ const FOCUS_SETTLE_DELAY_IN_MILLISECONDS = 300;
 const INPUT_POLL_INTERVAL_IN_MILLISECONDS = 50;
 const INPUT_TIMEOUT_IN_MILLISECONDS = 5000;
 
+interface CharCase {
+  readonly hasChar: boolean;
+  readonly key: string;
+  readonly modifiers: Modifier[];
+}
+
 interface ClickTargetOverrides extends Partial<HTMLElement> {
   readonly defaultView?: null | Window;
   readonly getHitElement?: () => Element | null;
@@ -283,6 +289,22 @@ describe('pressKey', () => {
     vi.spyOn(Platform, 'isMacOS', 'get').mockReturnValue(false);
     await pressKey({ key: 'a', modifiers: ['Meta'] });
     expect(sendInputEvent).toHaveBeenNthCalledWith(1, { keyCode: 'a', modifiers: ['meta'], type: 'keyDown' });
+  });
+
+  it.each<CharCase>([
+    { hasChar: false, key: 'a', modifiers: ['Ctrl'] },
+    { hasChar: false, key: 'a', modifiers: ['Meta'] },
+    { hasChar: false, key: 'a', modifiers: ['Alt'] },
+    { hasChar: false, key: 'a', modifiers: ['Ctrl', 'Alt', 'Meta'] },
+    { hasChar: true, key: 'a', modifiers: ['Shift'] },
+    { hasChar: true, key: 'a', modifiers: ['Ctrl', 'Alt'] },
+    { hasChar: true, key: 'Enter', modifiers: ['Ctrl'] },
+    { hasChar: true, key: 'Return', modifiers: ['Meta'] }
+  ])('should send a char only for a press that makes text, or Enter: $key with $modifiers', async ({ hasChar, key, modifiers }) => {
+    vi.spyOn(Platform, 'isMacOS', 'get').mockReturnValue(false);
+    await pressKey({ key, modifiers });
+    const types = hasChar ? ['keyDown', 'char', 'keyUp'] : ['keyDown', 'keyUp'];
+    expect(sendInputEvent.mock.calls).toEqual(types.map((type): unknown[] => [expect.objectContaining({ keyCode: key, type })]));
   });
 
   it('should throw for an unknown modifier', async () => {
