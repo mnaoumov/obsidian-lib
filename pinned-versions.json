@@ -85,7 +85,7 @@
     },
     "js-yaml": {
       "section": "overrides",
-      "why": "The inherited exact override keeps YAML parsing on the existing pinned 4.3.2 release.",
+      "why": "The inherited exact override keeps YAML parsing on one pinned 4.x release; 4.3.3 clears GHSA-2xrw-5p2q-h55j.",
       "check": null,
       "manualCheck": "Compare upstream changes and npm audit before moving this inherited pin; remove it when parent ranges resolve safely without it."
     },
