@@ -29,7 +29,12 @@ export enum CssClass {
   CancelButton = 'cancel-button',
 
   /**
-   * A CSS class for one plugin's line in the batched changelog notice.
+   * A CSS class for the scrolling list of plugins in the changelog notice for several plugins.
+   */
+  ChangelogNoticeEntries = 'changelog-notice-entries',
+
+  /**
+   * A CSS class for one plugin's entry in the batched changelog notice.
    */
   ChangelogNoticeEntry = 'changelog-notice-entry',
 

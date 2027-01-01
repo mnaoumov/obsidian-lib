@@ -1,9 +1,9 @@
 /**
  * @file
  *
- * Drives the batched changelog notice in a real Obsidian: one notice for three plugins, where `What's new`
- * dismisses its own entry and leaves the others in view, and the shared `Don't show again` answers for every plugin
- * still listed and closes the notice. A plugin that updates later joins the notice while it is open, and brings back
+ * Drives the batched changelog notice in a real Obsidian: one notice for four plugins, where `What's new` and a
+ * plugin's own `Don't show again` dismiss their entry and leave the others in view, and the shared
+ * `Don't show any again` answers for every plugin still listed and closes the notice. A plugin that updates later joins the notice while it is open, and brings back
  * neither a plugin taken off it nor a notice that was closed.
  *
  * It also runs the two components that queue an entry for one plugin over one real settings component: an update with
@@ -25,10 +25,13 @@ import type { PluginSettingsComponentBase as PluginSettingsComponentBaseType } f
 
 interface ChangelogNoticeRunResult {
   readonly dismissed: string[];
-  readonly isShownAfterNeverShowAgain: boolean;
+  readonly dismissedByOwnButton: string[];
+  readonly isShownAfterNeverShowAnyAgain: boolean;
+  readonly isShownAfterOwnNeverShowAgain: boolean;
   readonly isShownAfterWhatsNew: boolean;
   readonly opened: string[];
   readonly text: string;
+  readonly textAfterOwnNeverShowAgain: string;
   readonly textAfterWhatsNew: string;
 }
 
@@ -254,15 +257,15 @@ describe('changelog notice batch', () => {
     expect(result.savedReleaseNotesShown).toEqual(['1.0.0', '2.0.0', '3.0.0']);
   });
 
-  it('should list every queued plugin in one notice that What\'s new keeps open and Don\'t show again closes', async () => {
-    // Under the transport's ~30s per-closure cap, not at it: three waits of 4 s each.
+  it('should list every queued plugin in one notice that each plugin\'s own buttons keep open and Don\'t show any again closes', async () => {
+    // Under the transport's ~30s per-closure cap, not at it: four waits of 4 s each.
     const result = await evalInObsidian({
       async callback({ lib: { clickElement, flushChangelogNotices, noopAsync, queueChangelogNotice, waitUntil } }): Promise<ChangelogNoticeRunResult> {
         // Declared inside the closure, because the closure is serialized into Obsidian.
         const WAIT_TIMEOUT_IN_MILLISECONDS = 4000;
         const opened: string[] = [];
         const dismissed: string[] = [];
-        for (const id of ['a', 'b', 'c']) {
+        for (const id of ['a', 'b', 'c', 'd']) {
           queueChangelogNotice({
             neverShowAgain: () => {
               dismissed.push(id);
@@ -285,9 +288,10 @@ describe('changelog notice batch', () => {
 
         try {
           const buttons = [...notice.messageEl.querySelectorAll('button')];
-          // The entries are sorted a, b, c, and each has its own What's new.
+          // The entries are sorted by name, and each has its own What's new and Don't show again.
           const whatsNewButton = buttons.find((button) => button.textContent === 'What\'s new');
-          const neverShowAgainButton = buttons.find((button) => button.textContent === 'Don\'t show again');
+          const ownNeverShowAgainButton = buttons.filter((button) => button.textContent === 'Don\'t show again')[1];
+          const neverShowAnyAgainButton = buttons.find((button) => button.textContent === 'Don\'t show any again');
           const text = notice.messageEl.textContent;
 
           // Obsidian slides a new notice in from `translateX(350px)`; a click during the slide misses the button.
@@ -308,14 +312,34 @@ describe('changelog notice batch', () => {
           const isShownAfterWhatsNew = notice.messageEl.isConnected;
           const textAfterWhatsNew = notice.messageEl.textContent;
 
-          await clickElement({ element: neverShowAgainButton as HTMLElement });
+          await clickElement({ element: ownNeverShowAgainButton as HTMLElement });
           await waitUntil({
-            message: 'Don\'t show again closes the notice',
-            predicate: () => dismissed.length > 0 && !notice.messageEl.isConnected,
+            message: 'The plugin\'s own Don\'t show again button runs',
+            predicate: () => dismissed.length > 0,
+            timeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
+          });
+          const dismissedByOwnButton = [...dismissed];
+          const isShownAfterOwnNeverShowAgain = notice.messageEl.isConnected;
+          const textAfterOwnNeverShowAgain = notice.messageEl.textContent;
+
+          await clickElement({ element: neverShowAnyAgainButton as HTMLElement });
+          await waitUntil({
+            message: 'Don\'t show any again closes the notice',
+            predicate: () => dismissed.length > dismissedByOwnButton.length && !notice.messageEl.isConnected,
             timeoutInMilliseconds: WAIT_TIMEOUT_IN_MILLISECONDS
           });
 
-          return { dismissed, isShownAfterNeverShowAgain: notice.messageEl.isConnected, isShownAfterWhatsNew, opened, text, textAfterWhatsNew };
+          return {
+            dismissed,
+            dismissedByOwnButton,
+            isShownAfterNeverShowAnyAgain: notice.messageEl.isConnected,
+            isShownAfterOwnNeverShowAgain,
+            isShownAfterWhatsNew,
+            opened,
+            text,
+            textAfterOwnNeverShowAgain,
+            textAfterWhatsNew
+          };
         } finally {
           notice.hide();
         }
@@ -329,8 +353,12 @@ describe('changelog notice batch', () => {
     expect(result.isShownAfterWhatsNew).toBe(true);
     expect(result.textAfterWhatsNew).not.toContain('Changelog test a');
     expect(result.textAfterWhatsNew).toContain('Changelog test b');
-    expect(result.dismissed).toEqual(['b', 'c']);
-    expect(result.isShownAfterNeverShowAgain).toBe(false);
+    expect(result.dismissedByOwnButton).toEqual(['b']);
+    expect(result.isShownAfterOwnNeverShowAgain).toBe(true);
+    expect(result.textAfterOwnNeverShowAgain).not.toContain('Changelog test b');
+    expect(result.textAfterOwnNeverShowAgain).toContain('Changelog test c');
+    expect(result.dismissed).toEqual(['b', 'c', 'd']);
+    expect(result.isShownAfterNeverShowAnyAgain).toBe(false);
   });
 
   it('should let a plugin updated later join the notice that is still open', async () => {
@@ -408,10 +436,10 @@ describe('changelog notice batch', () => {
       }
     });
 
-    const FOOTER_TEXT = 'CloseDon\'t show again';
-    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((id) => `Changelog join test ${id} updated to 2.0.0.What's new`);
+    const FOOTER_TEXT = 'CloseDon\'t show any again';
+    const [a, b, c] = ['a', 'b', 'c'].map((id) => `Changelog join test ${id} updated to 2.0.0.What's newDon't show again`);
     expect(result).toEqual({
-      textAfterClose: `${String(d)}${FOOTER_TEXT}`,
+      textAfterClose: 'Changelog join test d updated to 2.0.0.What\'s newCloseDon\'t show again',
       textAfterJoin: `${String(a)}${String(b)}${FOOTER_TEXT}`,
       textAfterWhatsNew: `${String(b)}${String(c)}${FOOTER_TEXT}`
     });
