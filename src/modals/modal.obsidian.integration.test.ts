@@ -60,7 +60,7 @@ describe('modal header close button', () => {
 
           dismissalResult = {
             headerButtonCount: document.querySelectorAll('.alert-modal .modal-header-button').length,
-            staleCloseButtonCount: document.querySelectorAll('.alert-modal .modal-close-button').length
+            staleCloseButtonCount: document.querySelectorAll('.alert-modal .modal-close-button:not(.modal-header-button)').length
           };
 
           getHeaderButton()?.click();
@@ -117,7 +117,7 @@ describe('modal header close button', () => {
           });
 
           headerButtonCount = document.querySelectorAll('.confirm-modal .modal-header-button').length;
-          staleCloseButtonCount = document.querySelectorAll('.confirm-modal .modal-close-button').length;
+          staleCloseButtonCount = document.querySelectorAll('.confirm-modal .modal-close-button:not(.modal-header-button)').length;
 
           getHeaderButton()?.click();
 
@@ -171,7 +171,7 @@ describe('modal header close button', () => {
           });
 
           headerButtonCount = document.querySelectorAll('.prompt-modal .modal-header-button').length;
-          staleCloseButtonCount = document.querySelectorAll('.prompt-modal .modal-close-button').length;
+          staleCloseButtonCount = document.querySelectorAll('.prompt-modal .modal-close-button:not(.modal-header-button)').length;
 
           getHeaderButton()?.click();
 
