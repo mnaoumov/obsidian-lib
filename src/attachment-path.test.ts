@@ -33,7 +33,8 @@ import {
   getAvailablePathForAttachments,
   getCheckIsAttachmentUnitFolderFunction,
   hasOwnAttachmentFolder,
-  isAtProperAttachmentPath
+  isAtProperAttachmentPath,
+  PLACEHOLDER_PATH
 } from './attachment-path.ts';
 import { getFile } from './file-system.ts';
 import { findPluginApi } from './plugin/plugin-api.ts';
@@ -174,6 +175,12 @@ describe('getAttachmentFolderPath', () => {
 
     expect(await getAttachmentFolderPath({ app, notePathOrFile: NOTE_PATH })).toBe('Docs/note');
     expect(extended).toHaveBeenCalledWith(expect.objectContaining({ shouldSkipGeneratedAttachmentFileName: true }));
+  });
+});
+
+describe('PLACEHOLDER_PATH', () => {
+  it('should keep the value that the copies of this library in other plugins compare with', () => {
+    expect(PLACEHOLDER_PATH).toBe('__DUMMY__');
   });
 });
 
