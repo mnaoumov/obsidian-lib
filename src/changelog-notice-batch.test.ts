@@ -35,6 +35,11 @@ interface EntryFixture {
   readonly openChangelog: ReturnType<typeof vi.fn>;
 }
 
+interface ListedPlugin {
+  readonly id: string;
+  readonly version?: string;
+}
+
 interface ShownNotice {
   readonly clickOnHost: ReturnType<typeof vi.fn>;
   readonly fragmentHost: HTMLElement;
@@ -112,7 +117,7 @@ describe('changelog notice batch', () => {
     vi.advanceTimersByTime(CHANGELOG_NOTICE_BATCH_DELAY_IN_MILLISECONDS);
 
     expect(getShownFragment().textContent).toBe(
-      `${['Plugin a', 'Plugin a', 'Plugin b'].map((name) => `${name} updated to 2.0.0.What's new`).join('')}CloseDon't show again`
+      `${['Plugin a', 'Plugin a', 'Plugin b'].map((name) => `${name} updated to 2.0.0.What's newDon't show again`).join('')}CloseDon't show any again`
     );
   });
 
@@ -189,30 +194,38 @@ describe('changelog notice batch', () => {
     expect(hideSpy).toHaveBeenCalledOnce();
   });
 
-  it('should drop only the plugin whose What\'s new was clicked, and hide the notice once none is left', async () => {
+  it.each([
+    ['What\'s new', { openedCount: 1, savedCount: 0 }],
+    ['Don\'t show again', { openedCount: 0, savedCount: 1 }]
+  ])('should answer only for the plugin whose %s was clicked, and hide the notice once none is left', async (buttonText, { openedCount, savedCount }) => {
     const first = createEntry('a');
     const second = createEntry('b');
     queueChangelogNotice(first.entry);
     queueChangelogNotice(second.entry);
     const { clickOnHost, fragmentHost, hideSpy } = showInHost();
 
-    getButtons(fragmentHost, 'What\'s new')[0]?.click();
+    expect(getButtons(fragmentHost, buttonText)).toHaveLength(2);
+    getButtons(fragmentHost, buttonText)[0]?.click();
     await vi.runAllTimersAsync();
-    expect(first.openChangelog).toHaveBeenCalledOnce();
+    expect(first.openChangelog).toHaveBeenCalledTimes(openedCount);
+    expect(first.neverShowAgain).toHaveBeenCalledTimes(savedCount);
     expect(second.openChangelog).not.toHaveBeenCalled();
+    expect(second.neverShowAgain).not.toHaveBeenCalled();
     expect(clickOnHost).not.toHaveBeenCalled();
     expect(hideSpy).not.toHaveBeenCalled();
-    expect(fragmentHost.textContent).toBe('Plugin b updated to 2.0.0.What\'s newCloseDon\'t show again');
+    expect(fragmentHost.textContent).toBe('Plugin b updated to 2.0.0.What\'s newDon\'t show againCloseDon\'t show any again');
 
-    getButtons(fragmentHost, 'What\'s new')[0]?.click();
+    getButtons(fragmentHost, buttonText)[0]?.click();
     await vi.runAllTimersAsync();
-    expect(second.openChangelog).toHaveBeenCalledOnce();
+    expect(second.openChangelog).toHaveBeenCalledTimes(openedCount);
+    expect(second.neverShowAgain).toHaveBeenCalledTimes(savedCount);
+    expect(first.neverShowAgain).toHaveBeenCalledTimes(savedCount);
     expect(hideSpy).toHaveBeenCalledOnce();
   });
 
   it.each([
     ['Close', 0],
-    ['Don\'t show again', 1]
+    ['Don\'t show any again', 1]
   ])('should answer for every plugin still listed on %s', async (buttonText, savedCount) => {
     const dismissed = createEntry('a');
     const listed = [createEntry('b'), createEntry('c')];
@@ -236,8 +249,6 @@ describe('changelog notice batch', () => {
   });
 
   describe('joining a notice that is still open', () => {
-    const FOOTER_TEXT = 'CloseDon\'t show again';
-
     beforeEach(() => {
       // The mock notice neither shows nor hides, so these two do what Obsidian does.
       constructorSpy.mockImplementation(function show(this: Notice, message: DocumentFragment | string): void {
@@ -262,8 +273,10 @@ describe('changelog notice batch', () => {
       buttonEl.click();
     }
 
-    function getEntryText(id: string, version = '2.0.0'): string {
-      return `Plugin ${id} updated to ${version}.What's new`;
+    function getNoticeText(...plugins: readonly ListedPlugin[]): string {
+      const entryButtonsText = plugins.length > 1 ? 'What\'s newDon\'t show again' : 'What\'s new';
+      const footerText = plugins.length > 1 ? 'CloseDon\'t show any again' : 'CloseDon\'t show again';
+      return `${plugins.map(({ id, version = '2.0.0' }) => `Plugin ${id} updated to ${version}.${entryButtonsText}`).join('')}${footerText}`;
     }
 
     function getOpenNotices(): Element[] {
@@ -281,10 +294,10 @@ describe('changelog notice batch', () => {
 
     it('should replace the open notice with one that lists its plugin and the new one by name', () => {
       update(createEntry('b').entry);
-      expect(getOpenNoticeTexts()).toEqual([getEntryText('b') + FOOTER_TEXT]);
+      expect(getOpenNoticeTexts()).toEqual([getNoticeText({ id: 'b' })]);
 
       update(createEntry('a').entry);
-      expect(getOpenNoticeTexts()).toEqual([getEntryText('a') + getEntryText('b') + FOOTER_TEXT]);
+      expect(getOpenNoticeTexts()).toEqual([getNoticeText({ id: 'a' }, { id: 'b' })]);
       // A new notice, so its time to hide starts again.
       expect(constructorSpy).toHaveBeenCalledTimes(2);
       expect(constructorSpy.mock.calls[1]?.[1]).toBe(AUTO_HIDE_NOTICE_DURATION_IN_MILLISECONDS);
@@ -293,7 +306,7 @@ describe('changelog notice batch', () => {
     it('should update a plugin already listed instead of repeating it', () => {
       update({ ...createEntry('a').entry, hasReleaseNotes: true });
       update(createEntry('a', '2.1.0').entry);
-      expect(getOpenNoticeTexts()).toEqual([getEntryText('a', '2.1.0') + FOOTER_TEXT]);
+      expect(getOpenNoticeTexts()).toEqual([getNoticeText({ id: 'a', version: '2.1.0' })]);
     });
 
     it('should keep the listed release notes entry when the plain entry of the same version joins', async () => {
@@ -307,32 +320,32 @@ describe('changelog notice batch', () => {
       expect(changelog.openChangelog).not.toHaveBeenCalled();
     });
 
-    it('should not bring back a plugin whose What\'s new was clicked', () => {
+    it.each(['What\'s new', 'Don\'t show again'])('should not bring back a plugin whose %s was clicked', (buttonText) => {
       update(createEntry('a').entry);
       update(createEntry('b').entry);
-      clickButton('What\'s new');
+      clickButton(buttonText);
       update(createEntry('c').entry);
-      expect(getOpenNoticeTexts()).toEqual([getEntryText('b') + getEntryText('c') + FOOTER_TEXT]);
+      expect(getOpenNoticeTexts()).toEqual([getNoticeText({ id: 'b' }, { id: 'c' })]);
     });
 
     it.each(['What\'s new', 'Close', 'Don\'t show again'])('should not bring back a notice closed by %s', (buttonText) => {
       update(createEntry('a').entry);
       clickButton(buttonText);
       update(createEntry('b').entry);
-      expect(getOpenNoticeTexts()).toEqual([getEntryText('b') + FOOTER_TEXT]);
+      expect(getOpenNoticeTexts()).toEqual([getNoticeText({ id: 'b' })]);
     });
 
     it('should not bring back a notice that has left the document', () => {
       update(createEntry('a').entry);
       document.body.empty();
       update(createEntry('b').entry);
-      expect(getOpenNoticeTexts()).toEqual([getEntryText('b') + FOOTER_TEXT]);
+      expect(getOpenNoticeTexts()).toEqual([getNoticeText({ id: 'b' })]);
     });
 
     it('should leave the open notice alone when nothing is queued', () => {
       update(createEntry('a').entry);
       expect(flushChangelogNotices()).toBeNull();
-      expect(getOpenNoticeTexts()).toEqual([getEntryText('a') + FOOTER_TEXT]);
+      expect(getOpenNoticeTexts()).toEqual([getNoticeText({ id: 'a' })]);
     });
 
     it('should join a notice shown by another copy of the library, and be joined by it', async () => {
@@ -343,17 +356,17 @@ describe('changelog notice batch', () => {
       update(createEntry('a').entry);
       otherCopy.queueChangelogNotice(createEntry('b').entry);
       otherCopy.flushChangelogNotices();
-      expect(getOpenNoticeTexts()).toEqual([getEntryText('a') + getEntryText('b') + FOOTER_TEXT]);
+      expect(getOpenNoticeTexts()).toEqual([getNoticeText({ id: 'a' }, { id: 'b' })]);
 
       update(createEntry('c').entry);
-      expect(getOpenNoticeTexts()).toEqual([getEntryText('a') + getEntryText('b') + getEntryText('c') + FOOTER_TEXT]);
+      expect(getOpenNoticeTexts()).toEqual([getNoticeText({ id: 'a' }, { id: 'b' }, { id: 'c' })]);
     });
 
     it('should still join after a copy that does not know the shown notice replaced the state of the queue', () => {
       update(createEntry('a').entry);
       getObsidianLibState('changelogNoticeBatchV1', {}).value = { entries: [createEntry('b').entry], timeoutId: null };
       flushChangelogNotices();
-      expect(getOpenNoticeTexts()).toEqual([getEntryText('a') + getEntryText('b') + FOOTER_TEXT]);
+      expect(getOpenNoticeTexts()).toEqual([getNoticeText({ id: 'a' }, { id: 'b' })]);
     });
   });
 });

@@ -14,8 +14,10 @@
  * The notice lists the plugins by name, then id, never in the order they loaded. The queue is kept in that order too,
  * so an older copy whose timer fires lists them the same way.
  *
- * For one plugin the three buttons share one row. For several, each plugin's line carries its own `What's new`, and one
- * `Close` and one `Don't show again` at the bottom answer for every plugin still listed.
+ * For one plugin the three buttons share one row. For several, each plugin has its own `What's new` and
+ * `Don't show again` below its text, which answer for it alone and take it off the notice, and one `Close` and one
+ * `Don't show any again` at the bottom answer for every plugin still listed. A long list scrolls above those two,
+ * because Obsidian does not scroll a notice taller than its window.
  *
  * A plugin that updates while a changelog notice is still open joins it: the open notice is replaced by one that lists
  * its still-listed plugins and the new one. The copy that shows a notice publishes it for that under
@@ -156,8 +158,14 @@ export function flushChangelogNotices(): Notice | null {
   const isBatch = sortedEntries.length > 1;
   const fragment = createFragment((fragmentEl) => {
     const footerButtons: NoticeButton[] = [];
+    const neverShowAgainText = t(($) => $.obsidianLib.changelogNotice.neverShowAgain);
+    let entriesEl: DocumentFragment | HTMLElement = fragmentEl;
+    if (isBatch) {
+      entriesEl = fragmentEl.createDiv();
+      addPluginCssClasses(entriesEl, CssClass.ChangelogNoticeEntries);
+    }
     for (const entry of sortedEntries) {
-      const entryEl = fragmentEl.createDiv();
+      const entryEl = entriesEl.createDiv();
       addPluginCssClasses(entryEl, CssClass.ChangelogNoticeEntry);
       entryEl.createDiv().append(createFragmentWithCodeBlocks(t(($) => $.obsidianLib.changelogNotice.updated, {
         pluginName: asCodeBlock(entry.pluginName),
@@ -177,8 +185,16 @@ export function flushChangelogNotices(): Notice | null {
       }
 
       entryEl.append(createChangelogNoticeButtons({
-        buttons: [whatsNewButton],
-        // The button completes what its entry asks of the user, so it takes the entry off the notice, and the last
+        buttons: [
+          whatsNewButton,
+          {
+            onClick: async (): Promise<void> => {
+              await entry.neverShowAgain();
+            },
+            text: neverShowAgainText
+          }
+        ],
+        // Either button completes what its entry asks of the user, so it takes the entry off the notice, and the last
         // entry to go takes the notice with it.
         hideNotice: () => {
           entryEl.remove();
@@ -201,7 +217,7 @@ export function flushChangelogNotices(): Notice | null {
             await entry.neverShowAgain();
           }));
         },
-        text: t(($) => $.obsidianLib.changelogNotice.neverShowAgain)
+        text: isBatch ? t(($) => $.obsidianLib.changelogNotice.neverShowAnyAgain) : neverShowAgainText
       }
     );
     fragmentEl.append(createChangelogNoticeButtons({ buttons: footerButtons, hideNotice }));

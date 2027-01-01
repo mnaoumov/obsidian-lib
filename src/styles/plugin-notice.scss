@@ -12,8 +12,9 @@
 }
 
 .obsidian-lib {
-  // One plugin of the update notice: its text and, when the notice lists several plugins, its button on the same line.
-  // The button moves below the text only when a large font leaves the text too little room.
+  // One plugin of the update notice: its text and, when the notice lists several plugins, its two buttons below it.
+  // Copies of the library from 15.2.0 to 15.3.1 give a plugin one button, which stays on the text's line while the font
+  // Leaves the text enough room.
   &.changelog-notice-entry {
     align-items: center;
     display: flex;
@@ -37,6 +38,25 @@
     // The buttons that answer for every plugin stand apart from the last plugin's own.
     &:has(> .obsidian-lib.plugin-notice-buttons) + .obsidian-lib.plugin-notice-buttons {
       margin-top: var(--size-4-4);
+    }
+  }
+
+  // The plugins of an update notice that lists several. Obsidian neither limits a notice's height nor scrolls it, so a
+  // Long list scrolls here and the buttons below it, which answer for every plugin, stay within the window.
+  &.changelog-notice-entries {
+    max-height: 60vh;
+    overflow-y: auto;
+
+    > .changelog-notice-entry > .obsidian-lib.plugin-notice-buttons {
+      flex-basis: 100%;
+    }
+
+    // With the buttons below the text, a line shows which plugin they belong to, and that the last ones are for all.
+    > .changelog-notice-entry + .changelog-notice-entry,
+    & + .obsidian-lib.plugin-notice-buttons {
+      border-top: var(--border-width) solid color-mix(in srgb, currentcolor 25%, transparent);
+      margin-top: var(--size-4-3);
+      padding-top: var(--size-4-3);
     }
   }
 
