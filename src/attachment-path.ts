@@ -202,10 +202,12 @@ const CUSTOM_ATTACHMENT_LOCATION_ATTACHMENT_PATH_API_CONTRACT: ApiContract<Custo
 };
 
 /**
- * Placeholder path.
+ * Placeholder path that stands for a file where no real one exists yet.
+ *
+ * The value reaches the `Custom Attachment Location` plugin, which compares it with the one its own copy of this library holds,
+ * so it must stay the same in every version.
  */
-// eslint-disable-next-line typescript-dev-toolkit/no-judging-words -- A published name, renamed only in a major release.
-export const DUMMY_PATH = '__DUMMY__';
+export const PLACEHOLDER_PATH = '__DUMMY__';
 
 /**
  * Options for the getAttachmentFilePath function.
@@ -554,7 +556,7 @@ export async function getAttachmentFolderPath(params: GetAttachmentFolderPathPar
       app,
       context,
       notePathOrFile,
-      oldAttachmentPathOrFile: DUMMY_PATH,
+      oldAttachmentPathOrFile: PLACEHOLDER_PATH,
       shouldSkipDuplicateCheck: true,
       shouldSkipGeneratedAttachmentFileName: true
     })
@@ -624,7 +626,7 @@ export function getAttachmentFolderPathSyncOrNull(params: GetAttachmentFolderPat
     : parentFolderPath(getAttachmentFilePathSync({
       app,
       notePathOrFile,
-      oldAttachmentPathOrFile: DUMMY_PATH,
+      oldAttachmentPathOrFile: PLACEHOLDER_PATH,
       shouldSkipDuplicateCheck: true
     }));
 }
@@ -707,7 +709,7 @@ export async function hasOwnAttachmentFolder(params: HasOwnAttachmentFolderParam
   const placeholderAttachmentFolderPath = await getAttachmentFolderPath({
     app,
     context,
-    notePathOrFile: join(dirname(path), `${DUMMY_PATH}.${MARKDOWN_FILE_EXTENSION}`)
+    notePathOrFile: join(dirname(path), `${PLACEHOLDER_PATH}.${MARKDOWN_FILE_EXTENSION}`)
   });
   return attachmentFolderPath !== placeholderAttachmentFolderPath;
 }
