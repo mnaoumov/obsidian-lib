@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
+import type {
+  App as AppOriginal,
+  SettingTab as SettingTabOriginal
+} from 'obsidian';
+
 import { ensureGenericObject } from '@mnaoumov/typescript-lib/type-guards';
+import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
 import { getLanguage as getLanguageOriginal } from 'obsidian';
 import {
   afterEach,
@@ -9,8 +15,18 @@ import {
   vi
 } from 'vitest';
 
+import type { BulkOperationCommitComponent } from '../../components/bulk-operation-commit-component.ts';
+import type { PluginNoticeComponent } from '../../components/plugin-notice-component.ts';
+import type { ResourceLockComponent } from '../../resource-lock.ts';
 import type { Translations } from '../i18n.ts';
 
+import { OpenBugReportCommandHandler } from '../../command-handlers/open-bug-report-command-handler.ts';
+import { OpenDemoVaultCommandHandler } from '../../command-handlers/open-demo-vault-command-handler.ts';
+import { OpenDiscussionCommandHandler } from '../../command-handlers/open-discussion-command-handler.ts';
+import { OpenFeatureRequestCommandHandler } from '../../command-handlers/open-feature-request-command-handler.ts';
+import { OpenSettingsCommandHandler } from '../../command-handlers/open-settings-command-handler.ts';
+import { UndoBulkOperationCommandHandler } from '../../command-handlers/undo-bulk-operation-command-handler.ts';
+import { UnlockActiveNoteCommandHandler } from '../../command-handlers/unlock-active-note-command-handler.ts';
 import {
   initI18N,
   t
@@ -81,6 +97,36 @@ describe('library strings in the language of the plugin', () => {
     await initI18N(translationsMap);
 
     expect(t(($) => $.obsidianLib.settingsManagement.name)).toBe('Manage settings');
+  });
+});
+
+describe('names of the library commands', () => {
+  it('should be shown in the language of the plugin', async () => {
+    getLanguage.mockReturnValue('zh');
+    await initI18N({ en: {}, zh: {} });
+
+    const app = strictProxy<AppOriginal>({});
+    const gitHubRepo = 'owner/repo';
+    const pluginId = 'my-plugin';
+    const handlers = [
+      new OpenBugReportCommandHandler({ app, gitHubRepo, pluginId }),
+      new OpenDemoVaultCommandHandler({ app, pluginId, pluginNoticeComponent: strictProxy<PluginNoticeComponent>({}), pluginVersion: '1.0.0' }),
+      new OpenDiscussionCommandHandler({ gitHubRepo, isDiscussionsEnabled: true }),
+      new OpenFeatureRequestCommandHandler({ app, gitHubRepo, pluginId }),
+      new OpenSettingsCommandHandler({ app, settingTab: strictProxy<SettingTabOriginal>({}) }),
+      new UndoBulkOperationCommandHandler({ bulkOperationCommitComponent: strictProxy<BulkOperationCommitComponent>({}), isEnabled: (): boolean => true }),
+      new UnlockActiveNoteCommandHandler({ app, resourceLockComponent: strictProxy<ResourceLockComponent>({}) })
+    ];
+
+    expect(handlers.map((handler) => handler.buildCommand().name)).toStrictEqual([
+      '报告错误',
+      '打开演示仓库',
+      '发起讨论',
+      '请求新功能',
+      '打开设置',
+      '撤销批量操作…',
+      '解锁当前笔记'
+    ]);
   });
 });
 

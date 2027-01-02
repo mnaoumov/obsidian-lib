@@ -74,7 +74,7 @@ export interface BootstrapDemoVaultParams {
 }
 
 /**
- * `CodeScript Toolkit`'s settings, written into its `data.json` before it is enabled.
+ * Parameters for {@link buildSandboxNoticeFragment}.
  */
 interface BuildSandboxNoticeFragmentParams {
   // The full name of the command that opened the vault, as the command palette shows it.
@@ -84,6 +84,9 @@ interface BuildSandboxNoticeFragmentParams {
   readonly willLeaveVaultList: boolean;
 }
 
+/**
+ * `CodeScript Toolkit`'s settings, written into its `data.json` before it is enabled.
+ */
 interface CodeScriptToolkitSettings {
   /**
    * The YAML frontmatter merged into every `code-button` block's own config, used here to turn the

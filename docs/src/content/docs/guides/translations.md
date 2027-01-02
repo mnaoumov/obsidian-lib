@@ -47,7 +47,7 @@ Give each locale module a type derived from the English one, so a missing or mis
 
 ## The strings the library shows itself
 
-The library shows strings of its own in a plugin: the `Manage settings` and `Updates` sections, the `Commands and menus` section, notices, dialogs and the names of the commands it adds, such as `Open settings` and `Report a bug`. They sit under the `obsidianLib` key, and the library ships them in English and Simplified Chinese (`zh`).
+The library shows strings of its own in a plugin: the `Manage settings` and `Updates` sections, the `Commands and menus` section, notices, dialogs and the names of the commands it adds, such as `Open settings` and `Report a bug`. They sit under the `obsidianLib` key, and the library ships them in English and Simplified Chinese (`zh`). A few are still English only, whatever your map holds: the notices and the version dialog of the demo vault, the page links of a paginated Dataview block, and the placeholder of a callout that is still loading.
 
 - `initI18N` merges the library's translation into every language your map has an entry for, so a plugin translated to Simplified Chinese needs no `obsidianLib` block. The locale is loaded only when Obsidian shows that language. `zh-TW` falls back to `zh`, as your own strings do.
 - A string your plugin puts under `obsidianLib` wins over the library's. That is how you reword one, or translate them to a language the library does not ship.
