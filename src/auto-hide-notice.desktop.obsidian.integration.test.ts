@@ -9,7 +9,10 @@
 
 /// <reference types="obsidian-integration-testing/vitest/typings" />
 
-import { evalInObsidian } from 'obsidian-integration-testing';
+import {
+  evalInObsidian,
+  withoutFocusEmulation
+} from 'obsidian-integration-testing';
 import {
   describe,
   expect,
@@ -62,38 +65,41 @@ describe('auto-hide notice', () => {
   });
 
   it('should not run its time while the window is hidden', async () => {
-    const result = await evalInObsidian({
-      async callback({ durationInMilliseconds, lib: { showAutoHideNotice, waitUntil } }) {
-        const browserWindow = window.electron.remote.getCurrentWindow();
-        browserWindow.hide();
-        let shownBeforeHidden: null | ReturnType<typeof showAutoHideNotice> = null;
-        try {
-          shownBeforeHidden = showAutoHideNotice('Shown as the window hides', durationInMilliseconds);
-          await waitUntil({
-            message: 'the hidden window reports its document hidden',
-            predicate: () => document.hidden
-          });
-          const shownWhileHidden = showAutoHideNotice('Shown to a hidden window', durationInMilliseconds);
-          await sleep(durationInMilliseconds + 1000);
-          const shownStatesWhileHidden = [shownBeforeHidden, shownWhileHidden].map((notice) => notice.containerEl.isConnected);
+    const result = await withoutFocusEmulation({
+      callback: async () =>
+        evalInObsidian({
+          async callback({ durationInMilliseconds, lib: { showAutoHideNotice, waitUntil } }) {
+            const browserWindow = window.electron.remote.getCurrentWindow();
+            browserWindow.hide();
+            let shownBeforeHidden: null | ReturnType<typeof showAutoHideNotice> = null;
+            try {
+              shownBeforeHidden = showAutoHideNotice('Shown as the window hides', durationInMilliseconds);
+              await waitUntil({
+                message: 'the hidden window reports its document hidden',
+                predicate: () => document.hidden
+              });
+              const shownWhileHidden = showAutoHideNotice('Shown to a hidden window', durationInMilliseconds);
+              await sleep(durationInMilliseconds + 1000);
+              const shownStatesWhileHidden = [shownBeforeHidden, shownWhileHidden].map((notice) => notice.containerEl.isConnected);
 
-          browserWindow.showInactive();
-          await waitUntil({
-            message: 'both notices hide once the window is visible',
-            predicate: () => !shownBeforeHidden?.containerEl.isConnected && !shownWhileHidden.containerEl.isConnected,
-            timeoutInMilliseconds: durationInMilliseconds * 3
-          });
-          return { shownStatesWhileHidden };
-        } finally {
-          shownBeforeHidden?.hide();
-          browserWindow.showInactive();
-          await waitUntil({
-            message: 'the window is shown again',
-            predicate: () => !document.hidden
-          });
-        }
-      },
-      input: { durationInMilliseconds: DURATION_IN_MILLISECONDS }
+              browserWindow.showInactive();
+              await waitUntil({
+                message: 'both notices hide once the window is visible',
+                predicate: () => !shownBeforeHidden?.containerEl.isConnected && !shownWhileHidden.containerEl.isConnected,
+                timeoutInMilliseconds: durationInMilliseconds * 3
+              });
+              return { shownStatesWhileHidden };
+            } finally {
+              shownBeforeHidden?.hide();
+              browserWindow.showInactive();
+              await waitUntil({
+                message: 'the window is shown again',
+                predicate: () => !document.hidden
+              });
+            }
+          },
+          input: { durationInMilliseconds: DURATION_IN_MILLISECONDS }
+        })
     });
 
     expect(result.shownStatesWhileHidden).toEqual([true, true]);
