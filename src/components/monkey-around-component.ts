@@ -32,6 +32,28 @@ export type Factories<$Object extends object> = Partial<FullFactories<$Object>>;
 export type FunctionKeys<$Object extends object> = ConditionalKeys<$Object, GenericFunction | undefined> & keyof $Object;
 
 /**
+ * Parameters for {@link getPatchTarget}.
+ *
+ * @typeParam $Object - The type that declares the method.
+ */
+export interface GetPatchTargetParams<$Object extends object> {
+  /**
+   * The live object the method is called on, e.g. `app.vault`.
+   */
+  readonly instance: $Object;
+
+  /**
+   * The name of the method to patch.
+   */
+  readonly methodName: keyof $Object;
+
+  /**
+   * The prototype that declares the method, e.g. `Vault.prototype`.
+   */
+  readonly prototype: $Object;
+}
+
+/**
  * Keys of `Obj` whose value is a plain function (a "real method"). Function-like objects that carry extra members are
  * excluded — e.g. a `Debouncer` (which adds `cancel`/`run`) belongs to {@link MonkeyAroundComponent#registerFunctionPatch},
  * not {@link MonkeyAroundComponent#registerMethodPatch}. The check is whether the member has any own keys beyond a bare
@@ -341,6 +363,33 @@ export class MonkeyAroundComponent extends ComponentEx {
     const uninstaller = around($object, factories);
     this.register(uninstaller);
   }
+}
+
+/**
+ * Finds the object a method has to be patched on for the patch to run when the method is called on the instance.
+ *
+ * Obsidian keeps a method such as `FileManager.trashFile` on the prototype, while a plugin may wrap it by assigning to
+ * the instance (`app.fileManager.trashFile = ...`). That own member calls whatever it captured when it was assigned, so
+ * a patch of the prototype made after it never runs. It outlives its plugin too: one that puts the original back by
+ * assigning it leaves an own member behind until Obsidian restarts.
+ *
+ * Do not patch the instance always: an own member made by your patch hides every later patch of the prototype from
+ * other plugins. This puts the patch where the method already is, which hides nothing that was not hidden before.
+ *
+ * ```ts
+ * this.registerMethodPatch<FileManager, 'trashFile'>({
+ *   $object: getPatchTarget({ instance: this.app.fileManager, methodName: 'trashFile', prototype: FileManager.prototype }),
+ *   methodName: 'trashFile',
+ *   patchHandler: ({ fallback }) => fallback()
+ * });
+ * ```
+ *
+ * @typeParam $Object - The type that declares the method.
+ * @param params - The instance, the prototype and the method name.
+ * @returns The instance when it has a member of its own under that name, and the prototype otherwise.
+ */
+export function getPatchTarget<$Object extends object>(params: GetPatchTargetParams<$Object>): $Object {
+  return Object.hasOwn(params.instance, params.methodName) ? params.instance : params.prototype;
 }
 
 /**
