@@ -97,6 +97,7 @@ import {
 } from '../vault.ts';
 import { ComponentEx } from './component-ex.ts';
 import {
+  getPatchTarget,
   hasPatchToken,
   MonkeyAroundComponent
 } from './monkey-around-component.ts';
@@ -445,7 +446,7 @@ class DeleteProtectionPatchComponent extends MonkeyAroundComponent {
 
   public override onload(): void {
     this.registerMethodPatch<FileManager, 'trashFile'>({
-      $object: FileManager.prototype,
+      $object: getPatchTarget({ instance: this.app.fileManager, methodName: 'trashFile', prototype: FileManager.prototype }),
       methodName: 'trashFile',
       patchHandler: ({ fallback, originalArguments: [file], originalMethodBound }) =>
         this.handleDeletion(file, fallback, async (abstractFile) => {
@@ -453,7 +454,7 @@ class DeleteProtectionPatchComponent extends MonkeyAroundComponent {
         })
     });
     this.registerMethodPatch<Vault, 'delete'>({
-      $object: Vault.prototype,
+      $object: getPatchTarget({ instance: this.app.vault, methodName: 'delete', prototype: Vault.prototype }),
       methodName: 'delete',
       patchHandler: async ({ fallback, originalArguments: [file, force], originalMethodBound }) => {
         await this.handleDeletion(file, fallback, async (abstractFile) => {
@@ -462,7 +463,7 @@ class DeleteProtectionPatchComponent extends MonkeyAroundComponent {
       }
     });
     this.registerMethodPatch<Vault, 'trash'>({
-      $object: Vault.prototype,
+      $object: getPatchTarget({ instance: this.app.vault, methodName: 'trash', prototype: Vault.prototype }),
       methodName: 'trash',
       patchHandler: async ({ fallback, originalArguments: [file, system], originalMethodBound }) => {
         await this.handleDeletion(file, fallback, async (abstractFile) => {

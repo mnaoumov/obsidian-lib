@@ -61,10 +61,17 @@ import {
   Vault
 } from 'obsidian';
 
+import type {
+  MethodKeys,
+  PatchHandlerParams
+} from './components/monkey-around-component.ts';
 import type { PathOrFile } from './file-system.ts';
 
 import { ComponentEx } from './components/component-ex.ts';
-import { MonkeyAroundComponent } from './components/monkey-around-component.ts';
+import {
+  getPatchTarget,
+  MonkeyAroundComponent
+} from './components/monkey-around-component.ts';
 import { toggleEditorReadOnly } from './editor.ts';
 import { getPath } from './file-system.ts';
 import { appendCodeBlock } from './html-element.ts';
@@ -245,7 +252,15 @@ interface ResourceLockEventsComponentConstructorParams {
 }
 
 interface ResourceLockMutationBlockerComponentConstructorParams {
+  readonly app: App;
   readonly shouldBlockMutation: (path: string) => boolean;
+}
+
+interface ResourceLockMutationBlockerComponentRegisterBlockerParams<$Object extends object, MethodName extends MethodKeys<$Object>> {
+  readonly getMutatedPaths: (originalArguments: PatchHandlerParams<$Object, MethodName>['originalArguments']) => string[];
+  readonly instance: $Object;
+  readonly methodName: MethodName;
+  readonly prototype: $Object;
 }
 
 /**
@@ -545,6 +560,7 @@ class ResourceLockManager {
       return;
     }
     this.mutationBlockerComponent = new ResourceLockMutationBlockerComponent({
+      app,
       shouldBlockMutation: (path): boolean => this.shouldBlockMutation(app, path)
     });
     this.mutationBlockerComponent.load();
@@ -991,119 +1007,95 @@ class ResourceLockManager {
  * `unload`. Rename/copy check both source and destination; the other methods check their single path.
  */
 class ResourceLockMutationBlockerComponent extends MonkeyAroundComponent {
+  private readonly app: App;
   private readonly shouldBlockMutation: (path: string) => boolean;
 
   public constructor(params: ResourceLockMutationBlockerComponentConstructorParams) {
     super();
+    this.app = params.app;
     this.shouldBlockMutation = params.shouldBlockMutation;
   }
 
   public override onload(): void {
     super.onload();
 
-    this.registerMethodPatch<Vault, 'append'>({
-      $object: Vault.prototype,
+    this.registerBlocker<Vault, 'append'>({
+      getMutatedPaths: ([file]) => [file.path],
+      instance: this.app.vault,
       methodName: 'append',
-      patchHandler: ({ fallback, originalArguments: [file] }) => {
-        this.assertNotBlocked([file.path]);
-        return fallback();
-      }
+      prototype: Vault.prototype
     });
-    this.registerMethodPatch<Vault, 'copy'>({
-      $object: Vault.prototype,
+    this.registerBlocker<Vault, 'copy'>({
+      getMutatedPaths: ([, newPath]) => [newPath],
+      instance: this.app.vault,
       methodName: 'copy',
-      patchHandler: ({ fallback, originalArguments: [, newPath] }) => {
-        this.assertNotBlocked([newPath]);
-        return fallback();
-      }
+      prototype: Vault.prototype
     });
-    this.registerMethodPatch<Vault, 'create'>({
-      $object: Vault.prototype,
+    this.registerBlocker<Vault, 'create'>({
+      getMutatedPaths: ([path]) => [path],
+      instance: this.app.vault,
       methodName: 'create',
-      patchHandler: ({ fallback, originalArguments: [path] }) => {
-        this.assertNotBlocked([path]);
-        return fallback();
-      }
+      prototype: Vault.prototype
     });
-    this.registerMethodPatch<Vault, 'createBinary'>({
-      $object: Vault.prototype,
+    this.registerBlocker<Vault, 'createBinary'>({
+      getMutatedPaths: ([path]) => [path],
+      instance: this.app.vault,
       methodName: 'createBinary',
-      patchHandler: ({ fallback, originalArguments: [path] }) => {
-        this.assertNotBlocked([path]);
-        return fallback();
-      }
+      prototype: Vault.prototype
     });
-    this.registerMethodPatch<Vault, 'createFolder'>({
-      $object: Vault.prototype,
+    this.registerBlocker<Vault, 'createFolder'>({
+      getMutatedPaths: ([path]) => [path],
+      instance: this.app.vault,
       methodName: 'createFolder',
-      patchHandler: ({ fallback, originalArguments: [path] }) => {
-        this.assertNotBlocked([path]);
-        return fallback();
-      }
+      prototype: Vault.prototype
     });
-    this.registerMethodPatch<Vault, 'delete'>({
-      $object: Vault.prototype,
+    this.registerBlocker<Vault, 'delete'>({
+      getMutatedPaths: ([file]) => [file.path],
+      instance: this.app.vault,
       methodName: 'delete',
-      patchHandler: ({ fallback, originalArguments: [file] }) => {
-        this.assertNotBlocked([file.path]);
-        return fallback();
-      }
+      prototype: Vault.prototype
     });
-    this.registerMethodPatch<Vault, 'modify'>({
-      $object: Vault.prototype,
+    this.registerBlocker<Vault, 'modify'>({
+      getMutatedPaths: ([file]) => [file.path],
+      instance: this.app.vault,
       methodName: 'modify',
-      patchHandler: ({ fallback, originalArguments: [file] }) => {
-        this.assertNotBlocked([file.path]);
-        return fallback();
-      }
+      prototype: Vault.prototype
     });
-    this.registerMethodPatch<Vault, 'modifyBinary'>({
-      $object: Vault.prototype,
+    this.registerBlocker<Vault, 'modifyBinary'>({
+      getMutatedPaths: ([file]) => [file.path],
+      instance: this.app.vault,
       methodName: 'modifyBinary',
-      patchHandler: ({ fallback, originalArguments: [file] }) => {
-        this.assertNotBlocked([file.path]);
-        return fallback();
-      }
+      prototype: Vault.prototype
     });
-    this.registerMethodPatch<Vault, 'process'>({
-      $object: Vault.prototype,
+    this.registerBlocker<Vault, 'process'>({
+      getMutatedPaths: ([file]) => [file.path],
+      instance: this.app.vault,
       methodName: 'process',
-      patchHandler: ({ fallback, originalArguments: [file] }) => {
-        this.assertNotBlocked([file.path]);
-        return fallback();
-      }
+      prototype: Vault.prototype
     });
-    this.registerMethodPatch<Vault, 'rename'>({
-      $object: Vault.prototype,
+    this.registerBlocker<Vault, 'rename'>({
+      getMutatedPaths: ([file, newPath]) => [file.path, newPath],
+      instance: this.app.vault,
       methodName: 'rename',
-      patchHandler: ({ fallback, originalArguments: [file, newPath] }) => {
-        this.assertNotBlocked([file.path, newPath]);
-        return fallback();
-      }
+      prototype: Vault.prototype
     });
-    this.registerMethodPatch<Vault, 'trash'>({
-      $object: Vault.prototype,
+    this.registerBlocker<Vault, 'trash'>({
+      getMutatedPaths: ([file]) => [file.path],
+      instance: this.app.vault,
       methodName: 'trash',
-      patchHandler: ({ fallback, originalArguments: [file] }) => {
-        this.assertNotBlocked([file.path]);
-        return fallback();
-      }
+      prototype: Vault.prototype
     });
-    this.registerMethodPatch<FileManager, 'renameFile'>({
-      $object: FileManager.prototype,
+    this.registerBlocker<FileManager, 'renameFile'>({
+      getMutatedPaths: ([file, newPath]) => [file.path, newPath],
+      instance: this.app.fileManager,
       methodName: 'renameFile',
-      patchHandler: ({ fallback, originalArguments: [file, newPath] }) => {
-        this.assertNotBlocked([file.path, newPath]);
-        return fallback();
-      }
+      prototype: FileManager.prototype
     });
-    this.registerMethodPatch<FileManager, 'trashFile'>({
-      $object: FileManager.prototype,
+    this.registerBlocker<FileManager, 'trashFile'>({
+      getMutatedPaths: ([file]) => [file.path],
+      instance: this.app.fileManager,
       methodName: 'trashFile',
-      patchHandler: ({ fallback, originalArguments: [file] }) => {
-        this.assertNotBlocked([file.path]);
-        return fallback();
-      }
+      prototype: FileManager.prototype
     });
   }
 
@@ -1113,6 +1105,35 @@ class ResourceLockMutationBlockerComponent extends MonkeyAroundComponent {
         throw new ResourceLockedError(path);
       }
     }
+  }
+
+  /**
+   * Blocks one method, on the prototype and, when another plugin assigned a member of its own to the instance, on the
+   * instance as well: that member hides the prototype, so a patch of the prototype alone would never run.
+   *
+   * The prototype is patched even then, so the block holds when that member is deleted while the lock is held. A call
+   * that runs both patches checks the same paths twice, which changes nothing.
+   *
+   * @typeParam $Object - The object to patch.
+   * @typeParam MethodName - The method name to patch.
+   * @param params - The method to block and the paths a call of it mutates.
+   */
+  private registerBlocker<$Object extends object, const MethodName extends MethodKeys<$Object>>(
+    params: ResourceLockMutationBlockerComponentRegisterBlockerParams<$Object, MethodName>
+  ): void {
+    /* eslint-disable @typescript-eslint/no-unsafe-never -- The method keys of an unresolved `$Object` are `never` until a caller names the object. */
+    const { getMutatedPaths, instance, methodName, prototype } = params;
+    for (const $object of new Set([getPatchTarget({ instance, methodName, prototype }), prototype])) {
+      this.registerMethodPatch<$Object, MethodName>({
+        $object,
+        methodName,
+        patchHandler: ({ fallback, originalArguments }) => {
+          this.assertNotBlocked(getMutatedPaths(originalArguments));
+          return fallback();
+        }
+      });
+    }
+    /* eslint-enable @typescript-eslint/no-unsafe-never -- The generic patch ends here. */
   }
 }
 

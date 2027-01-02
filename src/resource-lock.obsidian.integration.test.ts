@@ -703,6 +703,73 @@ describe('resource-lock', () => {
       // Once the lock is released the blocker is uninstalled and the mutation succeeds.
       expect(result.wasRenameAllowedAfterUnlock).toBe(true);
     });
+
+    it('should block a method that another plugin assigned to the instance before the lock patched', async () => {
+      const result = await evalInObsidian({
+        async callback({ app, lib: { ResourceLockComponent, ResourceLockedError } }): Promise<MutationBlockerResult> {
+          const path = 'resource-lock-own-member-target.md';
+          const renamedPath = 'resource-lock-own-member-renamed.md';
+          for (const cleanupPath of [path, renamedPath]) {
+            if (await app.vault.adapter.exists(cleanupPath)) {
+              await app.vault.adapter.remove(cleanupPath);
+            }
+          }
+          const file = await app.vault.create(path, 'content');
+
+          // What a plugin that wraps a method by assignment leaves on the instance, hiding the prototype.
+          app.vault.rename = app.vault.rename.bind(app.vault);
+          app.fileManager.trashFile = app.fileManager.trashFile.bind(app.fileManager);
+
+          let wasRenameBlocked = false;
+          let wasTrashBlocked = false;
+          let wasRenameAllowedAfterUnlock: boolean;
+          try {
+            const component = new ResourceLockComponent(app, 'integration-blocker');
+            const disposable = component.lockForPath({ operationName: 'Integration test', pathOrFile: path, shouldBlockMutations: true });
+            try {
+              try {
+                await app.vault.rename(file, renamedPath);
+              } catch (error) {
+                wasRenameBlocked = error instanceof ResourceLockedError;
+              }
+              try {
+                await app.fileManager.trashFile(file);
+              } catch (error) {
+                wasTrashBlocked = error instanceof ResourceLockedError;
+              }
+            } finally {
+              disposable.dispose();
+            }
+
+            try {
+              await app.vault.rename(file, renamedPath);
+              wasRenameAllowedAfterUnlock = true;
+            } catch {
+              wasRenameAllowedAfterUnlock = false;
+            }
+          } finally {
+            // Deleted, not assigned back: an own member left here would hide every later patch of the prototype.
+            Reflect.deleteProperty(app.vault, 'rename');
+            Reflect.deleteProperty(app.fileManager, 'trashFile');
+          }
+
+          const renamed = app.vault.getAbstractFileByPath(renamedPath);
+          if (renamed) {
+            await app.vault.delete(renamed, true);
+          }
+
+          return {
+            wasRenameAllowedAfterUnlock,
+            wasRenameBlocked,
+            wasTrashBlocked
+          };
+        }
+      });
+
+      expect(result.wasRenameBlocked).toBe(true);
+      expect(result.wasTrashBlocked).toBe(true);
+      expect(result.wasRenameAllowedAfterUnlock).toBe(true);
+    });
   });
 
   describe('ResourceLockComponent mutation bypass scope', () => {

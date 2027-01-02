@@ -24,6 +24,7 @@ import type {
 } from './monkey-around-component.ts';
 
 import {
+  getPatchTarget,
   hasPatchToken,
   MonkeyAroundComponent,
   patchMethod
@@ -866,6 +867,34 @@ describe('MonkeyAroundComponent', () => {
     it('should expose only the original method to PostPatchHandlerParams', () => {
       expectTypeOf<keyof PostPatchHandlerParams<TestObject, 'greet'>>().toEqualTypeOf<'originalMethod'>();
     });
+  });
+});
+
+describe('getPatchTarget', () => {
+  class Greeter {
+    public greet(name: string): string {
+      return `hello ${name}`;
+    }
+  }
+
+  it('should return the prototype when the instance has no member of its own', () => {
+    expect(getPatchTarget({ instance: new Greeter(), methodName: 'greet', prototype: Greeter.prototype })).toBe(Greeter.prototype);
+  });
+
+  it('should return the instance when a wrapper was assigned to it, so that a patch runs', () => {
+    const greeter = new Greeter();
+    const originalGreet = greeter.greet.bind(greeter);
+    greeter.greet = (name): string => `assigned: ${originalGreet(name)}`;
+
+    const $object = getPatchTarget({ instance: greeter, methodName: 'greet', prototype: Greeter.prototype });
+    expect($object).toBe(greeter);
+    using _patch = patchMethod<Greeter, 'greet'>({
+      $object,
+      methodName: 'greet',
+      patchHandler: ({ fallback }) => `patched: ${fallback()}`
+    });
+    expect(greeter.greet('a')).toBe('patched: assigned: hello a');
+    expect(new Greeter().greet('a')).toBe('hello a');
   });
 });
 

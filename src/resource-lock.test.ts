@@ -1450,6 +1450,41 @@ describe('mutation blocker', () => {
     expect(() => app.fileManager.trashFile(file)).toThrow(ResourceLockedError);
   });
 
+  it('should block a method assigned to the instance before the lock patched, and leave that member in place after', async () => {
+    const assignedRename = vi.fn(app.vault.rename.bind(app.vault));
+    app.vault.rename = assignedRename;
+    const file = targetFile();
+
+    {
+      using _lock = lockTarget();
+      expect(() => app.vault.rename(file, 'renamed.md')).toThrow(ResourceLockedError);
+      expect(assignedRename).not.toHaveBeenCalled();
+    }
+
+    expect(app.vault.rename).toBe(assignedRename);
+    await expect(app.vault.rename(file, 'renamed.md')).resolves.toBeUndefined();
+  });
+
+  it('should keep blocking when the member assigned to the instance is deleted while the lock is held', () => {
+    app.vault.rename = app.vault.rename.bind(app.vault);
+    const file = targetFile();
+
+    using _lock = lockTarget();
+    Reflect.deleteProperty(app.vault, 'rename');
+    expect(() => app.vault.rename(file, 'renamed.md')).toThrow(ResourceLockedError);
+  });
+
+  it('should block a method assigned to the instance while an earlier lock was held, again on a later lock', () => {
+    const file = targetFile();
+    const first = lockTarget();
+    app.vault.rename = app.vault.rename.bind(app.vault);
+    expect(() => app.vault.rename(file, 'renamed.md')).toThrow(ResourceLockedError);
+    dispose(first);
+
+    using _second = lockTarget();
+    expect(() => app.vault.rename(file, 'renamed.md')).toThrow(ResourceLockedError);
+  });
+
   it('should keep the blocker installed until the last blocking lock on the path is released', async () => {
     const first = lockTarget();
     // The second blocking lock reuses the already-installed patch (no re-install).
