@@ -4,6 +4,7 @@
  * Contains utility functions for enqueuing and processing functions in Obsidian.
  */
 
+import type { StackTraceSource } from '@mnaoumov/typescript-lib/error';
 import type { ValueWrapper } from '@mnaoumov/typescript-lib/value-wrapper';
 import type { Promisable } from 'type-fest';
 
@@ -15,7 +16,10 @@ import {
   addErrorHandler,
   invokeAsyncSafely
 } from '@mnaoumov/typescript-lib/async';
-import { getStackTrace } from '@mnaoumov/typescript-lib/error';
+import {
+  captureStackTrace,
+  resolveStackTrace
+} from '@mnaoumov/typescript-lib/error';
 import {
   noop,
   noopAsync
@@ -57,7 +61,7 @@ export interface AddToQueueAndWaitParams {
   /**
    * Optional stack trace.
    */
-  readonly stackTrace?: string;
+  readonly stackTrace?: StackTraceSource;
 
   /**
    * The timeout in milliseconds.
@@ -98,7 +102,7 @@ export interface AddToQueueParams {
   /**
    * Optional stack trace.
    */
-  readonly stackTrace?: string;
+  readonly stackTrace?: StackTraceSource;
 
   /**
    * The timeout in milliseconds.
@@ -119,7 +123,15 @@ interface QueueItem {
   readonly operationFunction: (abortSignal: AbortSignal) => Promisable<void>;
   readonly operationName: string;
   readonly shouldShowTimeoutNotice: boolean;
+
+  /**
+   * The text of the stack trace.
+   *
+   * The queue is shared with every other copy of this library in the app, and older copies read a string here. So it
+   * stays a string, and {@link addToQueueAndWait} defines it as a getter that formats the trace only when it is read.
+   */
   readonly stackTrace: string;
+
   readonly timeoutInMilliseconds: number;
 }
 
@@ -129,8 +141,8 @@ interface QueueItem {
  * @param params - The parameters for the function.
  */
 export function addToQueue(params: AddToQueueParams): void {
-  const stackTrace = params.stackTrace ?? getStackTrace(1);
-  invokeAsyncSafely(() => addToQueueAndWait(params), stackTrace);
+  const stackTrace = params.stackTrace ?? captureStackTrace(1);
+  invokeAsyncSafely(() => addToQueueAndWait({ ...params, stackTrace }), stackTrace);
 }
 
 /**
@@ -144,7 +156,7 @@ export async function addToQueueAndWait(params: AddToQueueAndWaitParams): Promis
 
   const DEFAULT_TIMEOUT_IN_MILLISECONDS = 60_000;
   const timeoutInMilliseconds = params.timeoutInMilliseconds ?? DEFAULT_TIMEOUT_IN_MILLISECONDS;
-  const stackTrace = params.stackTrace ?? getStackTrace(1);
+  const stackTrace = params.stackTrace ?? captureStackTrace(1);
   const operationName = params.operationName ?? '';
   const queue = getQueue().value;
   queue.items.push({
@@ -152,7 +164,9 @@ export async function addToQueueAndWait(params: AddToQueueAndWaitParams): Promis
     operationFunction: params.operationFunction,
     operationName,
     shouldShowTimeoutNotice: params.shouldShowTimeoutNotice ?? true,
-    stackTrace,
+    get stackTrace(): string {
+      return resolveStackTrace(stackTrace);
+    },
     timeoutInMilliseconds
   });
   queue.promise = queue.promise.then(() => processNextQueueItem());
@@ -189,14 +203,14 @@ async function processNextQueueItem(): Promise<void> {
         await invokeAsyncAndLog({
           $function: item.operationFunction,
           abortSignal: abortSignalAny(abortSignal, item.abortSignal),
-          stackTrace: item.stackTrace,
+          stackTrace: () => item.stackTrace,
           title: item.operationName || processNextQueueItem.name
         });
       },
       operationName: item.operationName,
       pluginNoticeComponent: null,
       shouldShowTimeoutNotice: item.shouldShowTimeoutNotice,
-      stackTrace: item.stackTrace,
+      stackTrace: () => item.stackTrace,
       timeoutInMilliseconds: item.timeoutInMilliseconds
     })
   );

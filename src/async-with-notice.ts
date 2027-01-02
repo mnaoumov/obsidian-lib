@@ -8,6 +8,7 @@ import type {
   RetryOptions,
   TimeoutContext
 } from '@mnaoumov/typescript-lib/async';
+import type { StackTraceSource } from '@mnaoumov/typescript-lib/error';
 import type { ValueProvider } from '@mnaoumov/typescript-lib/value-provider';
 import type { Notice } from 'obsidian';
 import type { Promisable } from 'type-fest';
@@ -70,7 +71,7 @@ export interface RetryWithTimeoutNoticeParams {
   /**
    * The stack trace of the source function.
    */
-  readonly stackTrace?: string;
+  readonly stackTrace?: StackTraceSource;
 }
 
 /**
@@ -120,7 +121,7 @@ export interface RunWithTimeoutNoticeParams<Result> {
   /**
    * The stack trace of the source function.
    */
-  readonly stackTrace?: string;
+  readonly stackTrace?: StackTraceSource;
 
   /**
    * The maximum time to wait in milliseconds.

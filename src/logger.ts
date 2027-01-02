@@ -4,11 +4,12 @@
  * Contains utility functions for logging in Obsidian.
  */
 
+import type { StackTraceSource } from '@mnaoumov/typescript-lib/error';
 import type { Promisable } from 'type-fest';
 
 import { abortSignalNever } from '@mnaoumov/typescript-lib/abort-controller';
 import { printWithStackTrace } from '@mnaoumov/typescript-lib/debug';
-import { getStackTrace } from '@mnaoumov/typescript-lib/error';
+import { captureStackTrace } from '@mnaoumov/typescript-lib/error';
 
 import { getObsidianLibDebugger } from './debug.ts';
 
@@ -32,7 +33,7 @@ export interface InvokeAsyncAndLogParams {
   /**
    * Optional stack trace.
    */
-  readonly stackTrace?: string;
+  readonly stackTrace?: StackTraceSource;
 
   /**
    * The title of the log.
@@ -54,7 +55,7 @@ export async function invokeAsyncAndLog(params: InvokeAsyncAndLogParams): Promis
   abortSignal.throwIfAborted();
   const invokeAsyncAndLogDebugger = getObsidianLibDebugger('Logger:invokeAsyncAndLog');
   const timestampStart = performance.now();
-  const stackTrace = params.stackTrace ?? getStackTrace(1);
+  const stackTrace = params.stackTrace ?? captureStackTrace(1);
   printWithStackTrace({
     $arguments: [{
       $function,
