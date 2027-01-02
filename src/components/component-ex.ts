@@ -87,7 +87,7 @@ export class ComponentEx extends Component implements Disposable {
   /**
    * Loads the component.
    *
-   * @returns Despite the declared `void` return type, this method returns a {@link Promise} that resolves when the component is loaded or `null` if the component is fully synchronous.
+   * Despite the declared `void` return type, this method returns a {@link Promise} that resolves when the component is loaded or `null` if the component is fully synchronous.
    */
   public override load(): void {
     if (this._loaded) {
