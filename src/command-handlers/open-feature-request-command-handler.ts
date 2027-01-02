@@ -7,6 +7,7 @@
 import type { GetFeatureRequestIssueFormUrlParams } from '../feature-request.ts';
 
 import { getFeatureRequestIssueFormUrl } from '../feature-request.ts';
+import { t } from '../i18n/i18n.ts';
 import { OpenGitHubCommandHandler } from './open-git-hub-command-handler.ts';
 
 /**
@@ -29,7 +30,7 @@ export class OpenFeatureRequestCommandHandler extends OpenGitHubCommandHandler {
    * @param params - Constructor parameters.
    */
   public constructor(params: OpenFeatureRequestCommandHandlerConstructorParams) {
-    super({ gitHubRepo: params.gitHubRepo, icon: 'lightbulb', id: 'request-feature', name: 'Request a feature' });
+    super({ gitHubRepo: params.gitHubRepo, icon: 'lightbulb', id: 'request-feature', name: t(($) => $.obsidianLib.commands.requestFeature) });
     this.params = params;
   }
 

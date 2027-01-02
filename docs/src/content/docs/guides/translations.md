@@ -45,6 +45,16 @@ Give each locale module a type derived from the English one, so a missing or mis
 - A loader that throws, rejects, or returns something other than an object is reported with `console.error` naming the language, and is skipped. That language then falls back to English, and the plugin still loads.
 - A change of Obsidian's language takes effect after a restart, as it does for Obsidian itself. `initI18N` runs again on every plugin load, so a reload picks up a new language.
 
+## The strings the library shows itself
+
+The library shows strings of its own in a plugin: the `Manage settings` and `Updates` sections, the `Commands and menus` section, notices, dialogs and the names of the commands it adds, such as `Open settings` and `Report a bug`. They sit under the `obsidianLib` key, and the library ships them in English and Simplified Chinese (`zh`). A few are still English only, whatever your map holds: the notices and the version dialog of the demo vault, the page links of a paginated Dataview block, and the placeholder of a callout that is still loading.
+
+- `initI18N` merges the library's translation into every language your map has an entry for, so a plugin translated to Simplified Chinese needs no `obsidianLib` block. The locale is loaded only when Obsidian shows that language. `zh-TW` falls back to `zh`, as your own strings do.
+- A string your plugin puts under `obsidianLib` wins over the library's. That is how you reword one, or translate them to a language the library does not ship.
+- A language your map lacks shows the library's strings in English too, so one settings tab never mixes two languages. To get the library's translation without translating any string of your own, give the language an empty entry: `zh: {}`.
+
+A command reads its name when its handler is created, so create handlers in `onloadImpl` or later, once `initI18N` has run.
+
 ## Translate a whole sentence that holds DOM nodes
 
 A sentence with a link, a code span or a live counter in the middle must still be one translation string. When it is split into `part1`, the node and `part2`, a translator sees two fragments without the sentence they belong to, and cannot move the node to where their language needs it. `tFragment` from `@mnaoumov/obsidian-lib/i18n/t-fragment` takes the whole sentence and a map from placeholder name to a DOM value, and returns a `DocumentFragment` with each node at the position the translation gives its placeholder:

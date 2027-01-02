@@ -72,6 +72,15 @@ export const en = {
       rootFolder: '(vault root)',
       title: 'Code block builder'
     },
+    commands: {
+      openDemoVault: 'Open demo vault',
+      openSettings: 'Open settings',
+      reportBug: 'Report a bug',
+      requestFeature: 'Request a feature',
+      startDiscussion: 'Start a discussion',
+      undoBulkOperation: 'Undo a bulk operation...',
+      unlockActiveNote: 'Unlock active note'
+    },
     commandSwitches: {
       allCommandsDescription: 'Hide all in menus takes every command below out of the context menus. Hide all in palette takes every command below out of the command palette, and stops their hotkeys. Reset shows every command again and puts the submenu setting back on its default.',
       allCommandsName: 'All commands',

@@ -102,7 +102,7 @@ export class OpenBugReportCommandHandler extends OpenGitHubCommandHandler {
       gitHubRepo: params.gitHubRepo,
       icon: 'bug',
       id: 'report-bug',
-      name: 'Report a bug'
+      name: t(($) => $.obsidianLib.commands.reportBug)
     });
 
     this.app = params.app;

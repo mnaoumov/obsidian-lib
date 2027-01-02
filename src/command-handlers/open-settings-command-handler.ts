@@ -9,6 +9,7 @@ import type {
   SettingTab
 } from 'obsidian';
 
+import { t } from '../i18n/i18n.ts';
 import { openSettingTab } from '../settings-modal.ts';
 import { GlobalCommandHandler } from './global-command-handler.ts';
 
@@ -50,7 +51,7 @@ export class OpenSettingsCommandHandler extends GlobalCommandHandler {
     super({
       icon: 'settings',
       id: 'open-settings',
-      name: 'Open settings'
+      name: t(($) => $.obsidianLib.commands.openSettings)
     });
 
     this.app = params.app;

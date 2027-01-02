@@ -85,6 +85,12 @@ vi.mock('../i18n/i18n.ts', () => ({
   t: vi.fn(($function: (t: unknown) => string) =>
     $function({
       obsidianLib: {
+        commands: {
+          reportBug: 'Report a bug',
+          requestFeature: 'Request a feature',
+          startDiscussion: 'Start a discussion',
+          unlockActiveNote: 'Unlock active note'
+        },
         notices: {
           pluginLoadPaused: 'load paused',
           pluginLoadPauseTimedOut: 'load pause timed out',

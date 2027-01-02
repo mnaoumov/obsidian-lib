@@ -28,7 +28,8 @@ import { getObsidianLibDebugger } from '../debug.ts';
 import { en } from './locales/en.ts';
 import {
   DEFAULT_LANGUAGE,
-  defaultTranslationsMap
+  defaultTranslationsMap,
+  libraryLocaleLoaders
 } from './locales/translations-map.ts';
 
 /**
@@ -85,6 +86,11 @@ export function getLanguagesToLoad(language: string): string[] {
  * other than an object is reported with `console.error` and skipped, so that language falls back to the default
  * language rather than failing the plugin's load. A language with no entry falls back the same way.
  *
+ * The library's own strings are merged into every language the map has an entry for and the library is translated to
+ * (English and Simplified Chinese, `zh`); a string the plugin brings itself wins. A language the map lacks shows the
+ * library's strings in English too, so the plugin's UI stays in one language. To show the library's translation
+ * without any string of the plugin's own, give the language an empty entry (`zh: {}`).
+ *
  * @param translationsMap - The translations map.
  * @param isAsync - Whether the initialization is asynchronous.
  * @returns A {@link Promise} that resolves when the `i18n` module is initialized.
@@ -110,6 +116,16 @@ export async function initI18N(translationsMap: TranslationsMap, isAsync = true)
     }
   }
 
+  // Only for a language the plugin itself is translated to: otherwise half of its UI would change language.
+  const libraryTranslationsMap = new Map<string, Translations>();
+  for (const languageToLoad of languagesToLoad) {
+    const loader = Object.hasOwn(resources, languageToLoad) ? libraryLocaleLoaders.get(languageToLoad) : null;
+    const translations = loader ? await loadLocale(languageToLoad, loader) : null;
+    if (translations) {
+      libraryTranslationsMap.set(languageToLoad, translations);
+    }
+  }
+
   await init({
     fallbackLng: DEFAULT_LANGUAGE,
     initAsync: isAsync,
@@ -123,6 +139,9 @@ export async function initI18N(translationsMap: TranslationsMap, isAsync = true)
   });
 
   i18next.addResourceBundle(DEFAULT_LANGUAGE, DEFAULT_NS, en, true, false);
+  for (const [libraryLanguage, translations] of libraryTranslationsMap) {
+    i18next.addResourceBundle(libraryLanguage, DEFAULT_NS, translations, true, false);
+  }
 }
 
 async function loadLocale(language: string, loader: LocaleLoader): Promise<null | Translations> {
