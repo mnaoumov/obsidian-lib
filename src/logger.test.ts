@@ -17,7 +17,7 @@ vi.mock('@mnaoumov/typescript-lib/error', async (importOriginal) => {
   const $module = await importOriginal<typeof import('@mnaoumov/typescript-lib/error')>();
   return {
     ...$module,
-    getStackTrace: vi.fn(() => 'mock stack trace')
+    captureStackTrace: vi.fn((): () => string => () => 'mock stack trace')
   };
 });
 

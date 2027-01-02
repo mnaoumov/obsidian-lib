@@ -1,7 +1,11 @@
+import type { StackTraceSource } from '@mnaoumov/typescript-lib/error';
+
+import { resolveStackTrace } from '@mnaoumov/typescript-lib/error';
 import {
   noop,
   noopAsync
 } from '@mnaoumov/typescript-lib/function';
+import { assertNonNullable } from '@mnaoumov/typescript-lib/type-guards';
 import {
   beforeEach,
   describe,
@@ -23,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   addErrorHandler: vi.fn(async ($function: () => Promise<void>) => {
     await $function();
   }),
+  capturedStackTrace: vi.fn(() => 'mock-stack-trace'),
   getObsidianLibState: vi.fn(),
   invokeAsyncAndLog: vi.fn(async (params: InvokeAsyncAndLogParams) => {
     await params.$function(params.abortSignal ?? new AbortController().signal);
@@ -47,7 +52,8 @@ vi.mock('@mnaoumov/typescript-lib/async', () => ({
 }));
 
 vi.mock('@mnaoumov/typescript-lib/error', () => ({
-  getStackTrace: vi.fn(() => 'mock-stack-trace')
+  captureStackTrace: vi.fn(() => mocks.capturedStackTrace),
+  resolveStackTrace: vi.fn((stackTrace: StackTraceSource) => typeof stackTrace === 'string' ? stackTrace : stackTrace())
 }));
 
 const functionMocks = vi.hoisted(() => {
@@ -105,7 +111,7 @@ describe('addToQueue', () => {
   it('should add an item to the queue via invokeAsyncSafely', () => {
     const operationFunction = vi.fn();
     addToQueue({ operationFunction, operationName: 'test-op' });
-    expect(mocks.invokeAsyncSafely).toHaveBeenCalledWith(expect.any(Function), 'mock-stack-trace');
+    expect(mocks.invokeAsyncSafely).toHaveBeenCalledWith(expect.any(Function), mocks.capturedStackTrace);
   });
 });
 
@@ -168,11 +174,20 @@ describe('addToQueueAndWait', () => {
 
   it('should use custom stack trace when provided', async () => {
     await addToQueueAndWait({ operationFunction: vi.fn(), stackTrace: 'custom-stack' });
-    expect(mocks.runWithTimeoutNotice).toHaveBeenCalledWith(
-      expect.objectContaining({
-        stackTrace: 'custom-stack'
-      })
-    );
+    const stackTrace = mocks.runWithTimeoutNotice.mock.calls[0]?.[0].stackTrace;
+    assertNonNullable(stackTrace);
+    expect(resolveStackTrace(stackTrace)).toBe('custom-stack');
+
+    const loggedStackTrace = mocks.invokeAsyncAndLog.mock.calls[0]?.[0].stackTrace;
+    assertNonNullable(loggedStackTrace);
+    expect(resolveStackTrace(loggedStackTrace)).toBe('custom-stack');
+  });
+
+  it('should keep the stack trace of a queued item readable as a string by an older copy of the library', async () => {
+    const promise = addToQueueAndWait({ operationFunction: noop });
+    expect(mocks.capturedStackTrace).not.toHaveBeenCalled();
+    expect(queue.items[0]).toHaveProperty('stackTrace', 'mock-stack-trace');
+    await promise;
   });
 
   it('should handle empty queue gracefully', async () => {

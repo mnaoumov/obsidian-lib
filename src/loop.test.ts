@@ -5,8 +5,8 @@ import type { Mock } from 'vitest';
 import { abortSignalNever } from '@mnaoumov/typescript-lib/abort-controller';
 import { requestAnimationFrameAsync } from '@mnaoumov/typescript-lib/async';
 import {
-  emitAsyncErrorEvent,
-  getStackTrace
+  captureStackTrace,
+  emitAsyncErrorEvent
 } from '@mnaoumov/typescript-lib/error';
 import { yieldToEventLoop } from '@mnaoumov/typescript-lib/event-loop-turn';
 import {
@@ -65,6 +65,7 @@ vi.mock('./debug.ts', () => ({
 
 vi.mock('@mnaoumov/typescript-lib/error', () => ({
   ASYNC_WRAPPER_ERROR_MESSAGE: 'async wrapper error',
+  captureStackTrace: vi.fn((): () => string => () => 'mock stack trace'),
   CustomStackTraceError: class CustomStackTraceError extends Error {
     public stackTraceString: CustomStackTraceErrorConstructorParams['stackTrace'];
 
@@ -74,8 +75,7 @@ vi.mock('@mnaoumov/typescript-lib/error', () => ({
       this.name = 'CustomStackTraceError';
     }
   },
-  emitAsyncErrorEvent: vi.fn(),
-  getStackTrace: vi.fn(() => 'mock stack trace')
+  emitAsyncErrorEvent: vi.fn()
 }));
 
 const functionMocks = vi.hoisted(() => {
@@ -319,7 +319,7 @@ describe('loop', () => {
     expect(fake.showNoticeAfterDelay).not.toHaveBeenCalled();
   });
 
-  it('should call getStackTrace at the beginning', async () => {
+  it('should call captureStackTrace at the beginning', async () => {
     await loop({
       buildNoticeMessage: vi.fn(() => 'msg'),
       items: ['a'],
@@ -328,7 +328,7 @@ describe('loop', () => {
       shouldShowNotice: false
     });
 
-    expect(getStackTrace).toHaveBeenCalledWith(1);
+    expect(captureStackTrace).toHaveBeenCalledWith(1);
   });
 
   it('should call getObsidianLibDebugger with Loop namespace', async () => {

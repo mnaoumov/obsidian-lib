@@ -10,9 +10,9 @@ import { abortSignalNever } from '@mnaoumov/typescript-lib/abort-controller';
 import { requestAnimationFrameAsync } from '@mnaoumov/typescript-lib/async';
 import {
   ASYNC_WRAPPER_ERROR_MESSAGE,
+  captureStackTrace,
   CustomStackTraceError,
-  emitAsyncErrorEvent,
-  getStackTrace
+  emitAsyncErrorEvent
 } from '@mnaoumov/typescript-lib/error';
 import { yieldToEventLoop } from '@mnaoumov/typescript-lib/event-loop-turn';
 import { noop } from '@mnaoumov/typescript-lib/function';
@@ -163,7 +163,7 @@ export async function loop<T>(params: LoopParams<T>): Promise<void> {
     ...params
   };
 
-  const stackTrace = getStackTrace(1);
+  const stackTrace = captureStackTrace(1);
 
   const items = fullOptions.items;
   let iterationCount = 0;
