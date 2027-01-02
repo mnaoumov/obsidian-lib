@@ -7,6 +7,7 @@
 import type { GetGitHubDiscussionUrlParams } from '../git-hub-discussion.ts';
 
 import { getGitHubDiscussionUrl } from '../git-hub-discussion.ts';
+import { t } from '../i18n/i18n.ts';
 import { OpenGitHubCommandHandler } from './open-git-hub-command-handler.ts';
 
 /**
@@ -35,7 +36,7 @@ export class OpenDiscussionCommandHandler extends OpenGitHubCommandHandler {
    * @param params - Constructor parameters.
    */
   public constructor(params: OpenDiscussionCommandHandlerConstructorParams) {
-    super({ gitHubRepo: params.gitHubRepo, icon: 'messages-square', id: 'start-discussion', name: 'Start a discussion' });
+    super({ gitHubRepo: params.gitHubRepo, icon: 'messages-square', id: 'start-discussion', name: t(($) => $.obsidianLib.commands.startDiscussion) });
     this.params = params;
   }
 

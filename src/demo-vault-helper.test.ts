@@ -119,6 +119,8 @@ interface AppMock {
 }
 
 interface CreateAppOptions {
+  // The full name of the demonstrated plugin's registered command. Omitted means the command is not registered.
+  readonly demoVaultCommandName?: string;
   readonly existingData?: string;
   // `Folder Notes`' own `data.json`, kept separate from `existingData` so a vault can be set up with one
   // plugin already configured and the other not.
@@ -264,6 +266,12 @@ function createApp(options: CreateAppOptions = {}): AppMock {
   });
 
   const app = strictProxy<App>({
+    commands: strictProxy<App['commands']>({
+      findCommand: (id) =>
+        options.demoVaultCommandName !== undefined && id === `${DEMOED_PLUGIN_ID}:open-demo-vault`
+          ? { id, name: options.demoVaultCommandName }
+          : undefined
+    }),
     loadLocalStorage,
     plugins: strictProxy<App['plugins']>({
       disablePluginAndSave,
@@ -560,6 +568,14 @@ describe('bootstrapDemoVault sandbox notice', () => {
     const codeTexts = Array.from(message.querySelectorAll('code'), (codeEl) => codeEl.textContent);
     expect(codeTexts).toContain(`${DEMOED_PLUGIN_NAME}: Open demo vault`);
     expect(message.querySelector('b')).toBeNull();
+  });
+
+  it('should name the command as the plugin registered it, so a translated name can be found in the palette', async () => {
+    const { app } = createApp({ demoVaultCommandName: `${DEMOED_PLUGIN_NAME}: 打开演示仓库` });
+    await bootstrapDemoVault({ app });
+    const noticeText = getSandboxNoticeText();
+    expect(noticeText).toContain(`${DEMOED_PLUGIN_NAME}: 打开演示仓库`);
+    expect(noticeText).not.toContain('Open demo vault');
   });
 
   it('should stay until the user clicks it', async () => {

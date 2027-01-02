@@ -76,6 +76,14 @@ export interface BootstrapDemoVaultParams {
 /**
  * `CodeScript Toolkit`'s settings, written into its `data.json` before it is enabled.
  */
+interface BuildSandboxNoticeFragmentParams {
+  // The full name of the command that opened the vault, as the command palette shows it.
+  readonly commandName: string;
+  readonly pluginName: string;
+  // Whether closing the window removes the vault from Obsidian's vault list.
+  readonly willLeaveVaultList: boolean;
+}
+
 interface CodeScriptToolkitSettings {
   /**
    * The YAML frontmatter merged into every `code-button` block's own config, used here to turn the
@@ -172,6 +180,7 @@ const DEMO_VAULT_HELPER_PLUGIN_ID = 'demo-vault-helper';
 const PLUGINS_FOLDER_NAME = 'plugins';
 const DATA_JSON_FILE_NAME = 'data.json';
 const INVALID_DEMO_VAULT_ERROR_MESSAGE = 'Invalid demo vault';
+const OPEN_DEMO_VAULT_COMMAND_ID = 'open-demo-vault';
 const OPEN_DEMO_VAULT_COMMAND_NAME = 'Open demo vault';
 // `0` asks Obsidian to keep the notice up until the user clicks it — the same treatment Obsidian gives
 // its own sandbox-vault notice, and what the demo-vault notice is modelled on.
@@ -243,7 +252,8 @@ function addCodeScriptToolkitTrustedPath(app: App, key: string, path: string): v
 // Every claim has to stay true of the opener (`desktop-demo-vault-opener.ts`): it extracts a FRESH copy
 // into its own folder on every open, and deletes extracted folders older than a day on each later open.
 // So the vault is a temporary sandbox — it must never be described as a place work can be left.
-function buildSandboxNoticeFragment(pluginName: string, willLeaveVaultList: boolean): DocumentFragment {
+function buildSandboxNoticeFragment(params: BuildSandboxNoticeFragmentParams): DocumentFragment {
+  const { commandName, pluginName, willLeaveVaultList } = params;
   return createFragment((fragment) => {
     fragment.appendText('This is a demo vault for ');
     appendCodeBlock(fragment, pluginName);
@@ -258,7 +268,7 @@ function buildSandboxNoticeFragment(pluginName: string, willLeaveVaultList: bool
 
     fragment.createEl('br');
     fragment.appendText('Executing ');
-    appendCodeBlock(fragment, `${pluginName}: ${OPEN_DEMO_VAULT_COMMAND_NAME}`);
+    appendCodeBlock(fragment, commandName);
     fragment.appendText(' command again creates a new copy with the latest plugin version, so your notes will not appear in it.');
   });
 }
@@ -355,7 +365,9 @@ async function setUpFolderNotes(app: App): Promise<void> {
 function showSandboxNotice(params: ShowSandboxNoticeParams): void {
   const { app, demoedPluginId, willLeaveVaultList } = params;
   const pluginName = app.plugins.manifests[demoedPluginId]?.name ?? demoedPluginId;
-  const fragment = buildSandboxNoticeFragment(pluginName, willLeaveVaultList);
+  // Read from the registered command, because the plugin may show its name in another language.
+  const commandName = app.commands.findCommand(`${demoedPluginId}:${OPEN_DEMO_VAULT_COMMAND_ID}`)?.name ?? `${pluginName}: ${OPEN_DEMO_VAULT_COMMAND_NAME}`;
+  const fragment = buildSandboxNoticeFragment({ commandName, pluginName, willLeaveVaultList });
   app.setting.close();
   showAutoHideNotice(fragment, SANDBOX_NOTICE_DURATION_IN_MILLISECONDS);
 }

@@ -10,6 +10,7 @@ import { Platform } from 'obsidian';
 
 import type { PluginNoticeComponent } from '../components/plugin-notice-component.ts';
 
+import { t } from '../i18n/i18n.ts';
 import { GlobalCommandHandler } from './global-command-handler.ts';
 
 /**
@@ -76,7 +77,7 @@ export class OpenDemoVaultCommandHandler extends GlobalCommandHandler {
     super({
       icon: 'download',
       id: 'open-demo-vault',
-      name: 'Open demo vault'
+      name: t(($) => $.obsidianLib.commands.openDemoVault)
     });
 
     this.app = params.app;

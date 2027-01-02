@@ -8,6 +8,7 @@ import { Platform } from 'obsidian';
 
 import type { BulkOperationCommitComponent } from '../components/bulk-operation-commit-component.ts';
 
+import { t } from '../i18n/i18n.ts';
 import { GlobalCommandHandler } from './global-command-handler.ts';
 
 /**
@@ -49,7 +50,7 @@ export class UndoBulkOperationCommandHandler extends GlobalCommandHandler {
     super({
       icon: 'undo-2',
       id: 'undo-bulk-operation',
-      name: 'Undo a bulk operation...'
+      name: t(($) => $.obsidianLib.commands.undoBulkOperation)
     });
     this.bulkOperationCommitComponent = params.bulkOperationCommitComponent;
     this.isEnabled = params.isEnabled;

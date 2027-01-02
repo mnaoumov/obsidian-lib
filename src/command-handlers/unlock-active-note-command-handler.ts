@@ -8,6 +8,7 @@ import type { App } from 'obsidian';
 
 import type { ResourceLockComponent } from '../resource-lock.ts';
 
+import { t } from '../i18n/i18n.ts';
 import { GlobalCommandHandler } from './global-command-handler.ts';
 
 /**
@@ -50,7 +51,7 @@ export class UnlockActiveNoteCommandHandler extends GlobalCommandHandler {
     super({
       icon: 'unlock',
       id: 'unlock-active-note',
-      name: 'Unlock active note'
+      name: t(($) => $.obsidianLib.commands.unlockActiveNote)
     });
 
     this.app = params.app;

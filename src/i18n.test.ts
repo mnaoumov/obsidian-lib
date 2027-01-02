@@ -26,6 +26,7 @@ const {
   mockAddResourceBundleFunction,
   mockI18nextInstance,
   mockInitFunction,
+  mockLibraryZhLoader,
   mockTLibFunction
 } = vi.hoisted(() => {
   const mockAddResourceBundleFunction2 = vi.fn();
@@ -45,6 +46,7 @@ const {
     mockAddResourceBundleFunction: mockAddResourceBundleFunction2,
     mockI18nextInstance: mockI18nextInstance2,
     mockInitFunction: mockInitFunction2,
+    mockLibraryZhLoader: vi.fn<() => unknown>(() => ({ obsidianLib: { test: 'chinese-value' } })),
     mockTLibFunction: mockTLibFunction2
   };
 });
@@ -70,7 +72,8 @@ vi.mock('./i18n/locales/en.ts', () => ({
 
 vi.mock('./i18n/locales/translations-map.ts', () => ({
   DEFAULT_LANGUAGE: 'en',
-  defaultTranslationsMap: { en: { obsidianLib: { test: 'english-value' } } }
+  defaultTranslationsMap: { en: { obsidianLib: { test: 'english-value' } } },
+  libraryLocaleLoaders: new Map([['zh', mockLibraryZhLoader]])
 }));
 
 async function reloadI18N(): Promise<typeof import('./i18n/i18n.ts')> {
@@ -305,6 +308,27 @@ describe('i18n module', { timeout: HEAVY_IMPORT_TIMEOUT }, () => {
       expect(resources).toEqual({ en: { translation: { greeting: 'Hello' } } });
       expect(consoleErrorSpy).toHaveBeenCalledWith('The translations loader for the language \'de\' failed', loadError);
       consoleErrorSpy.mockRestore();
+    });
+
+    it('should report a failing loader of the library and leave its strings to the default language', async () => {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(noop);
+      const loadError = new Error('load failed');
+      mockLibraryZhLoader.mockImplementationOnce(() => {
+        throw loadError;
+      });
+
+      const resources = await initWithLanguage('zh', { en: { greeting: 'Hello' }, zh: { greeting: '你好' } });
+
+      expect(resources['zh']).toEqual({ translation: { greeting: '你好' } });
+      expect(consoleErrorSpy).toHaveBeenCalledWith('The translations loader for the language \'zh\' failed', loadError);
+      expect(mockAddResourceBundleFunction).not.toHaveBeenCalledWith('zh', expect.anything(), expect.anything(), expect.anything(), expect.anything());
+      consoleErrorSpy.mockRestore();
+    });
+
+    it('should not load a library locale that is not shown', async () => {
+      await initWithLanguage('de', { en: { greeting: 'Hello' }, zh: { greeting: '你好' } });
+
+      expect(mockLibraryZhLoader).not.toHaveBeenCalled();
     });
 
     it('should report a loader that returns no translations object', async () => {
