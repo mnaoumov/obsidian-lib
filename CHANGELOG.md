@@ -1,5 +1,28 @@
 # CHANGELOG
 
+## 16.0.0
+
+This release has 1 breaking change, 2 new features, 2 fixes and 1 documentation change. 10 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.
+
+### Breaking changes
+
+- **attachment-path:** rename DUMMY_PATH to PLACEHOLDER_PATH
+  - the exported constant DUMMY_PATH is renamed PLACEHOLDER_PATH, with no alias. Its value is unchanged.
+
+### New
+
+- **changelog-notice:** let an update notice for several plugins turn off one of them
+- **demo-vault:** dismiss the notice about old code block names
+
+### Fixed
+
+- **settings:** keep the year of a week set in WeekComponent
+- **input:** type no letter for a shortcut pressed with pressKey
+
+### Documentation
+
+- split `AGENTS.md` into topic files read on demand
+
 ## 15.3.1
 
 This release has 1 fix, 1 improvement and 1 documentation change. 1 maintenance commit (tests, build, CI, refactoring, dependencies) is not listed.
